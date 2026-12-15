@@ -464,6 +464,32 @@ internal static class Program
             }
         }
 
+        // Diagnostic : change la couleur ARGB (format #RRGGBB, même code que le menu).
+        if (args.Contains("--argb-color"))
+        {
+            string target = Path.Combine(Path.GetTempPath(), "EcranLCD-argb.txt");
+            int index = Array.IndexOf(args, "--argb-color");
+            string value = index + 1 < args.Length ? args[index + 1] : "";
+            try
+            {
+                if (value.Length != 7 || value[0] != '#'
+                    || !int.TryParse(value[1..], NumberStyles.HexNumber, CultureInfo.InvariantCulture,
+                        out int packed))
+                    throw new OpenRgbException("Couleur attendue au format #RRGGBB.");
+
+                var color = Color.FromArgb((packed >> 16) & 0xFF, (packed >> 8) & 0xFF, packed & 0xFF);
+                string message = "OK : " + ArgbLighting.SetColor(color);
+                Program.SaveArgbOff(false);
+                File.WriteAllText(target, message);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                File.WriteAllText(target, "ERREUR : " + ex.Message);
+                return 1;
+            }
+        }
+
         using var mutex = new Mutex(true, @"Local\EcranLCD", out bool firstInstance);
         if (!firstInstance)
             return 0;
@@ -3583,6 +3609,94 @@ internal static class ArgbLighting
         return controlled + " appareil(s) sur " + devices.Count + suffix;
     }
 
+    // Applique une couleur unie à tous les appareils pilotés par OpenRGB.
+    // L'instantané d'extinction devient caduc : la couleur choisie fait foi.
+    public static string SetColor(Color color)
+    {
+        EnsureRunning();
+        using var client = new OpenRgbClient();
+        List<RgbDevice> devices = WaitDevices(client);
+        if (devices.Count == 0)
+            throw new OpenRgbException("OpenRGB ne détecte aucun appareil d'éclairage.");
+
+        var wanted = new RgbColor(color.R, color.G, color.B);
+        int controlled = 0;
+        var names = new List<string>();
+        foreach (RgbDevice device in devices)
+        {
+            if (!ApplyColor(client, device, wanted))
+                continue;
+            controlled++;
+            if (names.Count < 3)
+                names.Add(device.Name);
+        }
+
+        if (controlled == 0)
+            throw new OpenRgbException("Aucun appareil ne permet de changer la couleur.");
+
+        DiscardSnapshot();
+        string suffix = names.Count > 0 ? " (" + string.Join(", ", names) + ")" : "";
+        return controlled + " appareil(s) sur " + devices.Count + suffix;
+    }
+
+    // Supprime l'état mémorisé avant extinction (la couleur actuelle le remplace).
+    public static void DiscardSnapshot()
+    {
+        try
+        {
+            File.Delete(SnapshotPath);
+        }
+        catch
+        {
+            // sans importance
+        }
+    }
+
+    private static bool ApplyColor(OpenRgbClient client, RgbDevice device, RgbColor color)
+    {
+        RgbDevice fresh;
+        try
+        {
+            client.SetCustomMode(device.Index);
+            Thread.Sleep(80);
+            fresh = client.GetDevice(device.Index);
+        }
+        catch (OpenRgbException)
+        {
+            fresh = device;
+        }
+
+        RgbMode? active = fresh.Modes.Count > 0
+            ? fresh.Modes[Math.Clamp(fresh.ActiveMode, 0, fresh.Modes.Count - 1)]
+            : null;
+        if (active is null)
+            return false;
+
+        bool applied = false;
+        if (active.PerLed && fresh.Colors.Count > 0)
+        {
+            client.UpdateLeds(device.Index, Enumerable.Repeat(color, fresh.Colors.Count).ToArray());
+            applied = true;
+        }
+        else if (active.ModeSpecific && active.Colors.Count > 0)
+        {
+            for (int i = 0; i < active.Colors.Count; i++)
+                active.Colors[i] = color;
+            client.UpdateMode(device.Index, active);
+            applied = true;
+        }
+
+        // Une extinction antérieure a pu mettre la luminosité à zéro.
+        if (active.HasBrightness && active.BrightnessMax > 0 && active.Brightness == 0)
+        {
+            active.Brightness = active.BrightnessMax;
+            client.UpdateMode(device.Index, active);
+            applied = true;
+        }
+
+        return applied;
+    }
+
     // Laisse à OpenRGB le temps de détecter les appareils juste après son démarrage.
     private static List<RgbDevice> WaitDevices(OpenRgbClient client)
     {
@@ -4239,6 +4353,7 @@ internal sealed class TrayContext : ApplicationContext
     private ToolStripMenuItem _argbOnItem = null!;
     private ToolStripMenuItem _argbOffItem = null!;
     private ToolStripMenuItem _argbAutoItem = null!;
+    private ToolStripMenuItem _argbColorMenu = null!;
     private string _argbMode;
     private bool _argbOff;
     private bool _argbBusy;
@@ -4352,6 +4467,7 @@ internal sealed class TrayContext : ApplicationContext
         argbMenu.DropDownItems.Add(_argbOffItem);
         argbMenu.DropDownItems.Add(_argbAutoItem);
         argbMenu.DropDownItems.Add(new ToolStripSeparator());
+        AddArgbColorSubMenu(argbMenu);
         argbMenu.DropDownItems.Add(new ToolStripMenuItem("Ouvrir OpenRGB", null, (_, _) => OpenOpenRgb()));
         menu.Items.Add(argbMenu);
         UpdateArgbChecks();
@@ -4490,13 +4606,44 @@ internal sealed class TrayContext : ApplicationContext
     // Coupe ou rétablit l'éclairage sur un thread séparé.
     private void RunArgb(bool turnOff)
     {
+        RunArgbOperation(
+            turnOff ? "Extinction de l'éclairage ARGB…" : "Rétablissement de l'éclairage ARGB…",
+            () =>
+            {
+                if (turnOff)
+                    return "Éclairage ARGB coupé : " + ArgbLighting.TurnOff() + ".";
+                ArgbLighting.TurnOn();
+                return "Éclairage ARGB rétabli.";
+            },
+            () =>
+            {
+                _argbOff = turnOff;
+                Program.SaveArgbOff(turnOff);
+            });
+    }
+
+    // Applique une couleur unie à tous les appareils ARGB.
+    private void ApplyArgbColor(Color color)
+    {
+        RunArgbOperation(
+            "Changement de la couleur ARGB…",
+            () => "Couleur appliquée : " + ArgbLighting.SetColor(color) + ".",
+            () =>
+            {
+                _argbOff = false;
+                Program.SaveArgbOff(false);
+            });
+    }
+
+    // Exécute une action ARGB (extinction, rallumage, couleur) sur un thread séparé.
+    private void RunArgbOperation(string pending, Func<string> operation, Action onSuccess)
+    {
         if (_argbBusy)
             return;
 
         _argbBusy = true;
         SetArgbItemsEnabled(false);
-        ShowBalloon(turnOff ? "Extinction de l'éclairage ARGB…" : "Rétablissement de l'éclairage ARGB…",
-            ToolTipIcon.Info);
+        ShowBalloon(pending, ToolTipIcon.Info);
 
         ThreadPool.QueueUserWorkItem(_ =>
         {
@@ -4504,15 +4651,7 @@ internal sealed class TrayContext : ApplicationContext
             string message;
             try
             {
-                if (turnOff)
-                {
-                    message = "Éclairage ARGB coupé : " + ArgbLighting.TurnOff() + ".";
-                }
-                else
-                {
-                    ArgbLighting.TurnOn();
-                    message = "Éclairage ARGB rétabli.";
-                }
+                message = operation();
             }
             catch (Exception ex)
             {
@@ -4526,8 +4665,7 @@ internal sealed class TrayContext : ApplicationContext
                 SetArgbItemsEnabled(true);
                 if (ok)
                 {
-                    _argbOff = turnOff;
-                    Program.SaveArgbOff(turnOff);
+                    onSuccess();
                     _argbRetryAfter = DateTime.MinValue;
                 }
                 else
@@ -4547,6 +4685,57 @@ internal sealed class TrayContext : ApplicationContext
         _argbOnItem.Enabled = enabled;
         _argbOffItem.Enabled = enabled;
         _argbAutoItem.Enabled = enabled;
+        _argbColorMenu.Enabled = enabled;
+    }
+
+    private static readonly (string Name, Color Value)[] ArgbColorPresets =
+    {
+        ("Rouge", Color.FromArgb(239, 68, 68)),
+        ("Orange", Color.FromArgb(251, 146, 60)),
+        ("Ambre", Color.FromArgb(251, 191, 36)),
+        ("Vert", Color.FromArgb(52, 211, 153)),
+        ("Cyan", Color.FromArgb(34, 211, 238)),
+        ("Bleu", Color.FromArgb(96, 165, 250)),
+        ("Violet", Color.FromArgb(167, 139, 250)),
+        ("Rose", Color.FromArgb(244, 114, 182)),
+        ("Blanc", Color.White),
+    };
+
+    // Sous-menu « Couleur » : teintes prêtes à l'emploi + sélecteur complet.
+    private void AddArgbColorSubMenu(ToolStripMenuItem argbMenu)
+    {
+        var parent = new ToolStripMenuItem("Couleur");
+        foreach ((string name, Color value) in ArgbColorPresets)
+        {
+            Color color = value;
+            var item = new ToolStripMenuItem(name) { Image = ColorSwatch(color) };
+            item.Click += (_, _) => ApplyArgbColor(color);
+            parent.DropDownItems.Add(item);
+        }
+
+        parent.DropDownItems.Add(new ToolStripSeparator());
+        parent.DropDownItems.Add(new ToolStripMenuItem("Choisir une couleur…", null,
+            (_, _) => ChooseArgbColor()));
+        _argbColorMenu = parent;
+        argbMenu.DropDownItems.Add(parent);
+    }
+
+    private static Bitmap ColorSwatch(Color color)
+    {
+        var bitmap = new Bitmap(16, 16);
+        using var g = Graphics.FromImage(bitmap);
+        using var brush = new SolidBrush(color);
+        g.FillRectangle(brush, 0, 0, 16, 16);
+        using var pen = new Pen(Color.FromArgb(90, 90, 100));
+        g.DrawRectangle(pen, 0, 0, 15, 15);
+        return bitmap;
+    }
+
+    private void ChooseArgbColor()
+    {
+        using var dialog = new ColorDialog { FullOpen = true, AnyColor = true };
+        if (dialog.ShowDialog() == DialogResult.OK)
+            ApplyArgbColor(dialog.Color);
     }
 
     // Au démarrage : applique le choix mémorisé, en laissant OpenRGB se lancer.

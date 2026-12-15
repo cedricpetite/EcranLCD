@@ -59,6 +59,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 ### 💡 Éclairage ARGB
 
 - **RGB ON / RGB OFF / RGB AUTO** depuis le menu.
+- **Couleur** : palette prête à l'emploi (rouge, orange, ambre, vert, cyan, bleu, violet, rose, blanc) ou sélecteur complet, appliquée à tous les appareils.
 - L'état d'origine est sauvegardé avant extinction et restauré au rallumage.
 - **AUTO** : extinction de 21 h à 7 h, rallumage le reste du temps.
 - Pilotage via le serveur SDK d'OpenRGB (port 6742), démarré au besoin.
@@ -130,6 +131,7 @@ Modes de diagnostic :
 EcranLCD.exe --preview [image.jpg]   # enregistre une trame PNG sans ouvrir l'écran
 EcranLCD.exe --bench                 # mesure le coût du rendu et des relevés
 EcranLCD.exe --argb-dump             # liste les appareils vus par OpenRGB
+EcranLCD.exe --argb-color "#FF8800"  # applique une couleur à tous les appareils
 ```
 
 ---
