@@ -703,7 +703,7 @@ internal static class Program
             new RectangleF(panel.X, panel.Y + 70, panel.Width, 34), center);
         g.DrawString("Éteignez l'ordinateur", AlarmTextFont, Brushes.White,
             new RectangleF(panel.X, panel.Y + 116, panel.Width, 26), center);
-        g.DrawString("Température supérieure à " + ThermalInfo.Threshold + " °C", AlarmTextFont, Brushes.White,
+        g.DrawString("Température supérieure à " + overheat.Threshold + " °C", AlarmTextFont, Brushes.White,
             new RectangleF(panel.X, panel.Y + 146, panel.Width, 26), center);
 
         using var frame = new Pen(Color.FromArgb(255, 220, 38, 38), 6f);
@@ -1593,20 +1593,31 @@ internal static class Program
         key.SetValue("AlarmEnabled", enabled ? 1 : 0, RegistryValueKind.DWord);
     }
 
-    internal static int LoadAlarmThreshold()
+    // Seuils de l'alarme par composant (l'ancienne valeur unique sert de repli).
+    internal static (int Cpu, int Gpu, int Ssd) LoadAlarmThresholds()
     {
         using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
-        int threshold = key?.GetValue("AlarmThreshold") is int value
-            ? value
-            : ThermalInfo.DefaultThreshold;
-        return Math.Clamp(threshold, ThermalInfo.MinThreshold, ThermalInfo.MaxThreshold);
+        int legacy = key?.GetValue("AlarmThreshold") is int old ? old : ThermalInfo.DefaultThreshold;
+
+        int Read(string name)
+        {
+            int value = key?.GetValue(name) is int stored ? stored : legacy;
+            return Math.Clamp(value, ThermalInfo.MinThreshold, ThermalInfo.MaxThreshold);
+        }
+
+        return (Read("AlarmCpu"), Read("AlarmGpu"), Read("AlarmSsd"));
     }
 
-    internal static void SaveAlarmThreshold(int threshold)
+    internal static void SaveAlarmThresholds(int cpu, int gpu, int ssd)
     {
         using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
-        key.SetValue("AlarmThreshold", Math.Clamp(threshold,
+        key.SetValue("AlarmCpu", Math.Clamp(cpu,
             ThermalInfo.MinThreshold, ThermalInfo.MaxThreshold), RegistryValueKind.DWord);
+        key.SetValue("AlarmGpu", Math.Clamp(gpu,
+            ThermalInfo.MinThreshold, ThermalInfo.MaxThreshold), RegistryValueKind.DWord);
+        key.SetValue("AlarmSsd", Math.Clamp(ssd,
+            ThermalInfo.MinThreshold, ThermalInfo.MaxThreshold), RegistryValueKind.DWord);
+        key.DeleteValue("AlarmThreshold", false); // remplacé par les trois seuils
     }
 
     // Fréquence de rafraîchissement (en secondes), mémorisée dans le registre.
@@ -2228,7 +2239,7 @@ internal static class ThermalInfo
     private const long SampleIntervalMs = 1000;
 
     // Alarme de surchauffe : seuil dépassé pendant 5 s (CPU, GPU ou SSD).
-    internal sealed record OverheatInfo(string Component, double Temperature);
+    internal sealed record OverheatInfo(string Component, double Temperature, int Threshold);
 
     // Réglages modifiables depuis le menu (seuil entre 60 et 100 °C).
     public const int MinThreshold = 60;
@@ -2238,7 +2249,9 @@ internal static class ThermalInfo
     private const long OverheatDelayMs = 5000;
 
     private static volatile bool _alarmEnabled = true;
-    private static volatile int _threshold = DefaultThreshold;
+    private static volatile int _cpuThreshold = DefaultThreshold;
+    private static volatile int _gpuThreshold = DefaultThreshold;
+    private static volatile int _ssdThreshold = DefaultThreshold;
 
     private static readonly object _overheatGate = new();
     private static OverheatInfo? _overheat;
@@ -2246,13 +2259,13 @@ internal static class ThermalInfo
     private static long _gpuHotSince;
     private static long _ssdHotSince;
 
-    public static int Threshold => _threshold;
-
-    // Applique les réglages de l'alarme (mémorisés dans le registre).
-    public static void ConfigureAlarm(bool enabled, int threshold)
+    // Applique les réglages de l'alarme (seuils par composant, mémorisés dans le registre).
+    public static void ConfigureAlarm(bool enabled, int cpu, int gpu, int ssd)
     {
         _alarmEnabled = enabled;
-        _threshold = Math.Clamp(threshold, MinThreshold, MaxThreshold);
+        _cpuThreshold = Math.Clamp(cpu, MinThreshold, MaxThreshold);
+        _gpuThreshold = Math.Clamp(gpu, MinThreshold, MaxThreshold);
+        _ssdThreshold = Math.Clamp(ssd, MinThreshold, MaxThreshold);
         _cpuHotSince = 0;
         _gpuHotSince = 0;
         _ssdHotSince = 0;
@@ -2417,36 +2430,37 @@ internal static class ThermalInfo
             return;
         }
 
-        bool cpu = Track(_cpuTemp, ref _cpuHotSince, now);
-        bool gpu = Track(_gpuTemp, ref _gpuHotSince, now);
-        bool ssd = Track(_ssdTemp, ref _ssdHotSince, now);
+        bool cpu = Track(_cpuTemp, ref _cpuHotSince, now, _cpuThreshold);
+        bool gpu = Track(_gpuTemp, ref _gpuHotSince, now, _gpuThreshold);
+        bool ssd = Track(_ssdTemp, ref _ssdHotSince, now, _ssdThreshold);
 
         OverheatInfo? info = null;
-        void Consider(bool active, string name, double temperature)
+        void Consider(bool active, string name, double temperature, int threshold)
         {
-            if (active && (info is null || temperature > info.Temperature))
-                info = new OverheatInfo(name, temperature);
+            // Le composant le plus au-delà de son seuil est affiché en priorité.
+            if (active && (info is null || temperature - threshold > info.Temperature - info.Threshold))
+                info = new OverheatInfo(name, temperature, threshold);
         }
 
-        Consider(cpu, "CPU", _cpuTemp);
-        Consider(gpu, "GPU", _gpuTemp);
-        Consider(ssd, "SSD", _ssdTemp);
+        Consider(cpu, "CPU", _cpuTemp, _cpuThreshold);
+        Consider(gpu, "GPU", _gpuTemp, _gpuThreshold);
+        Consider(ssd, "SSD", _ssdTemp, _ssdThreshold);
 
         lock (_overheatGate)
             _overheat = info;
     }
 
     // Vrai si la température dépasse le seuil depuis au moins 5 s.
-    private static bool Track(double temperature, ref long since, long now)
+    private static bool Track(double temperature, ref long since, long now, int threshold)
     {
-        if (temperature >= _threshold)
+        if (temperature >= threshold)
         {
             if (since == 0)
                 since = now;
             return now - since >= OverheatDelayMs;
         }
 
-        if (temperature <= _threshold - 2 || temperature <= 0)
+        if (temperature <= threshold - 2 || temperature <= 0)
             since = 0;
         return false;
     }
@@ -4363,8 +4377,12 @@ internal sealed class TrayContext : ApplicationContext
     private ToolStripMenuItem[]? _sleepWindowItems;
     private bool _inSleepWindow = true;
     private ToolStripMenuItem[]? _alarmThresholdItems;
+    private ToolStripMenuItem[]? _alarmGpuItems;
+    private ToolStripMenuItem[]? _alarmSsdItems;
     private bool _alarmEnabled;
-    private int _alarmThreshold;
+    private int _alarmCpu;
+    private int _alarmGpu;
+    private int _alarmSsd;
     private bool _monitorOff;
     private bool _caseOff;
     private readonly Renderer _renderer;
@@ -4395,8 +4413,8 @@ internal sealed class TrayContext : ApplicationContext
         _sleepWindow = Program.LoadSleepWindow();
         _inSleepWindow = Program.IsWithinSleepWindow(_sleepWindow);
         _alarmEnabled = Program.LoadAlarmEnabled();
-        _alarmThreshold = Program.LoadAlarmThreshold();
-        ThermalInfo.ConfigureAlarm(_alarmEnabled, _alarmThreshold);
+        (_alarmCpu, _alarmGpu, _alarmSsd) = Program.LoadAlarmThresholds();
+        ThermalInfo.ConfigureAlarm(_alarmEnabled, _alarmCpu, _alarmGpu, _alarmSsd);
         _argbMode = Program.LoadArgbMode();
         _argbOff = Program.LoadArgbOff();
         _marshal = new Control();
@@ -5065,23 +5083,32 @@ internal sealed class TrayContext : ApplicationContext
         parent.DropDownItems.Add(alarmItem);
         parent.DropDownItems.Add(new ToolStripSeparator());
 
-        var thresholdParent = new ToolStripMenuItem("Seuil de déclenchement");
-        var thresholdItems = new ToolStripMenuItem[AlarmThresholdOptions.Length];
+        _alarmThresholdItems = AddAlarmThresholdMenu(parent, "Seuil CPU", _alarmCpu, 0);
+        _alarmGpuItems = AddAlarmThresholdMenu(parent, "Seuil GPU", _alarmGpu, 1);
+        _alarmSsdItems = AddAlarmThresholdMenu(parent, "Seuil SSD", _alarmSsd, 2);
+
+        menu.Items.Add(parent);
+    }
+
+    private ToolStripMenuItem[] AddAlarmThresholdMenu(ToolStripMenuItem parent, string label,
+        int current, int component)
+    {
+        var thresholdParent = new ToolStripMenuItem(label);
+        var items = new ToolStripMenuItem[AlarmThresholdOptions.Length];
         for (int i = 0; i < AlarmThresholdOptions.Length; i++)
         {
             int value = AlarmThresholdOptions[i];
             var item = new ToolStripMenuItem(value + " °C")
             {
-                Checked = value == _alarmThreshold,
+                Checked = value == current,
             };
-            item.Click += (_, _) => ApplyAlarmThreshold(value);
+            item.Click += (_, _) => ApplyAlarmThreshold(component, value);
             thresholdParent.DropDownItems.Add(item);
-            thresholdItems[i] = item;
+            items[i] = item;
         }
-        _alarmThresholdItems = thresholdItems;
-        parent.DropDownItems.Add(thresholdParent);
 
-        menu.Items.Add(parent);
+        parent.DropDownItems.Add(thresholdParent);
+        return items;
     }
 
     private void ApplyAlarmEnabled(bool enabled)
@@ -5089,28 +5116,48 @@ internal sealed class TrayContext : ApplicationContext
         _alarmEnabled = enabled;
         _lastOverheat = null;
         Program.SaveAlarmEnabled(enabled);
-        ThermalInfo.ConfigureAlarm(_alarmEnabled, _alarmThreshold);
+        ThermalInfo.ConfigureAlarm(_alarmEnabled, _alarmCpu, _alarmGpu, _alarmSsd);
 
         ShowBalloon(enabled
-            ? "Alarme de surchauffe activée (" + _alarmThreshold + " °C)."
+            ? "Alarme de surchauffe activée (CPU " + _alarmCpu + " °C, GPU " + _alarmGpu
+                + " °C, SSD " + _alarmSsd + " °C)."
             : "Alarme de surchauffe désactivée.", ToolTipIcon.Info);
         UpdateTrayText();
     }
 
-    private void ApplyAlarmThreshold(int value)
+    private void ApplyAlarmThreshold(int component, int value)
     {
-        _alarmThreshold = value;
-        _lastOverheat = null;
-        Program.SaveAlarmThreshold(value);
-        ThermalInfo.ConfigureAlarm(_alarmEnabled, _alarmThreshold);
-        if (_alarmThresholdItems is not null)
+        switch (component)
         {
-            for (int i = 0; i < _alarmThresholdItems.Length; i++)
-                _alarmThresholdItems[i].Checked = AlarmThresholdOptions[i] == value;
+            case 0:
+                _alarmCpu = value;
+                break;
+            case 1:
+                _alarmGpu = value;
+                break;
+            default:
+                _alarmSsd = value;
+                break;
         }
 
-        ShowBalloon("Alarme de surchauffe : " + value + " °C", ToolTipIcon.Info);
+        _lastOverheat = null;
+        Program.SaveAlarmThresholds(_alarmCpu, _alarmGpu, _alarmSsd);
+        ThermalInfo.ConfigureAlarm(_alarmEnabled, _alarmCpu, _alarmGpu, _alarmSsd);
+        CheckAlarmThresholdItems(_alarmThresholdItems, _alarmCpu);
+        CheckAlarmThresholdItems(_alarmGpuItems, _alarmGpu);
+        CheckAlarmThresholdItems(_alarmSsdItems, _alarmSsd);
+
+        string name = component switch { 0 => "CPU", 1 => "GPU", _ => "SSD" };
+        ShowBalloon("Alarme " + name + " : " + value + " °C", ToolTipIcon.Info);
         UpdateTrayText();
+    }
+
+    private static void CheckAlarmThresholdItems(ToolStripMenuItem[]? items, int value)
+    {
+        if (items is null)
+            return;
+        for (int i = 0; i < items.Length; i++)
+            items[i].Checked = AlarmThresholdOptions[i] == value;
     }
 
     private void ApplySleepChoice(int index)
@@ -5251,7 +5298,11 @@ internal sealed class TrayContext : ApplicationContext
             Row("Alignement", Program.Alignment == Program.PanelAlignment.Bottom ? "en bas" : "en haut"),
             Row("Tableaux", panels),
             Row("Veille", sleep),
-            Row("Alarme", _alarmEnabled ? _alarmThreshold + " °C" : "désactivée"),
+            Row("Alarme", _alarmEnabled
+                ? (_alarmCpu == _alarmGpu && _alarmGpu == _alarmSsd
+                    ? _alarmCpu + " °C"
+                    : "CPU " + _alarmCpu + " · GPU " + _alarmGpu + " · SSD " + _alarmSsd)
+                : "désactivée"),
             Row("Thème", Theme.Current.Name),
             Row("RGB", rgb),
             Row("Démarrage", Program.IsStartupInstalled() ? "avec Windows" : "manuel"),

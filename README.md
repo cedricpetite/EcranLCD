@@ -51,7 +51,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 ### 🌡 Alarme de surchauffe
 
 - Déclenchement si le **CPU, le GPU ou le SSD** reste au-dessus du seuil **pendant 5 secondes**.
-- **Seuil réglable de 60 à 100 °C** (85 °C par défaut), et alarme activable / désactivable.
+- **Seuil réglable de 60 à 100 °C, séparément pour le CPU, le GPU et le SSD** (85 °C par défaut chacun), et alarme activable / désactivable.
 - Bandeau rouge « SURCHAUFFE » sur l'écran LCD + notification Windows demandant d'éteindre l'ordinateur.
 - Disparaît quand la température redescend (marge de 2 °C).
 - Fonctionne **24 h / 24**, même écran en veille : elle rallume alors l'écran du boîtier (et celui du PC si la veille les avait éteints).
@@ -107,7 +107,7 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | `PanelAlignment`, `VisiblePanels` | Alignement et tableaux affichés |
 | `Theme` | Thème courant |
 | `MonitorSleepMinutes`, `SleepTarget`, `SleepWindow` | Délai, cible et plage de veille |
-| `AlarmEnabled`, `AlarmThreshold` | Alarme de surchauffe |
+| `AlarmEnabled`, `AlarmCpu`, `AlarmGpu`, `AlarmSsd` | Alarme de surchauffe |
 | `ArgbMode`, `ArgbOff` | État de l'éclairage |
 | `Enabled` | Écran LCD allumé / éteint |
 
