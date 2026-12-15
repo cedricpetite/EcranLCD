@@ -1,148 +1,165 @@
 # EcranLCD
 
-**Pilote d'écran LCD pour boîtier PC sous Windows : affichage en continu d'une image, avec des tableaux superposés (horloge, disques, réseau, système, températures, veille, matériel), une alarme de surchauffe et le pilotage de l'éclairage ARGB.**
+> **Pilotez l'écran LCD de votre boîtier PC.** Une image en continu sur l'écran 360 × 960 du boîtier, des tableaux superposés (horloge, disques, réseau, système, températures, veille, matériel), une alarme de surchauffe et le pilotage de l'éclairage ARGB - le tout depuis la zone de notification.
 
-<p>
-  <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white">
-  <img alt=".NET" src="https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white">
-  <img alt="C#" src="https://img.shields.io/badge/C%23-WinForms-239120?logo=csharp&logoColor=white">
-  <img alt="Statut" src="https://img.shields.io/badge/statut-stable-2ea043">
-</p>
+[![plateforme](https://img.shields.io/badge/plateforme-Windows%2010%2F11-blue)](https://img.shields.io/badge/plateforme-Windows%2010%2F11-blue)
+[![langage](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)
+[![écran](https://img.shields.io/badge/%C3%A9cran-LCD%20360%C3%97960-lightgrey)](https://img.shields.io/badge/%C3%A9cran-LCD%20360%C3%97960-lightgrey)
+[![statut](https://img.shields.io/badge/statut-stable-green)](https://img.shields.io/badge/statut-stable-green)
+
+---
 
 ![Aperçu de l'écran LCD](docs/apercu.png)
 
-## Sommaire
+---
 
-- [Fonctionnalités](#fonctionnalités)
-- [Prérequis](#prérequis)
-- [Installation](#installation)
-- [Utilisation](#utilisation)
-- [Alarme de surchauffe](#alarme-de-surchauffe)
-- [Éclairage ARGB](#éclairage-argb)
-- [Réglages mémorisés](#réglages-mémorisés)
-- [Comment ça marche](#comment-ça-marche)
-- [Compilation](#compilation)
-- [Dépannage](#dépannage)
+## Présentation
 
-## Fonctionnalités
+EcranLCD remplace l'application d'origine du boîtier (MARS GAMING) par un pilote léger et sans fenêtre : il envoie en continu l'image choisie sur l'écran LCD USB du boîtier et y superpose des tableaux d'informations en temps réel.
 
-- **Affichage continu** de l'image choisie sur l'écran LCD 360 × 960 du boîtier, sans fenêtre et sans intervention.
-- **Tableaux superposés** à l'image, activables individuellement :
-  - Horloge
-  - Disques (lettre, nom, espace total / utilisé / libre)
-  - Réseau (débit montant / descendant + courbes sur 60 s)
-  - Système (CPU, RAM, disque, GPU + courbes)
-  - Températures CPU / GPU / SSD
-  - Mise en veille (délai restant, cible, plage horaire)
-  - Matériel (Windows, CPU, GPU, mémoire)
-- **Trois thèmes** complets : Classique, Néon, Hologramme.
-- **Alarme de surchauffe** configurable (seuil de 60 à 100 °C, 5 secondes de dépassement).
-- **Éclairage ARGB** : extinction / rallumage de tous les appareils via OpenRGB, avec sauvegarde de l'état d'origine, et mode automatique 21 h → 7 h.
-- **Mise en veille** des écrans (boîtier, PC ou les deux) après un délai d'inactivité, avec une plage horaire optionnelle.
-- **Icône de notification** : menu complet au clic droit et récapitulatif de tous les réglages au survol.
-- **Cadrage d'image** : fenêtre aux proportions de l'écran pour choisir la zone affichée, avec déplacement et zoom.
-- **Démarrage automatique** avec Windows, en un clic depuis le menu.
+C'est une application **tray uniquement** : aucune fenêtre, aucun écran de démarrage. On la configure par le clic droit sur son icône, et le survol de celle-ci affiche un récapitulatif de tous les réglages actifs.
 
-## Prérequis
+L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé dans le registre : l'application redémarre exactement dans l'état où on l'a laissée.
 
-- Windows 10 ou 11.
-- L'écran LCD du boîtier (USB série, VID `33C3`).
-- [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download) pour le binaire publié en dépendance de framework.
-- Facultatif :
-  - **LibreHardwareMonitor + PawnIO** pour les températures et la fréquence réelle du CPU (sans eux, les tableaux s'affichent sans ces valeurs).
-  - **OpenRGB** (serveur SDK sur le port 6742) pour le pilotage de l'éclairage ARGB.
+---
 
-## Installation
+## Fonctionnalités principales
 
-1. Compilez ou récupérez `EcranLCD.exe` (voir [Compilation](#compilation)).
-2. Lancez `EcranLCD.exe` : l'icône apparaît dans la zone de notification.
-3. Clic droit sur l'icône → **Lancer au démarrage de Windows** si vous le souhaitez.
-4. Clic droit → **Choisir une image…** pour sélectionner votre fond et son cadrage.
+### 🖥 Affichage
 
-Aucune fenêtre ne s'ouvre : l'application vit uniquement dans la barre de notification.
+- **Image en continu** sur l'écran LCD 360 × 960, sans transformation inutile (JPEG encodé une fois par trame).
+- **Fréquence réglable** : 0,25 s, 0,5 s ou 1 s.
+- **Alignement des tableaux** en haut ou en bas de l'écran.
+- **Tableaux activables individuellement** : chacun peut être masqué sans toucher aux autres.
+- **Extinction de l'écran** d'un clic (l'image noire remplace l'affichage).
 
-## Utilisation
+### 📊 Tableaux superposés
 
-Tout se fait par le menu du clic droit sur l'icône :
+- **Horloge** : heure courante, en grand.
+- **Disques** : lettre, nom, espace total / utilisé / libre pour chaque disque fixe ou amovible.
+- **Réseau** : débits montant et descendant instantanés, avec les courbes des 60 dernières secondes.
+- **Système** : quatre courbes (CPU, RAM, disque, GPU) et les valeurs courantes.
+- **Températures** : CPU, GPU et SSD avec jauges colorées.
+- **Mise en veille** : délai restant avant extinction, cible et plage horaire.
+- **Matériel** : version de Windows, processeur (vitesse réelle), carte graphique (VRAM), mémoire.
 
-| Entrée | Rôle |
-|---|---|
-| Écran LCD activé | Allume ou éteint l'affichage sur le boîtier |
-| Lancer au démarrage de Windows | Ajoute / retire l'entrée au démarrage |
-| Choisir une image… | Sélectionne le fond et sa zone d'affichage |
-| Recharger l'image | Relit le fichier (après modification externe) |
-| Fréquence de rafraîchissement | 0,25 s / 0,5 s / 1 s |
-| Alignement des tableaux | En haut ou en bas de l'écran |
-| Tableaux affichés | Affiche / masque chaque tableau |
-| Mise en veille | Délai, écran concerné, plage horaire |
-| Alarme de surchauffe | Activation et seuil de déclenchement |
-| Thème | Classique / Néon / Hologramme |
-| Éclairage ARGB | RGB ON / OFF / AUTO, ouvrir OpenRGB |
-| Quitter | Ferme l'application |
+### 🎨 Thèmes
 
-En laissant la souris sur l'icône, un **récapitulatif complet** des réglages s'affiche : écran, image, fréquence, alignement, tableaux, veille, alarme, thème, RGB et démarrage automatique.
+- **Classique**, **Néon** et **Hologramme** : palettes complètes, rayon des panneaux, transparence, épaisseur des liserés.
+- Changement à chaud depuis le menu, appliqué immédiatement à l'écran.
 
-## Alarme de surchauffe
+### 🌡 Alarme de surchauffe
 
-Si le **CPU, le GPU ou le SSD** reste **au-dessus du seuil pendant 5 secondes**, un bandeau rouge « SURCHAUFFE » s'affiche sur l'écran LCD avec le composant et sa température, ainsi qu'une notification Windows demandant d'éteindre l'ordinateur.
+- Déclenchement si le **CPU, le GPU ou le SSD** reste au-dessus du seuil **pendant 5 secondes**.
+- **Seuil réglable de 60 à 100 °C** (85 °C par défaut), et alarme activable / désactivable.
+- Bandeau rouge « SURCHAUFFE » sur l'écran LCD + notification Windows demandant d'éteindre l'ordinateur.
+- Disparaît quand la température redescend (marge de 2 °C).
+- Fonctionne **24 h / 24**, même écran en veille : elle rallume alors l'écran du boîtier (et celui du PC si la veille les avait éteints).
 
-- Seuil réglable de **60 à 100 °C** (85 °C par défaut).
-- L'alarme peut être désactivée depuis le menu.
-- Le message disparaît quand la température redescend sous le seuil (marge de 2 °C).
-- Elle fonctionne **24 h / 24**, même quand l'écran est en veille : dans ce cas, elle rallume l'écran du boîtier (et celui du PC si la veille les avait éteints).
+### 💡 Éclairage ARGB
 
-## Éclairage ARGB
+- **RGB ON / RGB OFF / RGB AUTO** depuis le menu.
+- L'état d'origine est sauvegardé avant extinction et restauré au rallumage.
+- **AUTO** : extinction de 21 h à 7 h, rallumage le reste du temps.
+- Pilotage via le serveur SDK d'OpenRGB (port 6742), démarré au besoin.
 
-Le mode ARGB est choisissable parmi trois états :
+### ⏰ Mise en veille
 
-- **RGB ON** : éclairage normal.
-- **RGB OFF** : extinction de tous les appareils pilotés par OpenRGB (l'état d'origine est sauvegardé dans `%LOCALAPPDATA%\EcranLCD\argb-snapshot.json` et restauré au rallumage).
-- **RGB AUTO** : extinction automatique de 21 h à 7 h, rallumage le reste du temps.
+- Extinction de l'écran du boîtier, de celui du PC, ou des deux, après un délai d'inactivité (1 min à 1 h).
+- **Plage horaire** optionnelle (21 h → 7 h par défaut) ou 24 h sur 24 h.
+- Un mouvement de souris ou une frappe réveille les écrans.
 
-Si OpenRGB n'est pas lancé, l'application tente de le démarrer en mode serveur minimal.
+### 🖼 Image et cadrage
 
-## Réglages mémorisés
+- Choix d'un JPEG / PNG / BMP depuis le menu.
+- **Fenêtre de cadrage aux proportions exactes de l'écran** : déplacement à la souris, zoom à la molette, validation.
+- Le cadrage est mémorisé et réappliqué au démarrage.
 
-Tout est conservé dans `HKCU\Software\EcranLCD` :
+### 🖱 Zone de notification
+
+- Menu complet au clic droit, icône d'état (allumée / éteinte).
+- **Récapitulatif au survol** : écran, image, fréquence, alignement, tableaux, veille, alarme, thème, RGB et démarrage automatique.
+- **Démarrage automatique avec Windows** en un clic.
+
+---
+
+## Démarrage rapide
+
+1. Récupérez `EcranLCD.exe` (voir [Compilation](#compilation)).
+2. Lancez-le : l'icône apparaît dans la zone de notification.
+3. Clic droit → **Choisir une image…** pour votre fond d'écran.
+4. Clic droit → **Lancer au démarrage de Windows** si vous le souhaitez.
+
+> **Astuce** : laissez la souris sur l'icône une demi-seconde pour voir d'un coup d'œil tous vos réglages.
+
+---
+
+## Configuration
+
+Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 
 | Valeur | Rôle |
 |---|---|
 | `ImagePath`, `CropPath`, `CropRect` | Image choisie et zone affichée |
-| `RefreshInterval` | Fréquence d'envoi (s) |
+| `RefreshInterval` | Fréquence d'envoi (secondes) |
 | `PanelAlignment`, `VisiblePanels` | Alignement et tableaux affichés |
 | `Theme` | Thème courant |
-| `MonitorSleepMinutes`, `SleepTarget`, `SleepWindow` | Réglages de veille |
+| `MonitorSleepMinutes`, `SleepTarget`, `SleepWindow` | Délai, cible et plage de veille |
 | `AlarmEnabled`, `AlarmThreshold` | Alarme de surchauffe |
 | `ArgbMode`, `ArgbOff` | État de l'éclairage |
 | `Enabled` | Écran LCD allumé / éteint |
 
-Le fichier de journal `%LOCALAPPDATA%\EcranLCD\ecranlcd.log` ne contient que les erreurs.
+Le fichier `%LOCALAPPDATA%\EcranLCD\ecranlcd.log` ne contient que les erreurs, et l'éventuel instantané ARGB vit dans `%LOCALAPPDATA%\EcranLCD\argb-snapshot.json`.
 
-## Comment ça marche
-
-- **Écran LCD** : port série 9600 8N1 (DTR actif). Au démarrage, l'application envoie `F0 A5 5A 0F` (l'écran renvoie son numéro de série), puis `AA BB 64 CC DD` pour passer en mode affichage, puis le JPEG en continu. Le port est retrouvé via le VID USB `33C3` dans le registre, avec repli sur COM3.
-- **Rendu** : l'image de fond et les disques sont composés une seule fois, puis chaque trame ajoute les tableaux et est encodée en JPEG (qualité 92) sur un thread dédié.
-- **Capteurs** : LibreHardwareMonitor (PawnIO) pour les températures, les horloges CPU, la mémoire GPU ; `IOCTL_DISK_PERFORMANCE` pour l'activité des disques.
-- **Historique** : un anneau horodaté conserve toujours les 60 dernières secondes, quel que soit l'intervalle choisi.
+---
 
 ## Compilation
 
-```powershell
-dotnet build -c Release
+Prérequis : Windows 10/11, [.NET 10 SDK](https://dotnet.microsoft.com/download).
 
-# Exécutable autonome (nécessite le .NET 10 Desktop Runtime)
+```
+dotnet build -c Release
 dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o App
 ```
 
-Les DLL de `Lib/` (LibreHardwareMonitor et ses dépendances) sont copiées à côté de l'exécutable : elles doivent rester présentes dans le dossier de publication.
+Les DLL de `Lib/` (LibreHardwareMonitor et ses dépendances) sont copiées à côté de l'exécutable : elles doivent rester présentes dans le dossier de publication. Le binaire publié nécessite le **.NET 10 Desktop Runtime**.
 
-Modes de diagnostic utiles :
+Modes de diagnostic :
 
-```powershell
-EcranLCD.exe --preview [image.jpg]   # enregistre une trame PNG (sans ouvrir l'écran)
+```
+EcranLCD.exe --preview [image.jpg]   # enregistre une trame PNG sans ouvrir l'écran
 EcranLCD.exe --bench                 # mesure le coût du rendu et des relevés
 EcranLCD.exe --argb-dump             # liste les appareils vus par OpenRGB
 ```
+
+---
+
+## Structure du projet
+
+```
+EcranLCD/
+├── Program.cs              # toute l'application : rendu, tray, LCD, ARGB, alarme…
+├── EcranLCD.csproj
+├── app.ico                 # icône de la zone de notification (allumée)
+├── app-off.ico             # icône (éteinte)
+├── Lib/                    # LibreHardwareMonitor et dépendances
+├── docs/
+│   └── apercu.png          # capture pour ce README
+└── README.md
+```
+
+---
+
+## Technique
+
+- **Langage** : C# 13 / .NET 10, Windows Forms (tray et menus)
+- **Rendu** : GDI+ sur un bitmap 360 × 960, encodage JPEG, composition sur un thread dédié
+- **Écran** : port série 9600 8N1 (DTR actif) ; `F0 A5 5A 0F` (numéro de série), `AA BB 64 CC DD` (mode affichage), puis JPEG en continu
+- **Capteurs** : LibreHardwareMonitor (PawnIO) pour températures, horloges CPU et mémoire GPU ; `IOCTL_DISK_PERFORMANCE` pour les disques ; `GetSystemTimes` / `GlobalMemoryStatusEx` pour CPU et RAM
+- **Éclairage** : SDK réseau d'OpenRGB (TCP, port 6742)
+- **Persistance** : registre utilisateur, aucun fichier de configuration
+
+---
 
 ## Dépannage
 
