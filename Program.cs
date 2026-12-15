@@ -4709,15 +4709,15 @@ internal sealed class TrayContext : ApplicationContext
 
     private static readonly (string Name, Color Value)[] ArgbColorPresets =
     {
-        ("Rouge", Color.FromArgb(239, 68, 68)),
-        ("Orange", Color.FromArgb(251, 146, 60)),
-        ("Ambre", Color.FromArgb(251, 191, 36)),
-        ("Vert", Color.FromArgb(52, 211, 153)),
-        ("Cyan", Color.FromArgb(34, 211, 238)),
-        ("Bleu", Color.FromArgb(96, 165, 250)),
-        ("Violet", Color.FromArgb(167, 139, 250)),
-        ("Rose", Color.FromArgb(244, 114, 182)),
-        ("Blanc", Color.White),
+        ("Rouge", Color.FromArgb(255, 0, 0)),
+        ("Orange", Color.FromArgb(255, 128, 0)),
+        ("Ambre", Color.FromArgb(255, 191, 0)),
+        ("Vert", Color.FromArgb(0, 255, 0)),
+        ("Cyan", Color.FromArgb(0, 255, 255)),
+        ("Bleu", Color.FromArgb(0, 0, 255)),
+        ("Violet", Color.FromArgb(128, 0, 255)),
+        ("Rose", Color.FromArgb(255, 0, 128)),
+        ("Blanc", Color.FromArgb(255, 255, 255)),
     };
 
     // Sous-menu « Couleur » : teintes prêtes à l'emploi + sélecteur complet.
