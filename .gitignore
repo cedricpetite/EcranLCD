@@ -1,0 +1,9 @@
+# Sorties de compilation et de publication
+bin/
+obj/
+App/
+
+# Fichiers locaux
+*.user
+*.suo
+.vs/

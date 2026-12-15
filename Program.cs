@@ -1,0 +1,5309 @@
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+using System.Globalization;
+using System.IO.Ports;
+using System.Management;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using Computer = LibreHardwareMonitor.Hardware.Computer;
+using HardwareType = LibreHardwareMonitor.Hardware.HardwareType;
+using IHardware = LibreHardwareMonitor.Hardware.IHardware;
+using ISensor = LibreHardwareMonitor.Hardware.ISensor;
+using SensorType = LibreHardwareMonitor.Hardware.SensorType;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace EcranLCD;
+
+// Palette et style des tableaux. Trois thèmes complets, interchangeables à chaud.
+internal sealed class Theme
+{
+    internal static readonly Theme Classique = new(
+        "Classique", 12f, Color.FromArgb(9, 13, 24), 216,
+        Color.FromArgb(34, 211, 238), 70, 1f,
+        Color.FromArgb(148, 163, 184), Color.FromArgb(248, 250, 252), Color.FromArgb(226, 232, 240),
+        Color.FromArgb(34, 211, 238), Color.FromArgb(251, 191, 36),
+        Color.FromArgb(52, 211, 153), Color.FromArgb(96, 165, 250), Color.FromArgb(167, 139, 250),
+        Color.FromArgb(244, 114, 182), Color.FromArgb(52, 211, 153), Color.FromArgb(34, 211, 238),
+        Color.FromArgb(251, 191, 36), Color.FromArgb(226, 232, 240), 26);
+
+    internal static readonly Theme Neon = new(
+        "Néon", 3f, Color.FromArgb(20, 4, 30), 228,
+        Color.FromArgb(255, 0, 200), 150, 1.5f,
+        Color.FromArgb(196, 160, 214), Color.FromArgb(255, 240, 255), Color.FromArgb(245, 230, 250),
+        Color.FromArgb(255, 0, 200), Color.FromArgb(0, 255, 220),
+        Color.FromArgb(180, 80, 255), Color.FromArgb(255, 80, 220), Color.FromArgb(120, 180, 255),
+        Color.FromArgb(0, 255, 220), Color.FromArgb(0, 255, 180), Color.FromArgb(0, 255, 220),
+        Color.FromArgb(255, 0, 200), Color.FromArgb(255, 0, 200), 22);
+
+    internal static readonly Theme Hologramme = new(
+        "Hologramme", 20f, Color.FromArgb(240, 248, 255), 228,
+        Color.FromArgb(40, 90, 140), 100, 1f,
+        Color.FromArgb(70, 95, 120), Color.FromArgb(15, 30, 45), Color.FromArgb(25, 45, 65),
+        Color.FromArgb(0, 120, 200), Color.FromArgb(230, 120, 0),
+        Color.FromArgb(0, 150, 110), Color.FromArgb(30, 100, 220), Color.FromArgb(130, 60, 200),
+        Color.FromArgb(0, 150, 160), Color.FromArgb(0, 150, 110), Color.FromArgb(0, 120, 200),
+        Color.FromArgb(230, 120, 0), Color.FromArgb(30, 60, 90), 30);
+
+    internal static readonly Theme[] All = { Classique, Neon, Hologramme };
+
+    private static Theme _current = Classique;
+
+    internal static Theme Current
+    {
+        get => _current;
+        set => _current = value;
+    }
+
+    internal static Theme Find(string? name) =>
+        All.FirstOrDefault(theme => string.Equals(theme.Name, name, StringComparison.OrdinalIgnoreCase))
+        ?? Classique;
+
+    private Theme(string name, float cornerRadius, Color panelColor, int panelAlpha, Color border,
+        int borderAlpha, float borderWidth, Color header, Color primary, Color value,
+        Color accent1, Color accent2, Color accent3, Color cpu, Color ram, Color gpu, Color disk,
+        Color down, Color up, Color grid, int gridAlpha)
+    {
+        Name = name;
+        CornerRadius = cornerRadius;
+        PanelColor = panelColor;
+        PanelAlpha = panelAlpha;
+        Border = border;
+        BorderAlpha = borderAlpha;
+        BorderWidth = borderWidth;
+        Header = header;
+        PrimaryText = primary;
+        ValueText = value;
+        Accent1 = accent1;
+        Accent2 = accent2;
+        Accent3 = accent3;
+        Cpu = cpu;
+        Ram = ram;
+        Gpu = gpu;
+        Disk = disk;
+        Down = down;
+        Up = up;
+        Grid = grid;
+        GridAlpha = gridAlpha;
+    }
+
+    internal string Name { get; }
+    internal float CornerRadius { get; }
+    internal Color PanelColor { get; }
+    internal int PanelAlpha { get; }
+    internal Color Border { get; }
+    internal int BorderAlpha { get; }
+    internal float BorderWidth { get; }
+    internal Color Header { get; }
+    internal Color PrimaryText { get; }
+    internal Color ValueText { get; }
+    internal Color Accent1 { get; }
+    internal Color Accent2 { get; }
+    internal Color Accent3 { get; }
+    internal Color Cpu { get; }
+    internal Color Ram { get; }
+    internal Color Gpu { get; }
+    internal Color Disk { get; }
+    internal Color Down { get; }
+    internal Color Up { get; }
+    internal Color Grid { get; }
+    internal int GridAlpha { get; }
+}
+
+// Ressources GDI+ partagées : polices fixes et pinceaux/stylos recréés
+// uniquement au changement de thème (évite des dizaines d'allocations par trame).
+internal static class Ui
+{
+    internal static readonly Font Small = new("Segoe UI", 9f, FontStyle.Regular);
+    internal static readonly Font Scale = new("Segoe UI", 9.5f, FontStyle.Regular);
+    internal static readonly Font Regular = new("Segoe UI", 10.5f, FontStyle.Regular);
+    internal static readonly Font Regular11 = new("Segoe UI", 11f, FontStyle.Regular);
+    internal static readonly Font Regular12 = new("Segoe UI", 12f, FontStyle.Regular);
+    internal static readonly Font Value11_5 = new("Segoe UI", 11.5f, FontStyle.Regular);
+    internal static readonly Font Bold10_5 = new("Segoe UI", 10.5f, FontStyle.Bold);
+    internal static readonly Font Value12 = new("Segoe UI", 12f, FontStyle.Bold);
+    internal static readonly Font Value12_5 = new("Segoe UI", 12.5f, FontStyle.Bold);
+    internal static readonly Font Value15 = new("Segoe UI", 15f, FontStyle.Bold);
+
+    private static Theme? _theme;
+    private static SolidBrush _header = null!, _primary = null!, _value = null!,
+        _accent2 = null!, _accent3 = null!, _cpu = null!, _ram = null!, _disk = null!, _gpu = null!,
+        _down = null!, _up = null!, _scale = null!, _empty = null!, _track = null!,
+        _panel = null!, _mutable = null!, _mutableAlt = null!;
+    private static Pen _border = null!, _grid = null!, _flat = null!,
+        _cpuPen = null!, _ramPen = null!, _diskPen = null!, _gpuPen = null!,
+        _downPen = null!, _upPen = null!;
+
+    internal static SolidBrush Header => Brush(ref _header, t => t.Header);
+    internal static SolidBrush Primary => Brush(ref _primary, t => t.PrimaryText);
+    internal static SolidBrush Value => Brush(ref _value, t => t.ValueText);
+    internal static SolidBrush Accent2 => Brush(ref _accent2, t => t.Accent2);
+    internal static SolidBrush Accent3 => Brush(ref _accent3, t => t.Accent3);
+    internal static SolidBrush Cpu => Brush(ref _cpu, t => t.Cpu);
+    internal static SolidBrush Ram => Brush(ref _ram, t => t.Ram);
+    internal static SolidBrush Disk => Brush(ref _disk, t => t.Disk);
+    internal static SolidBrush Gpu => Brush(ref _gpu, t => t.Gpu);
+    internal static SolidBrush Down => Brush(ref _down, t => t.Down);
+    internal static SolidBrush Up => Brush(ref _up, t => t.Up);
+    internal static SolidBrush ScaleBrush => Brush(ref _scale, t => Color.FromArgb(150, t.Header));
+    internal static SolidBrush Empty => Brush(ref _empty, t => Color.FromArgb(110, t.Header));
+    internal static SolidBrush Track => Brush(ref _track, t => Color.FromArgb(40, t.Header));
+    internal static SolidBrush Panel => Brush(ref _panel, t => Color.FromArgb(t.PanelAlpha, t.PanelColor));
+
+    // Pinceau dont la couleur est changée avant chaque usage (dégradés dynamiques).
+    internal static SolidBrush Mutable => Brush(ref _mutable, t => t.Header);
+
+    // Second pinceau « mutable » : permet deux couleurs différentes dans un même dessin.
+    internal static SolidBrush MutableAlt => Brush(ref _mutableAlt, t => t.Header);
+
+    internal static Pen BorderPen
+    {
+        get { Ensure(); return _border; }
+    }
+
+    internal static Pen GridPen
+    {
+        get { Ensure(); return _grid; }
+    }
+
+    internal static Pen FlatPen
+    {
+        get { Ensure(); return _flat; }
+    }
+
+    internal static Pen CpuPen => ThemePen(ref _cpuPen, t => t.Cpu);
+    internal static Pen RamPen => ThemePen(ref _ramPen, t => t.Ram);
+    internal static Pen DiskPen => ThemePen(ref _diskPen, t => t.Disk);
+    internal static Pen GpuPen => ThemePen(ref _gpuPen, t => t.Gpu);
+    internal static Pen DownPen => ThemePen(ref _downPen, t => t.Down);
+    internal static Pen UpPen => ThemePen(ref _upPen, t => t.Up);
+
+    private static Pen ThemePen(ref Pen target, Func<Theme, Color> color)
+    {
+        Ensure();
+        if (target.Color != color(_theme!))
+            target.Color = color(_theme!);
+        return target;
+    }
+
+    private static SolidBrush Brush(ref SolidBrush target, Func<Theme, Color> color)
+    {
+        Ensure();
+        if (target.Color != color(_theme!))
+            target.Color = color(_theme!);
+        return target;
+    }
+
+    private static void Ensure()
+    {
+        if (ReferenceEquals(_theme, Theme.Current))
+            return;
+
+        _theme = Theme.Current;
+        Theme t = _theme;
+
+        (_header as IDisposable)?.Dispose();
+        (_primary as IDisposable)?.Dispose();
+        (_value as IDisposable)?.Dispose();
+        (_accent2 as IDisposable)?.Dispose();
+        (_accent3 as IDisposable)?.Dispose();
+        (_cpu as IDisposable)?.Dispose();
+        (_ram as IDisposable)?.Dispose();
+        (_disk as IDisposable)?.Dispose();
+        (_gpu as IDisposable)?.Dispose();
+        (_down as IDisposable)?.Dispose();
+        (_up as IDisposable)?.Dispose();
+        (_scale as IDisposable)?.Dispose();
+        (_empty as IDisposable)?.Dispose();
+        (_track as IDisposable)?.Dispose();
+        (_panel as IDisposable)?.Dispose();
+        (_mutable as IDisposable)?.Dispose();
+        (_mutableAlt as IDisposable)?.Dispose();
+        _border?.Dispose();
+        _grid?.Dispose();
+        _flat?.Dispose();
+        _cpuPen?.Dispose();
+        _ramPen?.Dispose();
+        _diskPen?.Dispose();
+        _gpuPen?.Dispose();
+        _downPen?.Dispose();
+        _upPen?.Dispose();
+
+        _header = new SolidBrush(t.Header);
+        _primary = new SolidBrush(t.PrimaryText);
+        _value = new SolidBrush(t.ValueText);
+        _accent2 = new SolidBrush(t.Accent2);
+        _accent3 = new SolidBrush(t.Accent3);
+        _cpu = new SolidBrush(t.Cpu);
+        _ram = new SolidBrush(t.Ram);
+        _disk = new SolidBrush(t.Disk);
+        _gpu = new SolidBrush(t.Gpu);
+        _down = new SolidBrush(t.Down);
+        _up = new SolidBrush(t.Up);
+        _scale = new SolidBrush(Color.FromArgb(150, t.Header));
+        _empty = new SolidBrush(Color.FromArgb(110, t.Header));
+        _track = new SolidBrush(Color.FromArgb(40, t.Header));
+        _panel = new SolidBrush(Color.FromArgb(t.PanelAlpha, t.PanelColor));
+        _mutable = new SolidBrush(t.Header);
+        _mutableAlt = new SolidBrush(t.Header);
+        _border = new Pen(Color.FromArgb(t.BorderAlpha, t.Border), t.BorderWidth);
+        _grid = new Pen(Color.FromArgb(t.GridAlpha, t.Grid), 1f);
+        _flat = new Pen(Color.FromArgb(80, t.Header), 1.5f);
+        _cpuPen = new Pen(t.Cpu, 2f) { LineJoin = LineJoin.Round };
+        _ramPen = new Pen(t.Ram, 2f) { LineJoin = LineJoin.Round };
+        _diskPen = new Pen(t.Disk, 2f) { LineJoin = LineJoin.Round };
+        _gpuPen = new Pen(t.Gpu, 2f) { LineJoin = LineJoin.Round };
+        _downPen = new Pen(t.Down, 2f) { LineJoin = LineJoin.Round };
+        _upPen = new Pen(t.Up, 2f) { LineJoin = LineJoin.Round };
+    }
+}
+
+// Affiche une image JPEG sur l'écran LCD 360x960 du boîtier (USB série VID 33C3),
+// avec l'espace des disques superposé en haut et une icône de notification.
+//
+// Protocole réel, relevé sur l'application d'origine :
+//   ouverture 9600 8N1 + DTR, F0 A5 5A 0F (l'écran renvoie son n° de série),
+//   AA BB 64 CC DD (mode affichage), puis JPEG baseline brut en continu.
+internal static class Program
+{
+    internal const int PanelWidth = 360;
+    internal const int PanelHeight = 960;
+
+    internal static readonly byte[] InitQuery = [0xF0, 0xA5, 0x5A, 0x0F];
+    internal static readonly byte[] InitDisplay = [0xAA, 0xBB, 0x64, 0xCC, 0xDD];
+
+    internal readonly record struct DriveSnapshot(string Letter, string Label, long Total, long Free)
+    {
+        public long Used => Total - Free;
+    }
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        try
+        {
+            return Run(args);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "EcranLCD", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return 1;
+        }
+    }
+
+    private static int Run(string[] args)
+    {
+        PreloadHardwareLib();
+
+        string? imagePath = null;
+        string? portArg = null;
+        bool install = false;
+        bool uninstall = false;
+        int quality = 92;
+        double? intervalSeconds = null;
+
+        for (int i = 0; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--install":
+                    install = true;
+                    break;
+                case "--uninstall":
+                    uninstall = true;
+                    break;
+                case "--port" when i + 1 < args.Length:
+                    portArg = args[++i];
+                    break;
+                case "--quality" when i + 1 < args.Length:
+                    quality = int.Parse(args[++i], CultureInfo.InvariantCulture);
+                    break;
+                case "--interval" when i + 1 < args.Length:
+                    intervalSeconds = double.Parse(args[++i], CultureInfo.InvariantCulture);
+                    break;
+                default:
+                    if (!args[i].StartsWith("--", StringComparison.Ordinal))
+                        imagePath ??= args[i];
+                    break;
+            }
+        }
+
+        // Sinon, la valeur mémorisée dans le registre (choisie via le menu).
+        if (intervalSeconds is null)
+            intervalSeconds = LoadRefreshInterval();
+
+        Alignment = LoadPanelAlignment();
+        VisiblePanels = LoadVisiblePanels();
+        Theme.Current = Theme.Find(LoadThemeName());
+
+        if (install)
+        {
+            InstallStartup(imagePath);
+            return 0;
+        }
+
+        if (uninstall)
+        {
+            UninstallStartup();
+            return 0;
+        }
+
+        // Aperçu hors écran : enregistre la composition en PNG (mise au point).
+        if (args.Contains("--preview"))
+        {
+            string target = Environment.GetEnvironmentVariable("ECRANLCD_PREVIEW_PATH")
+                is { Length: > 0 } custom
+                ? custom
+                : Path.Combine(Path.GetTempPath(), "EcranLCD-preview.png");
+            string previewPath = imagePath ?? LoadImagePath()
+                ?? Path.Combine(AppContext.BaseDirectory, "image.jpg");
+            using Bitmap panel = LoadPanelImage(previewPath, LoadImageCrop(previewPath));
+            DriveSnapshot[] drives = ReadDrives();
+            using Bitmap baseFrame = ComposeBase(panel, drives);
+
+            var traffic = new TrafficSampler();
+            var system = new SystemSampler();
+            if (Environment.GetEnvironmentVariable("ECRANLCD_PREVIEW") == "1")
+            {
+                var random = new Random(7);
+                for (int i = 0; i < 60; i++)
+                {
+                    traffic.Push(
+                        380_000 + 320_000 * Math.Sin(i / 9.0) + random.Next(-45_000, 45_000),
+                        70_000 + 45_000 * Math.Cos(i / 5.0) + random.Next(-9_000, 9_000));
+                    system.Push(
+                        28 + 22 * Math.Sin(i / 7.0) + random.Next(-4, 5),
+                        58 + 8 * Math.Cos(i / 11.0) + random.Next(-2, 3),
+                        12 + 10 * Math.Sin(i / 4.0) + random.Next(-3, 4),
+                        30 + 25 * Math.Sin(i / 6.0) + random.Next(-5, 6));
+                }
+            }
+            else
+            {
+                traffic.Sample();
+                system.Sample();
+            }
+
+            ThermalInfo.Sample(force: true);
+            using Bitmap frame = ComposeFrameBitmap(baseFrame, drives.Length, traffic, system,
+                BuildSleepStatus(LoadSleepMinutes(), LoadSleepTarget(), LoadSleepWindow(), false));
+            frame.Save(target, ImageFormat.Png);
+            if (Environment.GetEnvironmentVariable("ECRANLCD_PREVIEW_NOOPEN") != "1")
+                Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+            return 0;
+        }
+
+        // Banc d'essai interne (mise au point des performances).
+        if (args.Contains("--bench"))
+        {
+            RunBench(imagePath, quality);
+            return 0;
+        }
+
+        // Diagnostic de l'éclairage ARGB : liste les appareils vus par OpenRGB.
+        if (args.Contains("--argb-dump"))
+        {
+            string target = Path.Combine(Path.GetTempPath(), "EcranLCD-argb.txt");
+            var report = new StringBuilder();
+            try
+            {
+                using var client = new OpenRgbClient();
+                report.AppendLine("OpenRGB : protocole " + client.ProtocolVersion);
+                List<RgbDevice> devices = client.GetDevices();
+                foreach (RgbDevice device in devices)
+                {
+                    report.AppendLine($"#{device.Index} {device.Name} [{device.Vendor}] type={device.Type} LED={device.Colors.Count} mode actif={device.ActiveMode}");
+                    report.AppendLine("  couleurs : " + string.Join(" ", device.Colors.Take(24).Select(c => c.ToString())));
+                    foreach (RgbMode mode in device.Modes)
+                    {
+                        report.AppendLine($"  mode {mode.Index} : {mode.Name} | flags=0x{mode.Flags:X} | couleurs={mode.ColorMode} n={mode.Colors.Count} | lum={mode.Brightness}/{mode.BrightnessMin}-{mode.BrightnessMax} | vit={mode.Speed}/{mode.SpeedMin}-{mode.SpeedMax}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                report.AppendLine("ERREUR : " + ex.GetType().Name + " : " + ex.Message);
+            }
+            File.WriteAllText(target, report.ToString());
+            return 0;
+        }
+
+        // Diagnostic : coupe ou rétablit l'éclairage ARGB (même code que le menu).
+        if (args.Contains("--argb-off") || args.Contains("--argb-on"))
+        {
+            string target = Path.Combine(Path.GetTempPath(), "EcranLCD-argb.txt");
+            bool off = args.Contains("--argb-off");
+            try
+            {
+                string message;
+                if (off)
+                {
+                    message = "OK : " + ArgbLighting.TurnOff();
+                }
+                else
+                {
+                    ArgbLighting.TurnOn();
+                    message = "OK : éclairage rétabli.";
+                }
+                Program.SaveArgbOff(off);
+                File.WriteAllText(target, message);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                File.WriteAllText(target, "ERREUR : " + ex.Message);
+                return 1;
+            }
+        }
+
+        using var mutex = new Mutex(true, @"Local\EcranLCD", out bool firstInstance);
+        if (!firstInstance)
+            return 0;
+
+        // Priorité : argument de ligne de commande, puis image choisie dans le menu,
+        // puis image.jpg livrée avec l'application.
+        string defaultImage = Path.Combine(AppContext.BaseDirectory, "image.jpg");
+        string image = imagePath is null ? LoadImagePath() ?? defaultImage : Path.GetFullPath(imagePath);
+        if (!File.Exists(image))
+            image = defaultImage;
+
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        Application.Run(new TrayContext(image, portArg, quality, intervalSeconds.Value));
+        return 0;
+    }
+
+    internal static Icon LoadIcon(string resourceName)
+    {
+        using Stream? stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName);
+        // Clone : l'icône système est partagée et ne doit pas être libérée avec l'application.
+        return stream is null
+            ? (Icon)SystemIcons.Application.Clone()
+            : new Icon(stream, SystemInformation.SmallIconSize);
+    }
+
+    // Hors publication mono-fichier, LibreHardwareMonitorLib.dll est copié à côté de
+    // l'exécutable sans figurer dans le fichier de dépendances : on le charge à la main.
+    private static void PreloadHardwareLib()
+    {
+        try
+        {
+            string path = Path.Combine(AppContext.BaseDirectory, "LibreHardwareMonitorLib.dll");
+            if (File.Exists(path))
+                Assembly.LoadFrom(path);
+        }
+        catch
+        {
+            // le chargement normal reste tenté ensuite
+        }
+    }
+
+    // Journal minimal : une ligne par nouvelle erreur, dans %LOCALAPPDATA%\EcranLCD.
+    internal static void WriteLog(string message)
+    {
+        try
+        {
+            string dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EcranLCD");
+            Directory.CreateDirectory(dir);
+            string file = Path.Combine(dir, "ecranlcd.log");
+            if (File.Exists(file) && new FileInfo(file).Length > 512 * 1024)
+                File.Delete(file);
+            File.AppendAllText(file, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  "
+                + message + Environment.NewLine);
+        }
+        catch
+        {
+            // le journal ne doit jamais perturber l'affichage
+        }
+    }
+
+    // Charge l'image et la ramène au format exact de l'écran (360x960).
+    // Sans cadrage mémorisé : recadrage centré. Sinon la zone choisie est appliquée.
+    internal static Bitmap LoadPanelImage(string path, ImageCrop? crop = null)
+    {
+        using var source = Image.FromFile(path);
+        var bitmap = new Bitmap(PanelWidth, PanelHeight, PixelFormat.Format24bppRgb);
+        using var g = Graphics.FromImage(bitmap);
+        g.Clear(Color.Black);
+
+        if (crop is { IsValid: true } selection)
+        {
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.SmoothingMode = SmoothingMode.HighQuality;
+
+            var wanted = new RectangleF(
+                (float)(selection.Left * source.Width),
+                (float)(selection.Top * source.Height),
+                (float)((selection.Right - selection.Left) * source.Width),
+                (float)((selection.Bottom - selection.Top) * source.Height));
+            RectangleF visible = RectangleF.Intersect(wanted,
+                new RectangleF(0, 0, source.Width, source.Height));
+
+            if (visible.Width > 0 && visible.Height > 0)
+            {
+                var target = new RectangleF(
+                    (visible.X - wanted.X) / wanted.Width * PanelWidth,
+                    (visible.Y - wanted.Y) / wanted.Height * PanelHeight,
+                    visible.Width / wanted.Width * PanelWidth,
+                    visible.Height / wanted.Height * PanelHeight);
+                g.DrawImage(source, target, visible, GraphicsUnit.Pixel);
+            }
+        }
+        else if (source.Width == PanelWidth && source.Height == PanelHeight)
+        {
+            // Rectangle explicite : DrawImageUnscaled respecte le DPI du fichier
+            // (un JPEG en 300 dpi serait dessiné en 115x307 au lieu de 360x960).
+            g.DrawImage(source, new Rectangle(0, 0, PanelWidth, PanelHeight),
+                0, 0, source.Width, source.Height, GraphicsUnit.Pixel);
+        }
+        else
+        {
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.SmoothingMode = SmoothingMode.HighQuality;
+
+            double scale = Math.Max((double)PanelWidth / source.Width, (double)PanelHeight / source.Height);
+            int w = (int)Math.Round(source.Width * scale);
+            int h = (int)Math.Round(source.Height * scale);
+            g.DrawImage(source, new Rectangle((PanelWidth - w) / 2, (PanelHeight - h) / 2, w, h));
+        }
+
+        return bitmap;
+    }
+
+    internal static Bitmap CreateBlackBitmap()
+    {
+        var bitmap = new Bitmap(PanelWidth, PanelHeight, PixelFormat.Format24bppRgb);
+        using var g = Graphics.FromImage(bitmap);
+        g.Clear(Color.Black);
+        return bitmap;
+    }
+
+    internal static byte[] CreateBlackJpeg()
+    {
+        using Bitmap bitmap = CreateBlackBitmap();
+        return EncodeJpeg(bitmap, 80);
+    }
+
+    // Superpose le tableau des disques et le graphique réseau en haut de l'image.
+    // Le fond (image + disques) est calculé une fois puis réutilisé à chaque seconde.
+    internal static Bitmap ComposeBase(Bitmap panel, DriveSnapshot[] drives)
+    {
+        var frame = new Bitmap(PanelWidth, PanelHeight, PixelFormat.Format24bppRgb);
+        using var g = Graphics.FromImage(frame);
+        g.DrawImage(panel, new Rectangle(0, 0, PanelWidth, PanelHeight),
+            0, 0, panel.Width, panel.Height, GraphicsUnit.Pixel);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        if (IsVisible(PanelKind.Disks))
+            DrawDiskPanel(g, drives, DiskTop(g, drives.Length));
+        return frame;
+    }
+
+    internal static Bitmap ComposeFrameBitmap(Bitmap baseFrame, int driveCount,
+        TrafficSampler? traffic, SystemSampler? system, SleepStatus sleep)
+    {
+        var frame = new Bitmap(PanelWidth, PanelHeight, PixelFormat.Format24bppRgb);
+        using var g = Graphics.FromImage(frame);
+        DrawFrame(g, baseFrame, driveCount, traffic, system, sleep);
+        return frame;
+    }
+
+    // Dessine la trame complète dans un Graphics existant (réutilisé par le moteur de rendu).
+    internal static void DrawFrame(Graphics g, Bitmap baseFrame, int driveCount,
+        TrafficSampler? traffic, SystemSampler? system, SleepStatus sleep)
+    {
+        g.DrawImage(baseFrame, new Rectangle(0, 0, PanelWidth, PanelHeight),
+            0, 0, baseFrame.Width, baseFrame.Height, GraphicsUnit.Pixel);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+
+        // Le panneau des disques est déjà dessiné : on ajoute les tableaux visibles.
+        if (IsVisible(PanelKind.Clock))
+            DrawClockPanel(g, DateTime.Now, StackTop(g, driveCount));
+        if (IsVisible(PanelKind.Network))
+            DrawTrafficPanel(g, traffic, TrafficTop(g, driveCount));
+        if (IsVisible(PanelKind.System))
+            DrawSystemPanel(g, system, SystemTop(g, driveCount));
+        if (IsVisible(PanelKind.Temperature))
+            DrawTemperaturePanel(g, TemperatureTop(g, driveCount));
+        if (IsVisible(PanelKind.Sleep))
+            DrawSleepPanel(g, sleep, PanelTopOf(g, driveCount, PanelKind.Sleep));
+        if (IsVisible(PanelKind.Hardware))
+            DrawHardwarePanel(g, PanelTopOf(g, driveCount, PanelKind.Hardware));
+
+        // Alarme de surchauffe : toujours visible, même si le tableau est masqué.
+        if (ThermalInfo.Overheat is { } overheat)
+            DrawOverheatBanner(g, overheat);
+    }
+
+    private static readonly Font AlarmTitleFont = new("Segoe UI", 22f, FontStyle.Bold);
+    private static readonly Font AlarmValueFont = new("Segoe UI", 16f, FontStyle.Bold);
+    private static readonly Font AlarmTextFont = new("Segoe UI", 11.5f, FontStyle.Regular);
+
+    // Bandeau rouge d'alerte quand un composant dépasse le seuil d'alarme pendant 5 s.
+    private static void DrawOverheatBanner(Graphics g, ThermalInfo.OverheatInfo overheat)
+    {
+        var panel = new RectangleF(12, 360, PanelWidth - 24, 200);
+        using (GraphicsPath path = RoundedRect(panel, 16f))
+        {
+            using (var fill = new SolidBrush(Color.FromArgb(230, 127, 29, 29)))
+                g.FillPath(fill, path);
+            using var border = new Pen(Color.FromArgb(255, 252, 165, 165), 2.5f);
+            g.DrawPath(border, path);
+        }
+
+        var center = new StringFormat
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center,
+        };
+        g.DrawString("SURCHAUFFE", AlarmTitleFont, Brushes.White,
+            new RectangleF(panel.X, panel.Y + 18, panel.Width, 46), center);
+        g.DrawString(overheat.Component + " : "
+                + overheat.Temperature.ToString("0", CultureInfo.InvariantCulture) + " °C",
+            AlarmValueFont, Brushes.White,
+            new RectangleF(panel.X, panel.Y + 70, panel.Width, 34), center);
+        g.DrawString("Éteignez l'ordinateur", AlarmTextFont, Brushes.White,
+            new RectangleF(panel.X, panel.Y + 116, panel.Width, 26), center);
+        g.DrawString("Température supérieure à " + ThermalInfo.Threshold + " °C", AlarmTextFont, Brushes.White,
+            new RectangleF(panel.X, panel.Y + 146, panel.Width, 26), center);
+
+        using var frame = new Pen(Color.FromArgb(255, 220, 38, 38), 6f);
+        g.DrawRectangle(frame, 3, 3, PanelWidth - 7, PanelHeight - 7);
+    }
+
+    // Mesure le coût des étapes de composition (diagnostic : EcranLCD.exe --bench).
+    private static void RunBench(string? imagePath, int quality)
+    {
+        var report = new List<string>();
+        try
+        {
+            string path = imagePath ?? LoadImagePath() ?? Path.Combine(AppContext.BaseDirectory, "image.jpg");
+            using Bitmap panel = LoadPanelImage(path);
+            DriveSnapshot[] drives = ReadDrives();
+            var traffic = new TrafficSampler();
+            var system = new SystemSampler();
+            var random = new Random(7);
+            for (int i = 0; i < 60; i++)
+            {
+                traffic.Push(380_000 + 320_000 * Math.Sin(i / 9.0) + random.Next(-45_000, 45_000),
+                    70_000 + 45_000 * Math.Cos(i / 5.0) + random.Next(-9_000, 9_000));
+                system.Push(28 + 22 * Math.Sin(i / 7.0) + random.Next(-4, 5),
+                    58 + 8 * Math.Cos(i / 11.0) + random.Next(-2, 3),
+                    12 + 10 * Math.Sin(i / 4.0) + random.Next(-3, 4),
+                    30 + 25 * Math.Sin(i / 6.0) + random.Next(-5, 6));
+            }
+
+            ThermalInfo.Sample(force: true);
+            var sleep = new SleepStatus(true, true, false, 1800, 3600, SleepTarget.Both);
+
+            string Measure(string label, int iterations, Action action)
+            {
+                action();
+                var sw = Stopwatch.StartNew();
+                for (int i = 0; i < iterations; i++)
+                    action();
+                sw.Stop();
+                return $"{label,-34} {sw.Elapsed.TotalMilliseconds / iterations,7:0.00} ms";
+            }
+
+            using Bitmap baseFrame = ComposeBase(panel, drives);
+            using Bitmap frame = ComposeFrameBitmap(baseFrame, drives.Length, traffic, system, sleep);
+            byte[] jpeg = EncodeJpeg(frame, quality);
+            report.Add("JPEG : " + jpeg.Length + " octets, " + drives.Length + " disques");
+            report.Add(Measure("ComposeBase", 30, () => ComposeBase(panel, drives).Dispose()));
+            report.Add(Measure("ComposeFrameBitmap", 30,
+                () => ComposeFrameBitmap(baseFrame, drives.Length, traffic, system, sleep).Dispose()));
+            report.Add(Measure("EncodeJpeg", 30, () => EncodeJpeg(frame, quality)));
+            report.Add("--- échantillonnage ---");
+            report.Add(Measure("ThermalInfo.Sample (forcé)", 5, () => ThermalInfo.Sample(force: true)));
+            report.Add(Measure("SystemSampler.Sample", 10, () => system.Sample()));
+            report.Add(Measure("TrafficSampler.Sample", 10, () => traffic.Sample()));
+
+            // Coût d'un cycle de relevé (une fois par seconde en fonctionnement).
+            report.Add("capteurs : " + string.Join(", ",
+                ThermalInfo.Rows.Select(row => row.Label + " " + row.Value.ToString("0.0", CultureInfo.InvariantCulture)))
+                + " | CPU " + ThermalInfo.CpuClockMhz.ToString("0", CultureInfo.InvariantCulture) + " MHz"
+                + " | GPU " + ThermalInfo.GpuLoadPercent.ToString("0.0", CultureInfo.InvariantCulture) + " %");
+
+            var computer = new Computer { IsCpuEnabled = true, IsGpuEnabled = true, IsStorageEnabled = true };
+            computer.Open();
+            foreach (IHardware hardware in computer.Hardware)
+            {
+                hardware.Update();
+                report.Add(Measure("LHM " + hardware.HardwareType + " Update", 10, () => hardware.Update()));
+                foreach (IHardware sub in hardware.SubHardware)
+                    report.Add(Measure("  LHM sous-" + sub.HardwareType + " Update", 10, () => sub.Update()));
+            }
+            computer.Close();
+        }
+        catch (Exception ex)
+        {
+            report.Add("ERREUR : " + ex);
+        }
+
+        File.WriteAllLines(Path.Combine(Path.GetTempPath(), "EcranLCD-bench.txt"), report);
+    }
+
+    internal const float PanelLeft = 8f;
+    internal const float PanelWidthPx = 344f;
+    internal const float PanelTop = 6f;
+    private const float PanelGap = 8f;
+    private const float PanelBottom = 6f;
+    private const float TemperaturePanelHeight = 108f;
+    private const float SleepPanelHeight = 64f;
+    private const float HardwarePanelHeight = 116f;
+    internal const float DiskPadTop = 10f;
+    internal const float DiskHeaderHeight = 20f;
+    internal const float DiskRowHeight = 30f;
+    internal const float DiskPadBottom = 8f;
+
+    internal enum PanelAlignment
+    {
+        Top,
+        Bottom,
+    }
+
+    [Flags]
+    internal enum PanelKind
+    {
+        None = 0,
+        Clock = 1,
+        Disks = 2,
+        Network = 4,
+        System = 8,
+        Temperature = 16,
+        Sleep = 32,
+        Hardware = 64,
+        All = Clock | Disks | Network | System | Temperature | Sleep | Hardware,
+    }
+
+    [Flags]
+    internal enum SleepTarget
+    {
+        None = 0,
+        Case = 1,
+        Computer = 2,
+        Both = Case | Computer,
+    }
+
+    internal enum SleepWindow
+    {
+        Always,
+        Night,
+    }
+
+    private static readonly PanelKind[] PanelOrder =
+    {
+        PanelKind.Clock, PanelKind.Disks, PanelKind.Network, PanelKind.System,
+        PanelKind.Temperature, PanelKind.Sleep, PanelKind.Hardware,
+    };
+
+    // État de la mise en veille, transmis au rendu du 6e tableau.
+    internal readonly record struct SleepStatus(bool Enabled, bool InWindow, bool Sleeping,
+        int RemainingSeconds, int TotalSeconds, SleepTarget Target);
+
+    private static PanelAlignment _alignment = PanelAlignment.Top;
+    private static PanelKind _visiblePanels = PanelKind.All;
+
+    internal static PanelAlignment Alignment
+    {
+        get => _alignment;
+        set => _alignment = value;
+    }
+
+    internal static PanelKind VisiblePanels
+    {
+        get => _visiblePanels;
+        set => _visiblePanels = value;
+    }
+
+    private static bool IsVisible(PanelKind kind) => (_visiblePanels & kind) != 0;
+
+    private static float DiskPanelHeight(int driveCount) =>
+        DiskPadTop + DiskHeaderHeight + driveCount * DiskRowHeight + DiskPadBottom;
+
+    // --- Horloge -------------------------------------------------------------
+
+    private const float ClockTargetWidth = 180f;
+    private static Font? _clockFont;
+
+    // Police dimensionnée pour que « 00:00 » mesure environ ClockTargetWidth pixels.
+    private static Font ClockFont()
+    {
+        if (_clockFont is not null)
+            return _clockFont;
+
+        using var probe = new Font("Segoe UI", 100f, FontStyle.Regular, GraphicsUnit.Point);
+        using var canvas = new Bitmap(1, 1);
+        using var g = Graphics.FromImage(canvas);
+        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        SizeF size = g.MeasureString("00:00", probe, PointF.Empty, StringFormat.GenericTypographic);
+        float points = Math.Clamp(100f * ClockTargetWidth / size.Width, 24f, 130f);
+        _clockFont = new Font("Segoe UI", points, FontStyle.Regular, GraphicsUnit.Point);
+        return _clockFont;
+    }
+
+    private static float ClockPanelHeight(Graphics g) => ClockFont().GetHeight(g) + 16f;
+
+    // Hauteur d'un tableau donné.
+    private static float PanelHeightOf(PanelKind kind, Graphics g, int driveCount) => kind switch
+    {
+        PanelKind.Clock => ClockPanelHeight(g),
+        PanelKind.Disks => DiskPanelHeight(driveCount),
+        PanelKind.Network => TrafficPanelHeight,
+        PanelKind.System => SystemPanelHeight(),
+        PanelKind.Temperature => TemperaturePanelHeight,
+        PanelKind.Sleep => SleepPanelHeight,
+        PanelKind.Hardware => HardwarePanelHeight,
+        _ => 0f,
+    };
+
+    // Hauteur totale de la pile des tableaux visibles.
+    private static float StackHeight(Graphics g, int driveCount)
+    {
+        float height = 0;
+        bool first = true;
+        foreach (PanelKind kind in PanelOrder)
+        {
+            if (!IsVisible(kind))
+                continue;
+            if (!first)
+                height += PanelGap;
+            height += PanelHeightOf(kind, g, driveCount);
+            first = false;
+        }
+        return height;
+    }
+
+    // Origine de la pile : en haut de l'écran ou collée en bas.
+    private static float StackTop(Graphics g, int driveCount)
+    {
+        if (_alignment == PanelAlignment.Top)
+            return PanelTop;
+
+        float top = PanelHeight - PanelBottom - StackHeight(g, driveCount);
+        return Math.Max(PanelTop, top);
+    }
+
+    // Position du tableau demandé, en sautant les tableaux masqués.
+    private static float PanelTopOf(Graphics g, int driveCount, PanelKind wanted)
+    {
+        float y = StackTop(g, driveCount);
+        foreach (PanelKind kind in PanelOrder)
+        {
+            if (kind == wanted)
+                return y;
+            if (!IsVisible(kind))
+                continue;
+            y += PanelHeightOf(kind, g, driveCount) + PanelGap;
+        }
+        return y;
+    }
+
+    private static float DiskTop(Graphics g, int driveCount) => PanelTopOf(g, driveCount, PanelKind.Disks);
+
+    private static float TrafficTop(Graphics g, int driveCount) => PanelTopOf(g, driveCount, PanelKind.Network);
+
+    internal const float TrafficPanelHeight = 108f;
+
+    private static float SystemTop(Graphics g, int driveCount) => PanelTopOf(g, driveCount, PanelKind.System);
+
+    private static float SystemPanelHeight() => 140f;
+
+    private static float TemperatureTop(Graphics g, int driveCount) =>
+        PanelTopOf(g, driveCount, PanelKind.Temperature);
+
+    private static void DrawClockPanel(Graphics g, DateTime time, float top)
+    {
+        float height = ClockPanelHeight(g);
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, height);
+
+        DrawPanelBackground(g, panel);
+
+        Font font = ClockFont();
+        SolidBrush brush = Ui.Primary;
+        StringFormat format = StringFormat.GenericTypographic;
+
+        string text = time.ToString("HH:mm", CultureInfo.InvariantCulture);
+        SizeF size = g.MeasureString(text, font, PointF.Empty, format);
+        g.DrawString(text, font, brush,
+            PanelLeft + (PanelWidthPx - size.Width) / 2f,
+            top + (height - size.Height) / 2f,
+            format);
+    }
+
+    internal static DriveSnapshot[] ReadDrives()
+    {
+        var list = new List<DriveSnapshot>();
+        foreach (DriveInfo drive in DriveInfo.GetDrives())
+        {
+            try
+            {
+                if (!drive.IsReady || drive.TotalSize <= 0)
+                    continue;
+                if (drive.DriveType != DriveType.Fixed && drive.DriveType != DriveType.Removable)
+                    continue;
+
+                string letter = drive.Name.TrimEnd('\\');
+                list.Add(new DriveSnapshot(letter, drive.VolumeLabel ?? "", drive.TotalSize, drive.AvailableFreeSpace));
+            }
+            catch
+            {
+                // lecteur non accessible : on l'ignore
+            }
+        }
+        return list.OrderBy(d => d.Letter, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private static void DrawDiskPanel(Graphics g, DriveSnapshot[] drives, float top)
+    {
+        float height = DiskPanelHeight(drives.Length);
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, height);
+
+        DrawPanelBackground(g, panel);
+
+        Font headerFont = Ui.Regular;
+        Font valueFont = Ui.Value11_5;
+        Font driveFont = Ui.Bold10_5;
+        Font labelFont = Ui.Regular11;
+
+        SolidBrush headerBrush = Ui.Header;
+        SolidBrush driveBrush = Ui.Primary;
+        SolidBrush labelBrush = Ui.Header;
+        SolidBrush totalBrush = Ui.Value;
+        SolidBrush usedBrush = Ui.Accent2;
+        SolidBrush freeBrush = Ui.Accent3;
+
+        var right = new StringFormat
+        {
+            Alignment = StringAlignment.Far,
+            LineAlignment = StringAlignment.Center,
+            Trimming = StringTrimming.EllipsisCharacter,
+        };
+        var near = new StringFormat
+        {
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Center,
+            Trimming = StringTrimming.EllipsisCharacter,
+        };
+
+        float headerY = top + DiskPadTop;
+        g.DrawString("Disque", headerFont, headerBrush, new RectangleF(20, headerY, 110, DiskHeaderHeight), near);
+        g.DrawString("Total", headerFont, headerBrush, new RectangleF(130, headerY, 68, DiskHeaderHeight), right);
+        g.DrawString("Utilisé", headerFont, headerBrush, new RectangleF(198, headerY, 74, DiskHeaderHeight), right);
+        g.DrawString("Libre", headerFont, headerBrush, new RectangleF(272, headerY, 68, DiskHeaderHeight), right);
+
+        float y = headerY + DiskHeaderHeight;
+        foreach (DriveSnapshot drive in drives)
+        {
+            g.DrawString(drive.Letter, driveFont, driveBrush, new RectangleF(20, y, 20, DiskRowHeight), near);
+            g.DrawString(drive.Label, labelFont, labelBrush, new RectangleF(40, y, 90, DiskRowHeight), near);
+            g.DrawString(FormatSize(drive.Total), valueFont, totalBrush, new RectangleF(130, y, 68, DiskRowHeight), right);
+            g.DrawString(FormatSize(drive.Used), valueFont, usedBrush, new RectangleF(198, y, 74, DiskRowHeight), right);
+            g.DrawString(FormatSize(drive.Free), valueFont, freeBrush, new RectangleF(272, y, 68, DiskRowHeight), right);
+            y += DiskRowHeight;
+        }
+    }
+
+    // Panneau « Réseau » : débits instantanés + courbes des 60 dernières secondes.
+    private static void DrawTrafficPanel(Graphics g, TrafficSampler? traffic, float top)
+    {
+        const float height = 108f;
+        const float graphLeft = 20f;
+        const float graphTopOffset = 36f;
+        const float graphWidth = 320f;
+        const float graphHeight = 62f;
+
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, height);
+        DrawPanelBackground(g, panel);
+
+        Font titleFont = Ui.Regular;
+        Font valueFont = Ui.Value12_5;
+        Font scaleFont = Ui.Scale;
+
+        SolidBrush headerBrush = Ui.Header;
+        SolidBrush downBrush = Ui.Down;
+        SolidBrush upBrush = Ui.Up;
+        SolidBrush scaleBrush = Ui.ScaleBrush;
+
+        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+        var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+
+        g.DrawString("Réseau", titleFont, headerBrush, new RectangleF(20, top + 6, 80, 18), near);
+
+        double downNow = traffic?.DownNow ?? 0;
+        double upNow = traffic?.UpNow ?? 0;
+        g.DrawString("▼ " + FormatRate(downNow), valueFont, downBrush,
+            new RectangleF(100, top + 4, 130, 20), right);
+        g.DrawString("▲ " + FormatRate(upNow), valueFont, upBrush,
+            new RectangleF(232, top + 4, 110, 20), right);
+
+        var graph = new RectangleF(graphLeft, top + graphTopOffset, graphWidth, graphHeight);
+        float bottom = graph.Bottom;
+        float rightEdge = graph.Right;
+
+        // Échelle automatique : on garde une valeur ronde au-dessus du pic observé.
+        double peak = 0;
+        int count = traffic?.Count ?? 0;
+        for (int i = 0; i < count; i++)
+        {
+            (double down, double up) = traffic!.At(i);
+            peak = Math.Max(peak, Math.Max(down, up));
+        }
+        double max = NiceCeiling(Math.Max(peak, 1024));
+
+        Pen grid = Ui.GridPen;
+        {
+            for (int line = 1; line <= 2; line++)
+            {
+                float y = bottom - graphHeight * line / 3f;
+                g.DrawLine(grid, graphLeft, y, rightEdge, y);
+            }
+            g.DrawLine(grid, graphLeft, bottom, rightEdge, bottom);
+        }
+
+        if (count > 1)
+        {
+            DrawArea(g, traffic!, count, graph, max, true);
+            DrawArea(g, traffic!, count, graph, max, false);
+        }
+        else
+        {
+            Pen flat = Ui.FlatPen;
+            g.DrawLine(flat, graphLeft, bottom - 1, rightEdge, bottom - 1);
+        }
+
+        // Échelle du graphique (valeur haute), dessinée au-dessus des courbes.
+        g.DrawString(FormatRate(max), scaleFont, scaleBrush,
+            new RectangleF(rightEdge - 90, graph.Top + 1, 90, 10), right);
+    }
+
+    // Panneau « Système » : CPU, mémoire et activité disque sur un même graphique 0-100 %.
+    private static void DrawSystemPanel(Graphics g, SystemSampler? system, float top)
+    {
+        const float height = 140f;
+        const float graphLeft = 20f;
+        const float graphTopOffset = 34f;
+        const float graphWidth = 320f;
+        const float graphHeight = 58f;
+
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, height);
+        DrawPanelBackground(g, panel);
+
+        Font titleFont = Ui.Regular;
+        Font valueFont = Ui.Value12;
+        Font scaleFont = Ui.Scale;
+
+        SolidBrush headerBrush = Ui.Header;
+        SolidBrush cpuBrush = Ui.Cpu;
+        SolidBrush ramBrush = Ui.Ram;
+        SolidBrush diskBrush = Ui.Disk;
+        SolidBrush gpuBrush = Ui.Gpu;
+        SolidBrush scaleBrush = Ui.ScaleBrush;
+
+        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+        var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+
+        g.DrawString("Système", titleFont, headerBrush, new RectangleF(20, top + 6, 90, 18), near);
+
+        var graph = new RectangleF(graphLeft, top + graphTopOffset, graphWidth, graphHeight);
+
+        Pen grid = Ui.GridPen;
+        {
+            for (int line = 1; line <= 3; line++)
+            {
+                float y = graph.Bottom - graph.Height * line / 4f;
+                g.DrawLine(grid, graph.Left, y, graph.Right, y);
+            }
+            g.DrawLine(grid, graph.Left, graph.Bottom, graph.Right, graph.Bottom);
+        }
+
+        int count = system?.Count ?? 0;
+        if (count > 1)
+        {
+            DrawPercentCurve(g, graph, count, Ui.CpuPen, i => system!.At(i).Cpu);
+            DrawPercentCurve(g, graph, count, Ui.RamPen, i => system!.At(i).Ram);
+            DrawPercentCurve(g, graph, count, Ui.DiskPen, i => system!.At(i).Disk);
+            DrawPercentCurve(g, graph, count, Ui.GpuPen, i => system!.At(i).Gpu);
+        }
+        else
+        {
+            Pen flat = Ui.FlatPen;
+            g.DrawLine(flat, graph.Left, graph.Bottom - 1, graph.Right, graph.Bottom - 1);
+        }
+
+        g.DrawString("100 %", scaleFont, scaleBrush,
+            new RectangleF(graph.Right - 60, graph.Top + 1, 60, 10), right);
+
+        // Légende sous le graphique, en grande police (deux lignes).
+        float legendY = top + 96;
+        g.DrawString("CPU " + FormatPercent(system?.CpuNow ?? 0), valueFont, cpuBrush,
+            new RectangleF(20, legendY, 145, 18), near);
+        g.DrawString("RAM " + FormatPercent(system?.RamNow ?? 0), valueFont, ramBrush,
+            new RectangleF(175, legendY, 145, 18), near);
+        g.DrawString("DISK " + FormatPercent(system?.DiskNow ?? 0), valueFont, diskBrush,
+            new RectangleF(20, legendY + 20, 145, 18), near);
+        g.DrawString("GPU " + FormatPercent(system?.GpuNow ?? 0), valueFont, gpuBrush,
+            new RectangleF(175, legendY + 20, 145, 18), near);
+    }
+
+    // Panneau « Températures » : CPU, GPU et SSD, avec une jauge dont la
+    // couleur passe du vert (20 °C) au rouge (90 °C).
+    private static void DrawTemperaturePanel(Graphics g, float top)
+    {
+        const float height = TemperaturePanelHeight;
+
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, height);
+        DrawPanelBackground(g, panel);
+
+        Font titleFont = Ui.Regular;
+        Font labelFont = Ui.Regular12;
+        Font valueFont = Ui.Value12_5;
+        SolidBrush headerBrush = Ui.Header;
+        SolidBrush emptyBrush = Ui.Empty;
+        SolidBrush trackBrush = Ui.Track;
+
+        var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+
+        g.DrawString("Températures", titleFont, headerBrush,
+            new RectangleF(20, top + 7, 110, 16), near);
+
+        IReadOnlyList<ThermalInfo.Row> rows = ThermalInfo.Rows;
+        if (rows.Count == 0)
+        {
+            g.DrawString("Indisponible", labelFont, emptyBrush,
+                new RectangleF(20, top + 30, 120, 14), near);
+            return;
+        }
+
+        for (int i = 0; i < rows.Count; i++)
+        {
+            ThermalInfo.Row row = rows[i];
+            float y = top + 30 + i * 26;
+            Color color = TemperatureColor(row.Value);
+
+            g.DrawString(row.Label, labelFont, headerBrush,
+                new RectangleF(20, y, 42, 14), near);
+
+            SolidBrush valueBrush = Ui.Mutable;
+            valueBrush.Color = color;
+            g.DrawString(Math.Round(row.Value).ToString("0", CultureInfo.InvariantCulture) + " °C",
+                valueFont, valueBrush, new RectangleF(62, y, 62, 14), near);
+
+            // Jauge : fond sombre + remplissage proportionnel (20 °C -> 90 °C).
+            const float trackLeft = 140f;
+            const float trackWidth = 192f;
+            float trackY = y + 7f;
+            g.FillRectangle(trackBrush, trackLeft, trackY, trackWidth, 4f);
+
+            double ratio = Math.Clamp((row.Value - 20.0) / 70.0, 0.0, 1.0);
+            SolidBrush fillBrush = Ui.MutableAlt;
+            fillBrush.Color = color;
+            g.FillRectangle(fillBrush, trackLeft, trackY, (float)(trackWidth * ratio), 4f);
+        }
+    }
+
+    // Panneau « Mise en veille » : délai restant avant extinction des écrans.
+    private static void DrawSleepPanel(Graphics g, SleepStatus sleep, float top)
+    {
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, SleepPanelHeight);
+        DrawPanelBackground(g, panel);
+
+        Font titleFont = Ui.Regular;
+        Font valueFont = Ui.Value15;
+        Font smallFont = Ui.Small;
+        SolidBrush headerBrush = Ui.Header;
+        SolidBrush trackBrush = Ui.Track;
+
+        var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+
+        g.DrawString("Mise en veille", titleFont, headerBrush,
+            new RectangleF(20, top + 6, 150, 16), near);
+        g.DrawString(SleepTargetLabel(sleep.Target), smallFont, headerBrush,
+            new RectangleF(190, top + 6, 130, 16), right);
+
+        string text;
+        Color color;
+        double ratio = 0;
+        if (!sleep.Enabled)
+        {
+            text = "Désactivée";
+            color = Theme.Current.Header;
+        }
+        else if (!sleep.InWindow)
+        {
+            text = "Hors plage · de 21h à 7h";
+            color = Theme.Current.Header;
+        }
+        else if (sleep.Sleeping)
+        {
+            text = "Écran en veille";
+            color = Theme.Current.Accent2;
+            ratio = 1;
+        }
+        else
+        {
+            var remaining = TimeSpan.FromSeconds(Math.Max(0, sleep.RemainingSeconds));
+            text = remaining.TotalHours >= 1
+                ? $"{(int)remaining.TotalHours}:{remaining.Minutes:00}:{remaining.Seconds:00}"
+                : $"{remaining.Minutes:00}:{remaining.Seconds:00}";
+            color = sleep.RemainingSeconds <= 60 ? Color.FromArgb(239, 68, 68)
+                : sleep.RemainingSeconds <= 300 ? Theme.Current.Accent2
+                : Theme.Current.Accent1;
+            ratio = sleep.TotalSeconds > 0 ? 1.0 - (double)sleep.RemainingSeconds / sleep.TotalSeconds : 0;
+        }
+
+        SolidBrush valueBrush = Ui.Mutable;
+        valueBrush.Color = color;
+        g.DrawString(text, valueFont, valueBrush,
+            new RectangleF(20, top + 22, 300, 24), near);
+
+        // Barre de progression : temps écoulé depuis la dernière activité.
+        const float barLeft = 20f;
+        const float barWidth = 300f;
+        float barY = top + 50f;
+        g.FillRectangle(trackBrush, barLeft, barY, barWidth, 4f);
+        SolidBrush fillBrush = Ui.MutableAlt;
+        fillBrush.Color = color;
+        g.FillRectangle(fillBrush, barLeft, barY, (float)(barWidth * Math.Clamp(ratio, 0, 1)), 4f);
+    }
+
+    private static string SleepTargetLabel(SleepTarget target) => target switch
+    {
+        SleepTarget.Case => "boîtier",
+        SleepTarget.Computer => "PC",
+        _ => "boîtier + PC",
+    };
+
+    // Panneau « Matériel » : OS, CPU, GPU et mémoire (informations statiques).
+    private static void DrawHardwarePanel(Graphics g, float top)
+    {
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, HardwarePanelHeight);
+        DrawPanelBackground(g, panel);
+
+        Font titleFont = Ui.Regular;
+        Font lineFont = Ui.Regular12;
+        SolidBrush headerBrush = Ui.Header;
+        SolidBrush textBrush = Ui.Value;
+        var near = new StringFormat
+        {
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Center,
+            Trimming = StringTrimming.EllipsisCharacter,
+        };
+
+        g.DrawString("Matériel", titleFont, headerBrush, new RectangleF(20, top + 6, 120, 16), near);
+
+        IReadOnlyList<HardwareInfo.Line> lines = HardwareInfo.Lines;
+        for (int i = 0; i < lines.Count; i++)
+        {
+            float y = top + 28 + i * 20;
+            SolidBrush dot = Ui.Mutable;
+            dot.Color = lines[i].Color;
+            g.FillEllipse(dot, 20f, y + 6f, 7f, 7f);
+            g.DrawString(lines[i].Text, lineFont, textBrush, new RectangleF(32, y, 308, 18), near);
+        }
+    }
+
+    private static Color TemperatureColor(double temp)
+    {
+        // 20 °C -> vert, 55 °C -> ambre, 90 °C -> rouge.
+        double f = Math.Clamp((temp - 20.0) / 70.0, 0.0, 1.0);
+        Color start = Color.FromArgb(52, 211, 153);
+        Color middle = Color.FromArgb(251, 191, 36);
+        Color end = Color.FromArgb(239, 68, 68);
+        Color from = f < 0.5 ? start : middle;
+        Color to = f < 0.5 ? middle : end;
+        double t = f < 0.5 ? f * 2 : (f - 0.5) * 2;
+
+        return Color.FromArgb(
+            (int)Math.Round(from.R + (to.R - from.R) * t),
+            (int)Math.Round(from.G + (to.G - from.G) * t),
+            (int)Math.Round(from.B + (to.B - from.B) * t));
+    }
+
+    private static void DrawPercentCurve(Graphics g, RectangleF graph, int count, Pen pen, Func<int, double> value)
+    {
+        var points = new PointF[count];
+        float step = (graph.Width - 1f) / (count - 1);
+        for (int i = 0; i < count; i++)
+        {
+            float x = graph.Left + i * step;
+            float y = graph.Bottom - (float)(Math.Clamp(value(i), 0, 100) / 100.0 * (graph.Height - 2));
+            points[i] = new PointF(x, Math.Min(y, graph.Bottom - 1f));
+        }
+
+        g.DrawLines(pen, points);
+    }
+
+    private static string FormatPercent(double value)
+    {
+        int percent = (int)Math.Round(Math.Clamp(value, 0, 100));
+        return percent.ToString("0", CultureInfo.InvariantCulture) + " %";
+    }
+
+    // Remplit l'aire sous une courbe (descendant ou montant) puis trace la courbe.
+    private static void DrawArea(Graphics g, TrafficSampler traffic, int count,
+        RectangleF graph, double max, bool down)
+    {
+        var points = new PointF[count];
+        float step = count > 1 ? (graph.Width - 1f) / (count - 1) : 0f;
+        for (int i = 0; i < count; i++)
+        {
+            (double d, double u) = traffic.At(i);
+            double v = down ? d : u;
+            float x = graph.Left + i * step;
+            float y = graph.Bottom - (float)(v / max * (graph.Height - 2));
+            points[i] = new PointF(x, Math.Min(y, graph.Bottom - 1f));
+        }
+
+        Color color = down ? Theme.Current.Down : Theme.Current.Up;
+
+        using (var area = new GraphicsPath())
+        {
+            area.AddLines(points);
+            area.AddLine(points[count - 1].X, graph.Bottom, points[0].X, graph.Bottom);
+            area.CloseFigure();
+
+            using var gradient = new LinearGradientBrush(
+                new RectangleF(graph.Left, graph.Top, graph.Width, graph.Height),
+                Color.FromArgb(down ? 90 : 70, color),
+                Color.FromArgb(0, color),
+                LinearGradientMode.Vertical);
+            g.FillPath(gradient, area);
+        }
+
+        Pen pen = down ? Ui.DownPen : Ui.UpPen;
+        g.DrawLines(pen, points);
+    }
+
+    private static double NiceCeiling(double value)
+    {
+        double magnitude = Math.Pow(10, Math.Floor(Math.Log10(value)));
+        foreach (double step in new[] { 1.0, 2.0, 2.5, 5.0, 10.0 })
+        {
+            double candidate = step * magnitude;
+            if (value <= candidate)
+                return candidate;
+        }
+        return 10 * magnitude;
+    }
+
+    private static string FormatRate(double bytesPerSecond)
+    {
+        if (bytesPerSecond < 1024)
+            return Math.Round(bytesPerSecond).ToString("0", CultureInfo.InvariantCulture) + " o/s";
+        if (bytesPerSecond < 1048576)
+            return (bytesPerSecond / 1024).ToString("0", CultureInfo.InvariantCulture) + " Ko/s";
+        return (bytesPerSecond / 1048576).ToString("0.0", CultureInfo.InvariantCulture)
+            .Replace('.', ',') + " Mo/s";
+    }
+
+    private static GraphicsPath RoundedRect(RectangleF rect, float radius)
+    {
+        var path = new GraphicsPath();
+        float d = radius * 2;
+        path.AddArc(rect.X, rect.Y, d, d, 180, 90);
+        path.AddArc(rect.Right - d, rect.Y, d, d, 270, 90);
+        path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90);
+        path.AddArc(rect.X, rect.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+
+    // Fond translucide + liseré du thème courant.
+    private static void DrawPanelBackground(Graphics g, RectangleF panel)
+    {
+        using GraphicsPath path = RoundedRect(panel, Theme.Current.CornerRadius);
+        g.FillPath(Ui.Panel, path);
+        g.DrawPath(Ui.BorderPen, path);
+    }
+
+    internal static string FormatSize(long bytes)
+    {
+        double go = bytes / 1073741824.0; // 1024^3
+        if (go >= 1000)
+            return (go / 1024.0).ToString("0.0", CultureInfo.InvariantCulture).Replace('.', ',') + " To";
+        if (go >= 1)
+            return Math.Round(go).ToString("0", CultureInfo.InvariantCulture) + " Go";
+        return Math.Round(bytes / 1048576.0).ToString("0", CultureInfo.InvariantCulture) + " Mo";
+    }
+
+    private static ImageCodecInfo? _jpegCodec;
+    private static EncoderParameters? _jpegParameters;
+    private static int _jpegQuality = -1;
+    private static readonly object EncodeGate = new();
+
+    // L'encodeur et ses paramètres sont réutilisés : GetImageEncoders() parcourt
+    // le registre à chaque appel, ce qui coûtait plus cher que l'encodage lui-même.
+    internal static byte[] EncodeJpeg(Bitmap bitmap, int quality)
+    {
+        lock (EncodeGate)
+        {
+            _jpegCodec ??= ImageCodecInfo.GetImageEncoders()
+                .First(c => c.FormatID == ImageFormat.Jpeg.Guid);
+            _jpegParameters ??= new EncoderParameters(1);
+            quality = Math.Clamp(quality, 1, 100);
+            if (quality != _jpegQuality)
+            {
+                _jpegParameters.Param[0] = new EncoderParameter(
+                    System.Drawing.Imaging.Encoder.Quality, (long)quality);
+                _jpegQuality = quality;
+            }
+
+            using var ms = new MemoryStream(180_000);
+            bitmap.Save(ms, _jpegCodec, _jpegParameters);
+            return ms.ToArray();
+        }
+    }
+
+    internal static string? FindPanelPort()
+    {
+        using (RegistryKey? usb = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\USB"))
+        {
+            if (usb is not null)
+            {
+                foreach (string vidKeyName in usb.GetSubKeyNames()
+                             .Where(n => n.StartsWith("VID_33C3", StringComparison.OrdinalIgnoreCase)))
+                {
+                    using RegistryKey? vidKey = usb.OpenSubKey(vidKeyName);
+                    if (vidKey is null)
+                        continue;
+                    foreach (string instance in vidKey.GetSubKeyNames())
+                    {
+                        using RegistryKey? instanceKey = vidKey.OpenSubKey(instance);
+                        using RegistryKey? parameters = instanceKey?.OpenSubKey("Device Parameters");
+                        if (parameters?.GetValue("PortName") is string name && name.Length > 0)
+                            return name;
+                    }
+                }
+            }
+        }
+
+        string[] ports = SerialPort.GetPortNames().OrderBy(p => p).ToArray();
+        return ports.FirstOrDefault(p => p.Equals("COM3", StringComparison.OrdinalIgnoreCase))
+            ?? ports.FirstOrDefault();
+    }
+
+    private const string SettingsKeyPath = @"Software\EcranLCD";
+
+    // Chemin de l'image choisie via le menu (mémorisé pour les démarrages suivants).
+    internal static string? LoadImagePath()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return key?.GetValue("ImagePath") as string is { Length: > 0 } path ? path : null;
+    }
+
+    internal static void SaveImagePath(string path)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("ImagePath", path, RegistryValueKind.String);
+    }
+
+    // Zone de l'image choisie (fractions), mémorisée avec le chemin de l'image.
+    internal static ImageCrop? LoadImageCrop(string path)
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        if (key?.GetValue("CropPath") is not string cropPath
+            || !string.Equals(cropPath, path, StringComparison.OrdinalIgnoreCase))
+            return null;
+        return key.GetValue("CropRect") is string text && ImageCrop.TryParse(text, out ImageCrop crop)
+            ? crop
+            : null;
+    }
+
+    internal static void SaveImageCrop(string path, ImageCrop? crop)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        if (crop is { IsValid: true } value)
+        {
+            key.SetValue("CropPath", path, RegistryValueKind.String);
+            key.SetValue("CropRect", value.ToString(), RegistryValueKind.String);
+        }
+        else
+        {
+            key.DeleteValue("CropPath", false);
+            key.DeleteValue("CropRect", false);
+        }
+    }
+
+    // Alarme de surchauffe : activée ou non, et seuil de déclenchement (60-100 °C).
+    internal static bool LoadAlarmEnabled()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return key?.GetValue("AlarmEnabled") is not int value || value != 0;
+    }
+
+    internal static void SaveAlarmEnabled(bool enabled)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("AlarmEnabled", enabled ? 1 : 0, RegistryValueKind.DWord);
+    }
+
+    internal static int LoadAlarmThreshold()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        int threshold = key?.GetValue("AlarmThreshold") is int value
+            ? value
+            : ThermalInfo.DefaultThreshold;
+        return Math.Clamp(threshold, ThermalInfo.MinThreshold, ThermalInfo.MaxThreshold);
+    }
+
+    internal static void SaveAlarmThreshold(int threshold)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("AlarmThreshold", Math.Clamp(threshold,
+            ThermalInfo.MinThreshold, ThermalInfo.MaxThreshold), RegistryValueKind.DWord);
+    }
+
+    // Fréquence de rafraîchissement (en secondes), mémorisée dans le registre.
+    internal static double LoadRefreshInterval()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        if (key?.GetValue("RefreshInterval") is string value
+            && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds))
+            return seconds;
+        return 0.5;
+    }
+
+    internal static void SaveRefreshInterval(double seconds)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("RefreshInterval", Math.Round(seconds, 2).ToString("0.##", CultureInfo.InvariantCulture),
+            RegistryValueKind.String);
+    }
+
+    // Alignement de la pile de tableaux (haut ou bas), mémorisé dans le registre.
+    internal static PanelAlignment LoadPanelAlignment()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return key?.GetValue("PanelAlignment") as string == "Bottom"
+            ? PanelAlignment.Bottom
+            : PanelAlignment.Top;
+    }
+
+    internal static void SavePanelAlignment(PanelAlignment alignment)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("PanelAlignment", alignment == PanelAlignment.Bottom ? "Bottom" : "Top",
+            RegistryValueKind.String);
+    }
+
+    // Tableaux affichés, mémorisés dans le registre (liste de noms séparés par des virgules).
+    internal static PanelKind LoadVisiblePanels()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        if (key?.GetValue("VisiblePanels") is not string value)
+            return PanelKind.All;
+
+        PanelKind panels = PanelKind.None;
+        foreach (string name in value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (Enum.TryParse(name, true, out PanelKind kind))
+                panels |= kind;
+        }
+        return panels;
+    }
+
+    internal static void SaveVisiblePanels(PanelKind panels)
+    {
+        var names = new List<string>();
+        foreach (PanelKind kind in PanelOrder)
+        {
+            if ((panels & kind) != 0)
+                names.Add(kind.ToString());
+        }
+
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("VisiblePanels", string.Join(",", names), RegistryValueKind.String);
+    }
+
+    // Délai de mise en veille en minutes (0 = désactivé, 1 h par défaut).
+    internal static int LoadSleepMinutes()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return key?.GetValue("MonitorSleepMinutes") is int minutes ? Math.Max(0, minutes) : 60;
+    }
+
+    internal static void SaveSleepMinutes(int minutes)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("MonitorSleepMinutes", minutes, RegistryValueKind.DWord);
+    }
+
+    // Écran(s) concerné(s) par la mise en veille : boîtier, ordinateur ou les deux.
+    internal static SleepTarget LoadSleepTarget()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return (key?.GetValue("SleepTarget") as string) switch
+        {
+            nameof(SleepTarget.Case) => SleepTarget.Case,
+            nameof(SleepTarget.Computer) => SleepTarget.Computer,
+            _ => SleepTarget.Both,
+        };
+    }
+
+    internal static void SaveSleepTarget(SleepTarget target)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("SleepTarget", target.ToString(), RegistryValueKind.String);
+    }
+
+    // Plage horaire de la mise en veille : 24 h sur 24 h ou seulement de 21 h à 7 h.
+    internal static SleepWindow LoadSleepWindow()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return key?.GetValue("SleepWindow") as string == nameof(SleepWindow.Always)
+            ? SleepWindow.Always
+            : SleepWindow.Night;
+    }
+
+    internal static void SaveSleepWindow(SleepWindow window)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("SleepWindow", window.ToString(), RegistryValueKind.String);
+    }
+
+    // Thème d'affichage mémorisé (Classique, Néon, Hologramme).
+    internal static string LoadThemeName()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return key?.GetValue("Theme") as string ?? "Classique";
+    }
+
+    internal static void SaveThemeName(string name)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("Theme", name, RegistryValueKind.String);
+    }
+
+    // Éclairage ARGB : état « coupé » mémorisé, et présence du profil de restauration.
+    internal static bool LoadArgbOff()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return key?.GetValue("ArgbOff") is int value && value != 0;
+    }
+
+    internal static void SaveArgbOff(bool off)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("ArgbOff", off ? 1 : 0, RegistryValueKind.DWord);
+    }
+
+    // Choix de l'utilisateur pour l'éclairage : "On", "Off" ou "Auto".
+    internal static string LoadArgbMode()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        if (key?.GetValue("ArgbMode") is string mode && ArgbModes.Contains(mode))
+            return mode;
+        return LoadArgbOff() ? "Off" : "On";
+    }
+
+    internal static void SaveArgbMode(string mode)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("ArgbMode", mode, RegistryValueKind.String);
+    }
+
+    private static readonly string[] ArgbModes = { "On", "Off", "Auto" };
+
+    // Plage de l'extinction automatique de l'éclairage : 21 h → 7 h.
+    internal static bool IsWithinArgbAutoWindow()
+    {
+        int hour = DateTime.Now.Hour;
+        return hour >= 21 || hour < 7;
+    }
+
+    // Retrouve OpenRGB.exe : chemin mémorisé, programmes installés, emplacements usuels.
+    internal static string? FindOpenRgb()
+    {
+        using (RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath))
+        {
+            if (key?.GetValue("OpenRgbPath") is string saved && File.Exists(saved))
+                return saved;
+        }
+
+        string? found = OpenRgbFromRegistry();
+        if (found is null)
+        {
+            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string[] candidates =
+            {
+                Path.Combine(programFiles, "OpenRGB", "OpenRGB.exe"),
+                Path.Combine(programFilesX86, "OpenRGB", "OpenRGB.exe"),
+                Path.Combine(local, "Programs", "OpenRGB", "OpenRGB.exe"),
+                Path.Combine(local, "OpenRGB", "OpenRGB.exe"),
+            };
+            foreach (string candidate in candidates)
+            {
+                if (File.Exists(candidate))
+                {
+                    found = candidate;
+                    break;
+                }
+            }
+        }
+
+        if (found is not null)
+        {
+            try
+            {
+                using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+                key.SetValue("OpenRgbPath", found, RegistryValueKind.String);
+            }
+            catch
+            {
+                // mémorisation facultative
+            }
+        }
+
+        return found;
+    }
+
+    private static string? OpenRgbFromRegistry()
+    {
+        RegistryKey[] roots = { Registry.LocalMachine, Registry.CurrentUser };
+        string[] paths =
+        {
+            @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+            @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+            @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\OpenRGB.exe",
+        };
+
+        foreach (RegistryKey root in roots)
+        {
+            using (RegistryKey? appPath = root.OpenSubKey(paths[2]))
+            {
+                if (appPath?.GetValue(null) is string direct)
+                {
+                    string path = direct.Trim('"');
+                    if (File.Exists(path))
+                        return path;
+                }
+            }
+
+            for (int p = 0; p < 2; p++)
+            {
+                using RegistryKey? uninstall = root.OpenSubKey(paths[p]);
+                if (uninstall is null)
+                    continue;
+
+                foreach (string name in uninstall.GetSubKeyNames())
+                {
+                    using RegistryKey? app = uninstall.OpenSubKey(name);
+                    if (app?.GetValue("DisplayName") is not string display
+                        || !display.Contains("OpenRGB", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (app.GetValue("DisplayIcon") is string icon)
+                    {
+                        string path = icon.Trim('"');
+                        int comma = path.LastIndexOf(',');
+                        if (comma > 0 && comma > path.LastIndexOf('\\'))
+                            path = path[..comma];
+                        if (File.Exists(path))
+                            return path;
+                    }
+
+                    if (app.GetValue("InstallLocation") is string folder && folder.Length > 0)
+                    {
+                        string path = Path.Combine(folder.Trim('"'), "OpenRGB.exe");
+                        if (File.Exists(path))
+                            return path;
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    // Temps d'inactivité (souris + clavier), en millisecondes.
+    internal static uint GetIdleMilliseconds()
+    {
+        var info = new NativeMethods.LastInputInfo
+        {
+            Size = (uint)Marshal.SizeOf<NativeMethods.LastInputInfo>(),
+        };
+        if (!NativeMethods.GetLastInputInfo(ref info))
+            return 0;
+        return unchecked((uint)Environment.TickCount - info.Time);
+    }
+
+    // Éteint l'écran du PC (il se rallume au prochain mouvement de souris ou frappe).
+    internal static void TurnOffMonitor()
+    {
+        const uint wmSysCommand = 0x0112;
+        const int scMonitorPower = 0xF170;
+        NativeMethods.SendMessage(new IntPtr(0xFFFF), wmSysCommand,
+            new IntPtr(scMonitorPower), new IntPtr(2));
+    }
+
+    // Rallume l'écran du PC (utilisé par l'alarme de surchauffe).
+    internal static void TurnOnMonitor()
+    {
+        const uint wmSysCommand = 0x0112;
+        const int scMonitorPower = 0xF170;
+        NativeMethods.SendMessage(new IntPtr(0xFFFF), wmSysCommand,
+            new IntPtr(scMonitorPower), new IntPtr(-1));
+    }
+
+    internal static bool IsWithinSleepWindow(SleepWindow window)
+    {
+        if (window == SleepWindow.Always)
+            return true;
+        int hour = DateTime.Now.Hour;
+        return hour >= 21 || hour < 7;
+    }
+
+    internal static SleepStatus BuildSleepStatus(int minutes, SleepTarget target, SleepWindow window,
+        bool sleeping)
+    {
+        bool inWindow = IsWithinSleepWindow(window);
+        int total = minutes * 60;
+        int remaining = 0;
+        if (minutes > 0 && inWindow && !sleeping)
+        {
+            uint idle = GetIdleMilliseconds();
+            remaining = Math.Max(0, total - (int)(idle / 1000));
+        }
+
+        return new SleepStatus(minutes > 0, inWindow, sleeping, remaining, total, target);
+    }
+
+    private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string RunValueName = "EcranLCD";
+
+    internal static bool IsStartupInstalled()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(RunKeyPath);
+        return key?.GetValue(RunValueName) is string { Length: > 0 };
+    }
+
+    internal static void InstallStartup(string? imagePath)
+    {
+        string exe = Environment.ProcessPath
+            ?? throw new InvalidOperationException("Chemin de l'exécutable introuvable.");
+        string command = imagePath is null
+            ? $"\"{exe}\""
+            : $"\"{exe}\" \"{Path.GetFullPath(imagePath)}\"";
+
+        using (RegistryKey key = Registry.CurrentUser.CreateSubKey(RunKeyPath))
+            key.SetValue(RunValueName, command);
+
+        DeleteLegacyLauncher();
+    }
+
+    internal static void UninstallStartup()
+    {
+        using (RegistryKey key = Registry.CurrentUser.CreateSubKey(RunKeyPath))
+            key.DeleteValue(RunValueName, throwOnMissingValue: false);
+
+        DeleteLegacyLauncher();
+    }
+
+    // L'ancienne version console utilisait un lanceur VBScript.
+    private static void DeleteLegacyLauncher()
+    {
+        try
+        {
+            string vbs = Path.Combine(AppContext.BaseDirectory, "EcranLCD.vbs");
+            if (File.Exists(vbs))
+                File.Delete(vbs);
+        }
+        catch
+        {
+            // sans importance
+        }
+    }
+}
+
+// Mesure l'usage CPU, mémoire et disque (0-100 %), une fois par seconde,
+// et conserve les 60 dernières secondes pour les courbes.
+internal sealed class SystemSampler : IDisposable
+{
+    private readonly TimeHistory _history = new();
+
+    private readonly double[] _cpu = new double[TimeHistory.Capacity];
+    private readonly double[] _ram = new double[TimeHistory.Capacity];
+    private readonly double[] _disk = new double[TimeHistory.Capacity];
+    private readonly double[] _gpu = new double[TimeHistory.Capacity];
+
+    private ulong _idle;
+    private ulong _kernel;
+    private ulong _user;
+    private bool _cpuReady;
+    private readonly DiskActivityMeter _diskMeter = new();
+
+    public double CpuNow { get; private set; }
+    public double RamNow { get; private set; }
+    public double DiskNow { get; private set; }
+    public double GpuNow { get; private set; }
+    public int Count => _history.Count;
+
+    public void Sample()
+    {
+        Push(ReadCpu(), ReadMemory(), _diskMeter.TryReadPercent(), ThermalInfo.GpuLoadPercent);
+    }
+
+    public void Push(double cpu, double ram, double disk, double gpu)
+    {
+        CpuNow = Math.Clamp(cpu, 0, 100);
+        RamNow = Math.Clamp(ram, 0, 100);
+        DiskNow = Math.Clamp(disk, 0, 100);
+        GpuNow = Math.Clamp(gpu, 0, 100);
+
+        int index = _history.Add(Environment.TickCount64);
+        _cpu[index] = CpuNow;
+        _ram[index] = RamNow;
+        _disk[index] = DiskNow;
+        _gpu[index] = GpuNow;
+    }
+
+    // index 0 = le plus ancien échantillon conservé.
+    public (double Cpu, double Ram, double Disk, double Gpu) At(int index)
+    {
+        int i = _history.Index(index);
+        return (_cpu[i], _ram[i], _disk[i], _gpu[i]);
+    }
+
+    private double ReadCpu()
+    {
+        if (!NativeMethods.GetSystemTimes(out NativeMethods.FileTime idle,
+                out NativeMethods.FileTime kernel, out NativeMethods.FileTime user))
+            return 0;
+
+        ulong idleTicks = idle.ToUInt64();
+        ulong kernelTicks = kernel.ToUInt64();
+        ulong userTicks = user.ToUInt64();
+
+        double percent = 0;
+        if (_cpuReady)
+        {
+            ulong idleDelta = idleTicks - _idle;
+            ulong totalDelta = (kernelTicks - _kernel) + (userTicks - _user);
+            if (totalDelta > 0)
+                percent = (1.0 - (double)idleDelta / totalDelta) * 100.0;
+        }
+
+        _idle = idleTicks;
+        _kernel = kernelTicks;
+        _user = userTicks;
+        _cpuReady = true;
+        return percent;
+    }
+
+    private static double ReadMemory()
+    {
+        var status = new NativeMethods.MemoryStatusEx
+        {
+            Length = (uint)Marshal.SizeOf<NativeMethods.MemoryStatusEx>(),
+        };
+        return NativeMethods.GlobalMemoryStatusEx(ref status) ? status.MemoryLoad : 0;
+    }
+
+    public void Dispose() => _diskMeter.Dispose();
+}
+
+// Activité réelle des disques physiques, lue avec IOCTL_DISK_PERFORMANCE
+// (les compteurs de performance Windows sont inutilisables sur certains PC).
+internal sealed class DiskActivityMeter : IDisposable
+{
+    private const uint IoctlDiskPerformance = 0x00070020;
+    private const int IdleTimeOffset = 32; // BytesRead, BytesWritten, ReadTime, WriteTime, puis IdleTime
+
+    private readonly List<IntPtr> _handles = new();
+    private readonly List<long> _lastIdle = new();
+    private readonly IntPtr _buffer;
+    private long _stamp;
+    private bool _primed;
+
+    public DiskActivityMeter()
+    {
+        _buffer = Marshal.AllocHGlobal(128);
+
+        for (int index = 0; index < 16; index++)
+        {
+            IntPtr handle = NativeMethods.CreateFile(@"\\.\PhysicalDrive" + index,
+                0, 3 /* FILE_SHARE_READ|WRITE */, IntPtr.Zero, 3 /* OPEN_EXISTING */, 0, IntPtr.Zero);
+            if (handle == new IntPtr(-1))
+                continue;
+            if (!TryReadIdle(handle, out long idle))
+            {
+                NativeMethods.CloseHandle(handle);
+                continue;
+            }
+
+            _handles.Add(handle);
+            _lastIdle.Add(idle);
+        }
+    }
+
+    public double TryReadPercent()
+    {
+        long now = Environment.TickCount64;
+        long elapsed = (now - _stamp) * 10_000; // millisecondes -> unités de 100 ns
+
+        long idleDelta = 0;
+        int measured = 0;
+        for (int i = 0; i < _handles.Count; i++)
+        {
+            if (!TryReadIdle(_handles[i], out long idle))
+                continue;
+            if (_primed)
+                idleDelta += idle - _lastIdle[i];
+            _lastIdle[i] = idle;
+            measured++;
+        }
+
+        double percent = 0;
+        if (_primed && elapsed > 0 && measured > 0)
+        {
+            double capacity = (double)elapsed * measured;
+            percent = (1.0 - idleDelta / capacity) * 100.0;
+        }
+
+        _stamp = now;
+        _primed = true;
+        return double.IsFinite(percent) ? Math.Clamp(percent, 0, 100) : 0;
+    }
+
+    private bool TryReadIdle(IntPtr handle, out long idle)
+    {
+        idle = 0;
+        if (!NativeMethods.DeviceIoControl(handle, IoctlDiskPerformance, IntPtr.Zero, 0,
+                _buffer, 128, out _, IntPtr.Zero))
+            return false;
+
+        idle = Marshal.ReadInt64(_buffer, IdleTimeOffset);
+        return true;
+    }
+
+    public void Dispose()
+    {
+        foreach (IntPtr handle in _handles)
+            NativeMethods.CloseHandle(handle);
+        _handles.Clear();
+        Marshal.FreeHGlobal(_buffer);
+    }
+}
+
+internal static class NativeMethods
+{
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FileTime
+    {
+        public uint Low;
+        public uint High;
+
+        public readonly ulong ToUInt64() => ((ulong)High << 32) | Low;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MemoryStatusEx
+    {
+        public uint Length;
+        public uint MemoryLoad;
+        public ulong TotalPhys;
+        public ulong AvailPhys;
+        public ulong TotalPageFile;
+        public ulong AvailPageFile;
+        public ulong TotalVirtual;
+        public ulong AvailVirtual;
+        public ulong AvailExtendedVirtual;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetSystemTimes(out FileTime idleTime, out FileTime kernelTime,
+        out FileTime userTime);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx buffer);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern IntPtr CreateFile(string name, uint desiredAccess, uint shareMode,
+        IntPtr securityAttributes, uint creationDisposition, uint flagsAndAttributes,
+        IntPtr templateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool DeviceIoControl(IntPtr deviceHandle, uint controlCode, IntPtr inputBuffer,
+        uint inputBufferLength, IntPtr outputBuffer, uint outputBufferLength, out uint bytesReturned,
+        IntPtr overlapped);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct LastInputInfo
+    {
+        public uint Size;
+        public uint Time;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetLastInputInfo(ref LastInputInfo info);
+
+    [DllImport("user32.dll")]
+    internal static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool CloseHandle(IntPtr handle);
+}
+
+// Températures CPU / GPU / SSD lues via LibreHardwareMonitor (PawnIO).
+internal static class ThermalInfo
+{
+    internal readonly record struct Row(string Label, double Value);
+
+    private static readonly List<Row> _rows = new();
+    private static Computer? _computer;
+    private static bool _failed;
+    private static long _lastSample = -100_000;
+
+    // Dernières mesures connues (0 = inconnue).
+    private static double _cpuTemp;
+    private static double _gpuTemp;
+    private static double _ssdTemp;
+
+    // Toutes les températures sont relues une fois par seconde : les variations
+    // peuvent être rapides. Le relevé du processeur coûte ~220 ms via PawnIO,
+    // celui du GPU ~8 ms et celui des disques ~10 ms.
+    private const long SampleIntervalMs = 1000;
+
+    // Alarme de surchauffe : seuil dépassé pendant 5 s (CPU, GPU ou SSD).
+    internal sealed record OverheatInfo(string Component, double Temperature);
+
+    // Réglages modifiables depuis le menu (seuil entre 60 et 100 °C).
+    public const int MinThreshold = 60;
+    public const int MaxThreshold = 100;
+    public const int DefaultThreshold = 85;
+
+    private const long OverheatDelayMs = 5000;
+
+    private static volatile bool _alarmEnabled = true;
+    private static volatile int _threshold = DefaultThreshold;
+
+    private static readonly object _overheatGate = new();
+    private static OverheatInfo? _overheat;
+    private static long _cpuHotSince;
+    private static long _gpuHotSince;
+    private static long _ssdHotSince;
+
+    public static int Threshold => _threshold;
+
+    // Applique les réglages de l'alarme (mémorisés dans le registre).
+    public static void ConfigureAlarm(bool enabled, int threshold)
+    {
+        _alarmEnabled = enabled;
+        _threshold = Math.Clamp(threshold, MinThreshold, MaxThreshold);
+        _cpuHotSince = 0;
+        _gpuHotSince = 0;
+        _ssdHotSince = 0;
+        lock (_overheatGate)
+            _overheat = null;
+    }
+
+    public static OverheatInfo? Overheat
+    {
+        get { lock (_overheatGate) return _overheat; }
+    }
+
+    public static IReadOnlyList<Row> Rows => _rows;
+
+    // Vitesse actuelle moyenne des cœurs (MHz), mémoire totale du GPU (octets) et charge GPU (%).
+    public static double CpuClockMhz { get; private set; }
+    public static double GpuMemoryBytes { get; private set; }
+    public static double GpuLoadPercent { get; private set; }
+
+    // Relève les capteurs au plus toutes les secondes. Les valeurs précédentes
+    // sont conservées entre deux relevés.
+    public static void Sample(bool force = false)
+    {
+        if (!EnsureOpen())
+        {
+            _rows.Clear();
+            return;
+        }
+
+        long now = Environment.TickCount64;
+        if (!force && now - _lastSample < SampleIntervalMs)
+            return;
+        _lastSample = now;
+        try
+        {
+            double clockSum = 0;
+            int clockCount = 0;
+            double gpuMemory = 0;
+            bool gpuMemoryFound = false;
+            double gpuLoadCore = 0;
+            bool gpuLoadCoreFound = false;
+            double gpuLoadMax = 0;
+
+            foreach (IHardware hardware in _computer!.Hardware)
+            {
+                HardwareType type = hardware.HardwareType;
+                if (type is not (HardwareType.Cpu or HardwareType.Storage
+                    or HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel))
+                {
+                    continue;
+                }
+
+                hardware.Update();
+                foreach (IHardware sub in hardware.SubHardware)
+                    sub.Update();
+
+                var temperatures = new List<(string Name, double Value)>();
+                foreach (ISensor sensor in hardware.Sensors)
+                {
+                    if (sensor.Value is not float raw || float.IsNaN(raw))
+                        continue;
+
+                    if (type == HardwareType.Cpu)
+                    {
+                        if (sensor.SensorType == SensorType.Clock &&
+                            (sensor.Name.StartsWith("P-Core", StringComparison.Ordinal) ||
+                             sensor.Name.StartsWith("E-Core", StringComparison.Ordinal)))
+                        {
+                            clockSum += raw;
+                            clockCount++;
+                        }
+                        else if (sensor.SensorType == SensorType.Temperature)
+                        {
+                            temperatures.Add((sensor.Name, raw));
+                        }
+                    }
+                    else if (type is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel)
+                    {
+                        if (sensor.SensorType == SensorType.Data)
+                        {
+                            if (sensor.Name == "GPU Memory Total")
+                            {
+                                gpuMemory = raw;
+                                gpuMemoryFound = true;
+                            }
+                            else if (!gpuMemoryFound && sensor.Name == "D3D Dedicated Memory Total")
+                            {
+                                gpuMemory = raw;
+                            }
+                        }
+                        else if (sensor.SensorType == SensorType.Load)
+                        {
+                            gpuLoadMax = Math.Max(gpuLoadMax, raw);
+                            if (sensor.Name == "GPU Core")
+                            {
+                                gpuLoadCore = raw;
+                                gpuLoadCoreFound = true;
+                            }
+                        }
+                        else if (sensor.SensorType == SensorType.Temperature)
+                        {
+                            temperatures.Add((sensor.Name, raw));
+                        }
+                    }
+                    else if (type == HardwareType.Storage && sensor.SensorType == SensorType.Temperature &&
+                             sensor.Name.StartsWith("Temperature", StringComparison.Ordinal))
+                    {
+                        temperatures.Add((sensor.Name, raw));
+                    }
+                }
+
+                temperatures.RemoveAll(entry => entry.Value <= 0 || entry.Value > 125);
+
+                switch (type)
+                {
+                    case HardwareType.Cpu:
+                        if (clockCount > 0)
+                            CpuClockMhz = clockSum / clockCount;
+                        if (Pick(temperatures, "CPU Package", "Core Max") is double cpuTemp)
+                            _cpuTemp = cpuTemp;
+                        break;
+                    case HardwareType.Storage:
+                        if (temperatures.Count > 0)
+                            _ssdTemp = temperatures.Max(entry => entry.Value);
+                        break;
+                    default:
+                        if (gpuMemoryFound || gpuMemory > 0)
+                            GpuMemoryBytes = gpuMemory;
+                        if (gpuLoadCoreFound)
+                            GpuLoadPercent = gpuLoadCore;
+                        else if (gpuLoadMax > 0)
+                            GpuLoadPercent = gpuLoadMax;
+                        if (Pick(temperatures, "GPU Core") is double gpuTemp)
+                            _gpuTemp = gpuTemp;
+                        break;
+                }
+            }
+
+            _rows.Clear();
+            AddRow("CPU", _cpuTemp > 0 ? _cpuTemp : null);
+            AddRow("GPU", _gpuTemp > 0 ? _gpuTemp : null);
+            AddRow("SSD", _ssdTemp > 0 ? _ssdTemp : null);
+            UpdateOverheat(now);
+        }
+        catch
+        {
+            _rows.Clear();
+        }
+    }
+
+    // Met à jour l'alarme de surchauffe : un composant reste au-dessus du seuil
+    // pendant 5 s avant de déclencher le message (hystérésis de 2 °C).
+    private static void UpdateOverheat(long now)
+    {
+        if (!_alarmEnabled)
+        {
+            _cpuHotSince = 0;
+            _gpuHotSince = 0;
+            _ssdHotSince = 0;
+            lock (_overheatGate)
+                _overheat = null;
+            return;
+        }
+
+        bool cpu = Track(_cpuTemp, ref _cpuHotSince, now);
+        bool gpu = Track(_gpuTemp, ref _gpuHotSince, now);
+        bool ssd = Track(_ssdTemp, ref _ssdHotSince, now);
+
+        OverheatInfo? info = null;
+        void Consider(bool active, string name, double temperature)
+        {
+            if (active && (info is null || temperature > info.Temperature))
+                info = new OverheatInfo(name, temperature);
+        }
+
+        Consider(cpu, "CPU", _cpuTemp);
+        Consider(gpu, "GPU", _gpuTemp);
+        Consider(ssd, "SSD", _ssdTemp);
+
+        lock (_overheatGate)
+            _overheat = info;
+    }
+
+    // Vrai si la température dépasse le seuil depuis au moins 5 s.
+    private static bool Track(double temperature, ref long since, long now)
+    {
+        if (temperature >= _threshold)
+        {
+            if (since == 0)
+                since = now;
+            return now - since >= OverheatDelayMs;
+        }
+
+        if (temperature <= _threshold - 2 || temperature <= 0)
+            since = 0;
+        return false;
+    }
+
+    private static bool EnsureOpen()
+    {
+        if (_computer is not null)
+            return true;
+        if (_failed)
+            return false;
+
+        try
+        {
+            var computer = new Computer
+            {
+                IsCpuEnabled = true,
+                IsGpuEnabled = true,
+                IsStorageEnabled = true,
+                IsMotherboardEnabled = false,
+            };
+            computer.Open();
+            _computer = computer;
+            return true;
+        }
+        catch
+        {
+            _failed = true;
+            return false;
+        }
+    }
+
+    private static double? Pick(List<(string Name, double Value)> values, params string[] preferred)
+    {
+        foreach (string name in preferred)
+        {
+            foreach ((string sensorName, double value) in values)
+            {
+                if (string.Equals(sensorName, name, StringComparison.OrdinalIgnoreCase))
+                    return value;
+            }
+        }
+
+        double? max = null;
+        foreach ((string _, double value) in values)
+            max = max is null ? value : Math.Max(max.Value, value);
+        return max;
+    }
+
+    private static void AddRow(string label, double? value)
+    {
+        if (value is double temp && temp > 0)
+            _rows.Add(new Row(label, temp));
+    }
+
+    public static void Dispose()
+    {
+        _computer?.Close();
+        _computer = null;
+    }
+}
+
+// Informations matérielles statiques : Windows, CPU, GPU et mémoire.
+internal static class HardwareInfo
+{
+    internal readonly record struct Line(string Text, Color Color);
+
+    private static bool _loaded;
+    private static string? _osText;
+    private static string? _cpuName;
+    private static int _cpuCores;
+    private static string? _gpuName;
+    private static string? _ramText;
+
+    public static IReadOnlyList<Line> Lines
+    {
+        get
+        {
+            if (!_loaded)
+            {
+                _loaded = true;
+                LoadOs();
+                LoadCpu();
+                LoadGpu();
+                LoadRam();
+            }
+
+            var lines = new List<Line>(4);
+            if (_osText is not null)
+                lines.Add(new Line(_osText, Theme.Current.Accent1));
+
+            if (_cpuName is not null)
+            {
+                string cpu = _cpuName;
+                if (ThermalInfo.CpuClockMhz > 0)
+                {
+                    cpu += " · " + (ThermalInfo.CpuClockMhz / 1000.0)
+                        .ToString("0.0", CultureInfo.InvariantCulture).Replace('.', ',') + " GHz";
+                }
+                cpu += " · " + (_cpuCores > 0 ? _cpuCores : Environment.ProcessorCount) + " cœurs";
+                lines.Add(new Line(cpu, Theme.Current.Cpu));
+            }
+
+            if (_gpuName is not null)
+            {
+                string gpu = _gpuName;
+                if (ThermalInfo.GpuMemoryBytes > 0)
+                    gpu += " · " + Program.FormatSize((long)ThermalInfo.GpuMemoryBytes);
+                lines.Add(new Line(gpu, Theme.Current.Gpu));
+            }
+
+            if (_ramText is not null)
+                lines.Add(new Line(_ramText, Theme.Current.Ram));
+
+            return lines;
+        }
+    }
+
+    private static void LoadOs()
+    {
+        try
+        {
+            using RegistryKey? key = Registry.LocalMachine.OpenSubKey(
+                @"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+            if (key is null)
+                return;
+
+            string product = key.GetValue("ProductName") as string ?? "Windows";
+            string version = key.GetValue("DisplayVersion") as string ?? "";
+            string build = key.GetValue("CurrentBuild") as string ?? "";
+
+            // Windows 11 garde « Windows 10 » dans ProductName : on corrige d'après le numéro de build.
+            if (int.TryParse(build, NumberStyles.Integer, CultureInfo.InvariantCulture, out int number)
+                && number >= 22000)
+                product = product.Replace("Windows 10", "Windows 11");
+
+            string text = product;
+            if (version.Length > 0)
+                text += " · " + version;
+            if (build.Length > 0)
+                text += " (build " + build + ")";
+            _osText = text;
+        }
+        catch
+        {
+            // information facultative
+        }
+    }
+
+    private static void LoadCpu()
+    {
+        try
+        {
+            using RegistryKey? key = Registry.LocalMachine.OpenSubKey(
+                @"HARDWARE\DESCRIPTION\System\CentralProcessor\0");
+            string name = key?.GetValue("ProcessorNameString") as string ?? "";
+            _cpuName = name.Replace("(R)", "").Replace("(TM)", "").Replace("  ", " ").Trim();
+
+            int cores = 0;
+            using (var searcher = new ManagementObjectSearcher("SELECT NumberOfCores FROM Win32_Processor"))
+            {
+                foreach (ManagementObject obj in searcher.Get())
+                    cores += (int)ToUInt(obj["NumberOfCores"]);
+            }
+            _cpuCores = cores;
+        }
+        catch
+        {
+            // information facultative
+        }
+    }
+
+    private static void LoadGpu()
+    {
+        try
+        {
+            var names = new List<string>();
+            using var searcher = new ManagementObjectSearcher("SELECT Name FROM Win32_VideoController");
+            foreach (ManagementObject obj in searcher.Get())
+            {
+                if (obj["Name"] is string name && name.Length > 0 && !names.Contains(name))
+                    names.Add(name);
+            }
+
+            if (names.Count > 0)
+                _gpuName = string.Join(" / ", names);
+        }
+        catch
+        {
+            // information facultative
+        }
+    }
+
+    private static void LoadRam()
+    {
+        try
+        {
+            ulong total = 0;
+            string manufacturer = "";
+            uint speed = 0;
+
+            using (var searcher = new ManagementObjectSearcher(
+                "SELECT Manufacturer,Capacity,Speed,ConfiguredClockSpeed FROM Win32_PhysicalMemory"))
+            {
+                foreach (ManagementObject obj in searcher.Get())
+                {
+                    total += ToULong(obj["Capacity"]);
+                    if (obj["Manufacturer"] is string maker && maker.Trim().Length > 0)
+                        manufacturer = maker.Trim();
+
+                    uint configured = ToUInt(obj["ConfiguredClockSpeed"]);
+                    uint nominal = ToUInt(obj["Speed"]);
+                    speed = Math.Max(speed, configured > 0 ? configured : nominal);
+                }
+            }
+
+            if (total == 0)
+            {
+                var status = new NativeMethods.MemoryStatusEx
+                {
+                    Length = (uint)Marshal.SizeOf<NativeMethods.MemoryStatusEx>(),
+                };
+                if (NativeMethods.GlobalMemoryStatusEx(ref status))
+                    total = status.TotalPhys;
+            }
+
+            string text = manufacturer.Length > 0 ? manufacturer + " " : "";
+            text += Program.FormatSize((long)total);
+            if (speed > 0)
+                text += " · " + speed.ToString(CultureInfo.InvariantCulture) + " MT/s";
+            _ramText = text;
+        }
+        catch
+        {
+            // information facultative
+        }
+    }
+
+    private static ulong ToULong(object? value)
+    {
+        try
+        {
+            return value is null ? 0 : Convert.ToUInt64(value, CultureInfo.InvariantCulture);
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private static uint ToUInt(object? value)
+    {
+        try
+        {
+            return value is null ? 0 : Convert.ToUInt32(value, CultureInfo.InvariantCulture);
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+}
+
+// Anneau d'horodatages ne conservant que les 60 dernières secondes,
+// quel que soit l'intervalle d'échantillonnage.
+internal sealed class TimeHistory
+{
+    public const int Capacity = 720; // 60 s au pas minimal de 100 ms, avec marge
+    private const long WindowMs = 60_000;
+
+    private readonly long[] _stamps = new long[Capacity];
+    private int _head;
+    private int _count;
+
+    public int Count => _count;
+
+    // Écrit l'horodatage et renvoie l'index où placer les valeurs associées.
+    public int Add(long timestamp)
+    {
+        int index = _head;
+        _stamps[index] = timestamp;
+        _head = (_head + 1) % Capacity;
+        if (_count < Capacity)
+            _count++;
+
+        long limit = timestamp - WindowMs;
+        while (_count > 1)
+        {
+            int oldest = Index(0);
+            if (_stamps[oldest] >= limit)
+                break;
+            _count--;
+        }
+
+        return index;
+    }
+
+    // index 0 = le plus ancien échantillon conservé.
+    public int Index(int index)
+    {
+        int start = ((_head - _count) % Capacity + Capacity) % Capacity;
+        return (start + index) % Capacity;
+    }
+}
+
+// Échantillonne le trafic réseau (toutes interfaces actives) une fois par seconde
+// et conserve les 60 dernières secondes pour tracer les courbes.
+internal sealed class TrafficSampler
+{
+    private readonly TimeHistory _history = new();
+
+    private readonly double[] _down = new double[TimeHistory.Capacity];
+    private readonly double[] _up = new double[TimeHistory.Capacity];
+    private long _rx = -1;
+    private long _tx = -1;
+    private long _stamp;
+    private NetworkInterface[] _nics = Array.Empty<NetworkInterface>();
+    private long _nicsStamp;
+
+    public double DownNow { get; private set; }
+    public double UpNow { get; private set; }
+    public int Count => _history.Count;
+
+    public void Sample()
+    {
+        long now = Environment.TickCount64;
+        if (_nics.Length == 0 || now - _nicsStamp >= 30_000)
+        {
+            // L'énumération des interfaces est coûteuse : on la garde 30 secondes.
+            _nics = NetworkInterface.GetAllNetworkInterfaces();
+            _nicsStamp = now;
+        }
+
+        long rx = 0;
+        long tx = 0;
+        foreach (NetworkInterface nic in _nics)
+        {
+            if (nic.OperationalStatus != OperationalStatus.Up)
+                continue;
+            NetworkInterfaceType type = nic.NetworkInterfaceType;
+            if (type is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel
+                or NetworkInterfaceType.Unknown)
+                continue;
+
+            try
+            {
+                IPInterfaceStatistics stats = nic.GetIPStatistics();
+                rx += stats.BytesReceived;
+                tx += stats.BytesSent;
+            }
+            catch
+            {
+                // interface retirée entre deux lectures : on l'ignore
+            }
+        }
+
+        if (_rx >= 0 && now > _stamp)
+        {
+            double seconds = (now - _stamp) / 1000.0;
+            Push(Math.Max(0, rx - _rx) / seconds, Math.Max(0, tx - _tx) / seconds);
+        }
+
+        _rx = rx;
+        _tx = tx;
+        _stamp = now;
+    }
+
+    // Ajoute un point à l'historique (utilisé par la mesure et par l'aperçu).
+    public void Push(double down, double up)
+    {
+        DownNow = Math.Max(0, down);
+        UpNow = Math.Max(0, up);
+        int index = _history.Add(Environment.TickCount64);
+        _down[index] = DownNow;
+        _up[index] = UpNow;
+    }
+
+    // index 0 = le plus ancien échantillon conservé.
+    public (double Down, double Up) At(int index)
+    {
+        int i = _history.Index(index);
+        return (_down[i], _up[i]);
+    }
+}
+
+// Moteur de rendu : relève les capteurs et compose la trame sur un thread dédié.
+// Le relevé du processeur via PawnIO prend ~200 ms ; le faire ici évite de figer
+// le menu et l'icône de notification.
+internal sealed class Renderer : IDisposable
+{
+    private readonly LcdController _lcd;
+    private readonly Func<Program.SleepStatus> _status;
+    private readonly int _quality;
+    private readonly object _gate = new();
+    private volatile int _intervalMs;
+    private volatile bool _exit;
+    private volatile bool _rebuildBase;
+    private Thread? _thread;
+
+    private Bitmap? _source;
+    private Bitmap? _pendingSource;
+    private Bitmap? _base;
+    private Bitmap? _frame;
+    private Graphics? _graphics;
+    private Program.DriveSnapshot[] _drives = Array.Empty<Program.DriveSnapshot>();
+    private long _lastDriveRefresh;
+    private long _lastFrameSent;
+    private string? _lastError;
+    private readonly TrafficSampler _traffic = new();
+    private readonly SystemSampler _system = new();
+
+    public Renderer(Bitmap source, int quality, double intervalSeconds,
+        LcdController lcd, Func<Program.SleepStatus> status)
+    {
+        _source = source;
+        _quality = quality;
+        _intervalMs = Math.Max(100, (int)Math.Round(intervalSeconds * 1000));
+        _lcd = lcd;
+        _status = status;
+    }
+
+    // Remplace l'image de fond ; l'ancienne est libérée par le thread de rendu.
+    public void SetSource(Bitmap source)
+    {
+        Bitmap? stale;
+        lock (_gate)
+        {
+            stale = _pendingSource;
+            _pendingSource = source;
+        }
+        stale?.Dispose();
+        _rebuildBase = true;
+    }
+
+    // Force le recalcul du fond (thème ou tableaux modifiés).
+    public void RemakeBase() => _rebuildBase = true;
+
+    public void SetInterval(double seconds) =>
+        Interlocked.Exchange(ref _intervalMs, Math.Max(100, (int)Math.Round(seconds * 1000)));
+
+    // Compose la première trame (appelé avant le démarrage du thread).
+    public byte[] RenderFirst()
+    {
+        _traffic.Sample();
+        ThermalInfo.Sample(force: true);
+        _system.Sample();
+        _drives = Program.ReadDrives();
+        RebuildBase();
+        return RenderFrame();
+    }
+
+    public void Start()
+    {
+        _thread = new Thread(Loop) { IsBackground = true, Name = "EcranLCD-rendu" };
+        _thread.Start();
+    }
+
+    private void Loop()
+    {
+        while (!_exit)
+        {
+            long started = Environment.TickCount64;
+            try
+            {
+                Tick();
+            }
+            catch (Exception ex)
+            {
+                // on conserve la trame précédente, mais on trace la première occurrence
+                string message = ex.GetType().Name + ": " + ex.Message;
+                if (message != _lastError)
+                {
+                    _lastError = message;
+                    Program.WriteLog("rendu : " + message);
+                }
+            }
+
+            // La boucle tourne au moins une fois par seconde (pour la surveillance
+            // thermique), même si l'écran n'est rafraîchi que moins souvent.
+            int tick = Math.Min(_intervalMs, 1000);
+            int wait = (int)(tick - (Environment.TickCount64 - started));
+            Thread.Sleep(Math.Clamp(wait, 20, 2000));
+        }
+    }
+
+    private void Tick()
+    {
+        Bitmap? incoming;
+        lock (_gate)
+        {
+            incoming = _pendingSource;
+            _pendingSource = null;
+        }
+
+        if (incoming is not null)
+        {
+            _source?.Dispose();
+            _source = incoming;
+            _rebuildBase = true;
+        }
+
+        // Écran éteint : aucune trame à produire, mais l'alarme de surchauffe
+        // doit continuer à surveiller les températures 24 h / 24.
+        if (!_lcd.Enabled)
+        {
+            _lastDriveRefresh = 0;
+            _lastFrameSent = 0;
+            ThermalInfo.Sample();
+            return;
+        }
+
+        _traffic.Sample();
+        ThermalInfo.Sample();
+        _system.Sample();
+
+        // Le rythme de la boucle peut être plus rapide que la fréquence
+        // d'envoi choisie : on ne compose et n'envoie une trame que quand elle est due.
+        long now = Environment.TickCount64;
+        if (now - _lastFrameSent < _intervalMs)
+            return;
+        _lastFrameSent = now;
+
+        if (_base is null || _rebuildBase || now - _lastDriveRefresh >= 1000)
+        {
+            _rebuildBase = false;
+            _lastDriveRefresh = now;
+            _drives = Program.ReadDrives();
+            RebuildBase();
+        }
+
+        _lcd.SetImage(RenderFrame());
+    }
+
+    private void RebuildBase()
+    {
+        if (_source is null)
+            return;
+
+        Bitmap updated = Program.ComposeBase(_source, _drives);
+        _base?.Dispose();
+        _base = updated;
+    }
+
+    private byte[] RenderFrame()
+    {
+        if (_base is null)
+            return Array.Empty<byte>();
+
+        _frame ??= new Bitmap(Program.PanelWidth, Program.PanelHeight, PixelFormat.Format24bppRgb);
+        _graphics ??= Graphics.FromImage(_frame);
+        Program.DrawFrame(_graphics, _base, _drives.Length, _traffic, _system, _status());
+        return Program.EncodeJpeg(_frame, _quality);
+    }
+
+    public void Dispose()
+    {
+        _exit = true;
+        try
+        {
+            _thread?.Join(3000);
+        }
+        catch
+        {
+            // sans importance
+        }
+
+        _graphics?.Dispose();
+        _frame?.Dispose();
+        _base?.Dispose();
+        _source?.Dispose();
+        lock (_gate)
+        {
+            _pendingSource?.Dispose();
+            _pendingSource = null;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Éclairage ARGB : client minimal du SDK OpenRGB (127.0.0.1:6742).
+// Permet de couper puis de rétablir tout l'éclairage sans passer par l'interface.
+// ---------------------------------------------------------------------------
+internal sealed class OpenRgbException : Exception
+{
+    public OpenRgbException(string message) : base(message) { }
+    public OpenRgbException(string message, Exception inner) : base(message, inner) { }
+}
+
+internal sealed class RgbColor
+{
+    public byte R, G, B;
+
+    public RgbColor(byte r, byte g, byte b)
+    {
+        R = r;
+        G = g;
+        B = b;
+    }
+
+    public static readonly RgbColor Black = new(0, 0, 0);
+    public override string ToString() => $"{R:X2}{G:X2}{B:X2}";
+}
+
+internal sealed class RgbMode
+{
+    public int Index;
+    public string Name = "";
+    public int Value;
+    public uint Flags, SpeedMin, SpeedMax, BrightnessMin, BrightnessMax;
+    public uint ColorsMin, ColorsMax, Speed, Brightness, Direction, ColorMode;
+    public List<RgbColor> Colors = new();
+
+    public bool HasBrightness => (Flags & 16u) != 0;
+    public bool PerLed => (Flags & 32u) != 0;
+    public bool ModeSpecific => (Flags & 64u) != 0;
+}
+
+internal sealed class RgbDevice
+{
+    public int Index;
+    public int Type;
+    public string Name = "";
+    public string Vendor = "";
+    public int ActiveMode;
+    public List<RgbMode> Modes = new();
+    public List<RgbColor> Colors = new();
+}
+
+// Lecture des blocs binaires du protocole OpenRGB (petit-boutiste).
+internal sealed class OpenRgbReader
+{
+    private readonly byte[] _data;
+    private int _position;
+
+    public OpenRgbReader(byte[] data) => _data = data;
+
+    private void Need(int count)
+    {
+        if (count < 0 || _position + count > _data.Length)
+            throw new OpenRgbException("Réponse OpenRGB incomplète.");
+    }
+
+    public byte Byte()
+    {
+        Need(1);
+        return _data[_position++];
+    }
+
+    public ushort UInt16()
+    {
+        Need(2);
+        ushort value = BitConverter.ToUInt16(_data, _position);
+        _position += 2;
+        return value;
+    }
+
+    public int Int32()
+    {
+        Need(4);
+        int value = BitConverter.ToInt32(_data, _position);
+        _position += 4;
+        return value;
+    }
+
+    public uint UInt32()
+    {
+        Need(4);
+        uint value = BitConverter.ToUInt32(_data, _position);
+        _position += 4;
+        return value;
+    }
+
+    public string Text()
+    {
+        int length = UInt16();
+        if (length == 0)
+            return "";
+        Need(length);
+        string text = Encoding.UTF8.GetString(_data, _position, length).TrimEnd('\0');
+        _position += length;
+        return text;
+    }
+
+    public RgbColor Color()
+    {
+        Need(4);
+        var color = new RgbColor(_data[_position], _data[_position + 1], _data[_position + 2]);
+        _position += 4;
+        return color;
+    }
+}
+
+internal sealed class OpenRgbClient : IDisposable
+{
+    public const int DefaultPort = 6742;
+    private const uint PacketControllerCount = 0;
+    private const uint PacketControllerData = 1;
+    private const uint PacketProtocolVersion = 40;
+    private const uint PacketClientName = 50;
+    private const uint PacketUpdateLeds = 1050;
+    private const uint PacketSetCustomMode = 1100;
+    private const uint PacketUpdateMode = 1101;
+
+    private readonly TcpClient _client;
+    private readonly NetworkStream _stream;
+    private readonly byte[] _header = new byte[16];
+
+    public int ProtocolVersion { get; private set; }
+
+    public OpenRgbClient(string host = "127.0.0.1", int port = DefaultPort, int timeoutMs = 1500)
+    {
+        _client = new TcpClient { NoDelay = true };
+        try
+        {
+            if (!_client.ConnectAsync(host, port).Wait(timeoutMs))
+                throw new OpenRgbException("OpenRGB ne répond pas sur le port " + port + ".");
+        }
+        catch (Exception ex)
+        {
+            _client.Dispose();
+            throw new OpenRgbException("OpenRGB n'est pas démarré.", ex.InnerException ?? ex);
+        }
+
+        _stream = _client.GetStream();
+        _stream.ReadTimeout = 3000;
+        _stream.WriteTimeout = 3000;
+        try
+        {
+            Negotiate();
+        }
+        catch
+        {
+            // Négociation ratée : ne pas laisser la socket ouverte.
+            _stream.Dispose();
+            _client.Dispose();
+            throw;
+        }
+    }
+
+    private void Negotiate()
+    {
+        // Version 4 : structure de données stable et documentée.
+        WritePacket(0, PacketProtocolVersion, BitConverter.GetBytes(4u));
+        byte[] reply = ReadResponse(PacketProtocolVersion);
+        int serverVersion = reply.Length >= 4 ? (int)BitConverter.ToUInt32(reply, 0) : 0;
+        ProtocolVersion = Math.Min(4, serverVersion);
+
+        WritePacket(0, PacketClientName, Encoding.UTF8.GetBytes("EcranLCD\0"));
+    }
+
+    private void WritePacket(uint device, uint packetId, byte[] payload)
+    {
+        _header[0] = (byte)'O';
+        _header[1] = (byte)'R';
+        _header[2] = (byte)'G';
+        _header[3] = (byte)'B';
+        BitConverter.GetBytes(device).CopyTo(_header, 4);
+        BitConverter.GetBytes(packetId).CopyTo(_header, 8);
+        BitConverter.GetBytes((uint)payload.Length).CopyTo(_header, 12);
+        try
+        {
+            _stream.Write(_header, 0, _header.Length);
+            if (payload.Length > 0)
+                _stream.Write(payload, 0, payload.Length);
+        }
+        catch (Exception ex)
+        {
+            throw new OpenRgbException("Connexion à OpenRGB interrompue.", ex);
+        }
+    }
+
+    private byte[] ReadPacket(out uint device, out uint packetId)
+    {
+        try
+        {
+            _stream.ReadExactly(_header, 0, _header.Length);
+        }
+        catch (Exception ex)
+        {
+            throw new OpenRgbException("OpenRGB n'a pas répondu.", ex);
+        }
+
+        if (_header[0] != 'O' || _header[1] != 'R' || _header[2] != 'G' || _header[3] != 'B')
+            throw new OpenRgbException("Réponse OpenRGB invalide.");
+
+        device = BitConverter.ToUInt32(_header, 4);
+        packetId = BitConverter.ToUInt32(_header, 8);
+        uint size = BitConverter.ToUInt32(_header, 12);
+        if (size > 8 * 1024 * 1024)
+            throw new OpenRgbException("Réponse OpenRGB trop volumineuse.");
+
+        byte[] payload = size == 0 ? Array.Empty<byte>() : new byte[size];
+        if (size > 0)
+        {
+            try
+            {
+                _stream.ReadExactly(payload, 0, payload.Length);
+            }
+            catch (Exception ex)
+            {
+                throw new OpenRgbException("Réponse OpenRGB incomplète.", ex);
+            }
+        }
+
+        return payload;
+    }
+
+    // Ignore les notifications du serveur jusqu'à la réponse attendue.
+    private byte[] ReadResponse(uint expectedId, int expectedDevice = -1)
+    {
+        for (int attempt = 0; attempt < 64; attempt++)
+        {
+            byte[] payload = ReadPacket(out uint device, out uint packetId);
+            if (packetId == expectedId && (expectedDevice < 0 || device == expectedDevice))
+                return payload;
+        }
+
+        throw new OpenRgbException("OpenRGB n'a pas envoyé la réponse attendue.");
+    }
+
+    public int GetControllerCount()
+    {
+        WritePacket(0, PacketControllerCount, Array.Empty<byte>());
+        byte[] reply = ReadResponse(PacketControllerCount);
+        return reply.Length >= 4 ? (int)BitConverter.ToUInt32(reply, 0) : 0;
+    }
+
+    public RgbDevice GetDevice(int index)
+    {
+        WritePacket((uint)index, PacketControllerData, BitConverter.GetBytes((uint)ProtocolVersion));
+        byte[] data = ReadResponse(PacketControllerData, index);
+        return ParseDevice(data, index);
+    }
+
+    public List<RgbDevice> GetDevices()
+    {
+        int count = GetControllerCount();
+        var devices = new List<RgbDevice>(count);
+        for (int i = 0; i < count; i++)
+            devices.Add(GetDevice(i));
+        return devices;
+    }
+
+    private RgbDevice ParseDevice(byte[] data, int index)
+    {
+        var reader = new OpenRgbReader(data);
+        reader.UInt32(); // taille du bloc
+
+        var device = new RgbDevice { Index = index, Type = reader.Int32() };
+        device.Name = reader.Text();
+        device.Vendor = reader.Text(); // fournisseur (protocole 1+)
+        reader.Text(); // description
+        reader.Text(); // version
+        reader.Text(); // numéro de série
+        reader.Text(); // emplacement
+
+        int modeCount = reader.UInt16();
+        device.ActiveMode = reader.Int32();
+        for (int i = 0; i < modeCount; i++)
+            device.Modes.Add(ReadMode(reader, i));
+
+        int zoneCount = reader.UInt16();
+        for (int i = 0; i < zoneCount; i++)
+            ReadZone(reader);
+
+        int ledCount = reader.UInt16();
+        for (int i = 0; i < ledCount; i++)
+        {
+            reader.Text(); // nom de la LED
+            reader.UInt32(); // valeur de la LED (protocole < 6)
+        }
+
+        int colorCount = reader.UInt16();
+        for (int i = 0; i < colorCount; i++)
+            device.Colors.Add(reader.Color());
+
+        return device;
+    }
+
+    private static RgbMode ReadMode(OpenRgbReader reader, int index)
+    {
+        var mode = new RgbMode { Index = index };
+        mode.Name = reader.Text();
+        mode.Value = reader.Int32();
+        mode.Flags = reader.UInt32();
+        mode.SpeedMin = reader.UInt32();
+        mode.SpeedMax = reader.UInt32();
+        mode.BrightnessMin = reader.UInt32();
+        mode.BrightnessMax = reader.UInt32();
+        mode.ColorsMin = reader.UInt32();
+        mode.ColorsMax = reader.UInt32();
+        mode.Speed = reader.UInt32();
+        mode.Brightness = reader.UInt32();
+        mode.Direction = reader.UInt32();
+        mode.ColorMode = reader.UInt32();
+        int colors = reader.UInt16();
+        for (int i = 0; i < colors; i++)
+            mode.Colors.Add(reader.Color());
+        return mode;
+    }
+
+    private static void ReadZone(OpenRgbReader reader)
+    {
+        reader.Text(); // nom
+        reader.Int32(); // type
+        reader.UInt32(); // LED min
+        reader.UInt32(); // LED max
+        reader.UInt32(); // nombre de LED
+        int matrixSize = reader.UInt16();
+        if (matrixSize > 0)
+        {
+            uint height = reader.UInt32();
+            uint width = reader.UInt32();
+            for (uint i = 0; i < height * width; i++)
+                reader.UInt32();
+        }
+
+        int segments = reader.UInt16();
+        for (int i = 0; i < segments; i++)
+        {
+            reader.Text(); // nom
+            reader.Int32(); // type
+            reader.UInt32(); // première LED
+            reader.UInt32(); // nombre de LED
+        }
+    }
+
+    // Change l'appareil en mode « pilotage direct » s'il en propose un.
+    public void SetCustomMode(int device) =>
+        WritePacket((uint)device, PacketSetCustomMode, Array.Empty<byte>());
+
+    public void UpdateLeds(int device, IReadOnlyList<RgbColor> colors)
+    {
+        byte[] payload = new byte[6 + colors.Count * 4];
+        BitConverter.GetBytes((uint)payload.Length).CopyTo(payload, 0);
+        BitConverter.GetBytes((ushort)colors.Count).CopyTo(payload, 4);
+        for (int i = 0; i < colors.Count; i++)
+        {
+            int offset = 6 + i * 4;
+            payload[offset] = colors[i].R;
+            payload[offset + 1] = colors[i].G;
+            payload[offset + 2] = colors[i].B;
+        }
+
+        WritePacket((uint)device, PacketUpdateLeds, payload);
+    }
+
+    public void UpdateMode(int device, RgbMode mode)
+    {
+        byte[] body = BuildModeBody(mode);
+        byte[] payload = new byte[4 + body.Length];
+        BitConverter.GetBytes((uint)payload.Length).CopyTo(payload, 0);
+        body.CopyTo(payload, 4);
+        WritePacket((uint)device, PacketUpdateMode, payload);
+    }
+
+    private static byte[] BuildModeBody(RgbMode mode)
+    {
+        using var body = new MemoryStream();
+
+        void Word(ushort value)
+        {
+            byte[] bytes = BitConverter.GetBytes(value);
+            body.Write(bytes, 0, bytes.Length);
+        }
+
+        void Dword(uint value)
+        {
+            byte[] bytes = BitConverter.GetBytes(value);
+            body.Write(bytes, 0, bytes.Length);
+        }
+
+        void Text(string value)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(value);
+            Word((ushort)(bytes.Length + 1));
+            body.Write(bytes, 0, bytes.Length);
+            body.WriteByte(0);
+        }
+
+        Dword((uint)mode.Index);
+        Text(mode.Name);
+        Dword((uint)mode.Value);
+        Dword(mode.Flags);
+        Dword(mode.SpeedMin);
+        Dword(mode.SpeedMax);
+        Dword(mode.BrightnessMin);
+        Dword(mode.BrightnessMax);
+        Dword(mode.ColorsMin);
+        Dword(mode.ColorsMax);
+        Dword(mode.Speed);
+        Dword(mode.Brightness);
+        Dword(mode.Direction);
+        Dword(mode.ColorMode);
+        Word((ushort)mode.Colors.Count);
+        foreach (RgbColor color in mode.Colors)
+        {
+            body.WriteByte(color.R);
+            body.WriteByte(color.G);
+            body.WriteByte(color.B);
+            body.WriteByte(0);
+        }
+
+        return body.ToArray();
+    }
+
+    public void Dispose()
+    {
+        _stream.Dispose();
+        _client.Dispose();
+    }
+}
+
+// Instantané de l'éclairage avant extinction (fichier local, survit aux redémarrages).
+internal sealed class ArgbSnapshot
+{
+    public List<ArgbDeviceState> Devices { get; set; } = new();
+}
+
+internal sealed class ArgbDeviceState
+{
+    public string Name { get; set; } = "";
+    public int ActiveMode { get; set; }
+    public List<ArgbModeState> Modes { get; set; } = new();
+    public List<int> Colors { get; set; } = new();
+}
+
+internal sealed class ArgbModeState
+{
+    public int Index { get; set; }
+    public string Name { get; set; } = "";
+    public int Value { get; set; }
+    public uint Flags { get; set; }
+    public uint SpeedMin { get; set; }
+    public uint SpeedMax { get; set; }
+    public uint BrightnessMin { get; set; }
+    public uint BrightnessMax { get; set; }
+    public uint ColorsMin { get; set; }
+    public uint ColorsMax { get; set; }
+    public uint Speed { get; set; }
+    public uint Brightness { get; set; }
+    public uint Direction { get; set; }
+    public uint ColorMode { get; set; }
+    public List<int> Colors { get; set; } = new();
+
+    public static ArgbModeState From(RgbMode mode) => new()
+    {
+        Index = mode.Index,
+        Name = mode.Name,
+        Value = mode.Value,
+        Flags = mode.Flags,
+        SpeedMin = mode.SpeedMin,
+        SpeedMax = mode.SpeedMax,
+        BrightnessMin = mode.BrightnessMin,
+        BrightnessMax = mode.BrightnessMax,
+        ColorsMin = mode.ColorsMin,
+        ColorsMax = mode.ColorsMax,
+        Speed = mode.Speed,
+        Brightness = mode.Brightness,
+        Direction = mode.Direction,
+        ColorMode = mode.ColorMode,
+        Colors = mode.Colors.Select(ArgbLighting.ToPacked).ToList(),
+    };
+
+    public RgbMode ToMode() => new()
+    {
+        Index = Index,
+        Name = Name,
+        Value = Value,
+        Flags = Flags,
+        SpeedMin = SpeedMin,
+        SpeedMax = SpeedMax,
+        BrightnessMin = BrightnessMin,
+        BrightnessMax = BrightnessMax,
+        ColorsMin = ColorsMin,
+        ColorsMax = ColorsMax,
+        Speed = Speed,
+        Brightness = Brightness,
+        Direction = Direction,
+        ColorMode = ColorMode,
+        Colors = Colors.Select(ArgbLighting.FromPacked).ToList(),
+    };
+}
+
+// Coupe ou rétablit l'éclairage de tous les appareils pilotés par OpenRGB.
+// L'état initial est conservé dans un instantané local (modes + couleurs des LED).
+internal static class ArgbLighting
+{
+    private const int StartTimeoutMs = 25000;
+
+    internal static string SnapshotPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "EcranLCD", "argb-snapshot.json");
+
+    internal static int ToPacked(RgbColor color) => (color.R << 16) | (color.G << 8) | color.B;
+
+    internal static RgbColor FromPacked(int value) =>
+        new((byte)((value >> 16) & 0xFF), (byte)((value >> 8) & 0xFF), (byte)(value & 0xFF));
+
+    public static void EnsureRunning()
+    {
+        try
+        {
+            using var probe = new OpenRgbClient();
+            return;
+        }
+        catch (OpenRgbException)
+        {
+            // serveur absent : on tente de démarrer OpenRGB
+        }
+
+        string? executable = Program.FindOpenRgb()
+            ?? throw new OpenRgbException("OpenRGB est introuvable : installez-le pour piloter l'éclairage.");
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(executable, "--server --startminimized")
+            {
+                UseShellExecute = true,
+                WorkingDirectory = Path.GetDirectoryName(executable) ?? Environment.CurrentDirectory,
+            });
+        }
+        catch (Exception ex)
+        {
+            throw new OpenRgbException("Impossible de démarrer OpenRGB : " + ex.Message);
+        }
+
+        long deadline = Environment.TickCount64 + StartTimeoutMs;
+        while (Environment.TickCount64 < deadline)
+        {
+            Thread.Sleep(400);
+            try
+            {
+                using var probe = new OpenRgbClient();
+                return;
+            }
+            catch (OpenRgbException)
+            {
+                // détection des appareils en cours
+            }
+        }
+
+        throw new OpenRgbException("OpenRGB n'a pas ouvert son serveur SDK (port 6742).");
+    }
+
+    public static string TurnOff()
+    {
+        EnsureRunning();
+        using var client = new OpenRgbClient();
+        List<RgbDevice> devices = WaitDevices(client);
+        if (devices.Count == 0)
+            throw new OpenRgbException("OpenRGB ne détecte aucun appareil d'éclairage.");
+
+        // L'état d'origine n'est mémorisé qu'au premier « Tout éteindre »,
+        // pour que la réactivation au démarrage ne l'écrase pas.
+        if (!File.Exists(SnapshotPath))
+            SaveSnapshot(devices);
+
+        int controlled = 0;
+        var names = new List<string>();
+        foreach (RgbDevice device in devices)
+        {
+            if (!ApplyOff(client, device))
+                continue;
+            controlled++;
+            if (names.Count < 3)
+                names.Add(device.Name);
+        }
+
+        if (controlled == 0)
+            throw new OpenRgbException("Aucun appareil ne permet de couper l'éclairage.");
+
+        string suffix = names.Count > 0 ? " (" + string.Join(", ", names) + ")" : "";
+        return controlled + " appareil(s) sur " + devices.Count + suffix;
+    }
+
+    // Laisse à OpenRGB le temps de détecter les appareils juste après son démarrage.
+    private static List<RgbDevice> WaitDevices(OpenRgbClient client)
+    {
+        List<RgbDevice> devices = client.GetDevices();
+        for (int attempt = 0; attempt < 10 && devices.Count == 0; attempt++)
+        {
+            Thread.Sleep(500);
+            devices = client.GetDevices();
+        }
+        return devices;
+    }
+
+    // Vrai si l'appareil est toujours dans l'état « éteint » posé par l'application
+    // (toutes les LED en noir). Sinon, quelqu'un a modifié l'éclairage entre-temps.
+    private static bool LooksOff(RgbDevice device) =>
+        device.Colors.Count > 0 && device.Colors.All(c => c.R == 0 && c.G == 0 && c.B == 0);
+
+    // Mémorise modes et couleurs de chaque appareil dans un fichier local.
+    private static void SaveSnapshot(List<RgbDevice> devices)
+    {
+        var snapshot = new ArgbSnapshot();
+        foreach (RgbDevice device in devices)
+        {
+            snapshot.Devices.Add(new ArgbDeviceState
+            {
+                Name = device.Name,
+                ActiveMode = device.ActiveMode,
+                Modes = device.Modes.Select(ArgbModeState.From).ToList(),
+                Colors = device.Colors.Select(ToPacked).ToList(),
+            });
+        }
+
+        string? folder = Path.GetDirectoryName(SnapshotPath);
+        if (folder is not null)
+            Directory.CreateDirectory(folder);
+        File.WriteAllText(SnapshotPath, JsonSerializer.Serialize(snapshot));
+    }
+
+    private static bool ApplyOff(OpenRgbClient client, RgbDevice device)
+    {
+        // 1) Basculer en pilotage direct, puis envoyer du noir.
+        RgbDevice fresh;
+        try
+        {
+            client.SetCustomMode(device.Index);
+            Thread.Sleep(80);
+            fresh = client.GetDevice(device.Index);
+        }
+        catch (OpenRgbException)
+        {
+            fresh = device;
+        }
+
+        RgbMode? active = fresh.Modes.Count > 0
+            ? fresh.Modes[Math.Clamp(fresh.ActiveMode, 0, fresh.Modes.Count - 1)]
+            : null;
+
+        bool off = false;
+        if (active is not null)
+        {
+            if (active.PerLed && fresh.Colors.Count > 0)
+            {
+                client.UpdateLeds(device.Index, Enumerable.Repeat(RgbColor.Black, fresh.Colors.Count).ToArray());
+                off = true;
+            }
+            else if (active.ModeSpecific && active.Colors.Count > 0)
+            {
+                for (int i = 0; i < active.Colors.Count; i++)
+                    active.Colors[i] = RgbColor.Black;
+                client.UpdateMode(device.Index, active);
+                off = true;
+            }
+
+            if (active.HasBrightness)
+            {
+                active.Brightness = 0;
+                client.UpdateMode(device.Index, active);
+                off = true;
+            }
+        }
+
+        // 2) Appareil sans mode direct : chercher un mode « éteint ».
+        if (!off)
+        {
+            RgbMode? offMode = fresh.Modes.FirstOrDefault(m =>
+                m.Name.Equals("Off", StringComparison.OrdinalIgnoreCase)
+                || m.Name.Equals("Disabled", StringComparison.OrdinalIgnoreCase)
+                || m.Name.Equals("Désactivé", StringComparison.OrdinalIgnoreCase)
+                || m.Name.Equals("Eteint", StringComparison.OrdinalIgnoreCase));
+            if (offMode is not null)
+            {
+                client.UpdateMode(device.Index, offMode);
+                off = true;
+            }
+        }
+
+        return off;
+    }
+
+    public static void TurnOn()
+    {
+        EnsureRunning();
+        if (!File.Exists(SnapshotPath))
+            throw new OpenRgbException("Aucun état d'éclairage mémorisé : réglez-le dans OpenRGB.");
+
+        ArgbSnapshot snapshot;
+        try
+        {
+            snapshot = JsonSerializer.Deserialize<ArgbSnapshot>(File.ReadAllText(SnapshotPath))
+                ?? throw new OpenRgbException("Instantané d'éclairage illisible.");
+        }
+        catch (JsonException)
+        {
+            throw new OpenRgbException("Instantané d'éclairage illisible.");
+        }
+
+        using var client = new OpenRgbClient();
+        List<RgbDevice> devices = WaitDevices(client);
+        int restored = 0;
+        int kept = 0;
+
+        foreach (ArgbDeviceState state in snapshot.Devices)
+        {
+            RgbDevice? device = devices.FirstOrDefault(d =>
+                string.Equals(d.Name, state.Name, StringComparison.OrdinalIgnoreCase));
+            if (device is null)
+                continue;
+
+            // Si l'éclairage a été modifié depuis l'extinction (OpenRGB, autre logiciel),
+            // on garde le réglage actuel au lieu de ramener l'ancien.
+            if (!LooksOff(device))
+            {
+                kept++;
+                continue;
+            }
+
+            // Couleurs LED d'origine (pilotage direct).
+            if (state.Colors.Count > 0 && device.Modes.Any(m => m.PerLed))
+            {
+                try
+                {
+                    client.SetCustomMode(device.Index);
+                    Thread.Sleep(60);
+                    client.UpdateLeds(device.Index, state.Colors.Select(FromPacked).ToArray());
+                }
+                catch (OpenRgbException)
+                {
+                    // on tente quand même de rétablir le mode d'origine
+                }
+            }
+
+            // Mode d'origine (Static, Spectrum, etc.).
+            ArgbModeState? mode = state.Modes.FirstOrDefault(m => m.Index == state.ActiveMode);
+            if (mode is not null)
+            {
+                try
+                {
+                    client.UpdateMode(device.Index, mode.ToMode());
+                }
+                catch (OpenRgbException)
+                {
+                    // appareil absent ou mode refusé
+                }
+            }
+
+            restored++;
+        }
+
+        if (restored == 0 && kept == 0)
+            throw new OpenRgbException("Aucun appareil mémorisé n'est présent.");
+
+        Thread.Sleep(300);
+        try
+        {
+            File.Delete(SnapshotPath);
+        }
+        catch
+        {
+            // sans importance
+        }
+        Program.SaveArgbOff(false);
+    }
+}
+
+// Envoie en boucle l'image (ou un écran noir quand l'affichage est désactivé).
+internal sealed class LcdController
+{
+    private readonly string? _portName;
+    private volatile int _intervalMs;
+    private readonly byte[] _black;
+    private volatile byte[] _image;
+    private volatile bool _enabled;
+    private volatile bool _exit;
+    private Thread? _thread;
+    private SerialPort? _port;
+    private string? _lastError;
+
+    public LcdController(string? portName, double intervalSeconds, byte[] image, byte[] black, bool enabled)
+    {
+        _portName = portName;
+        _intervalMs = Math.Max(100, (int)Math.Round(intervalSeconds * 1000));
+        _image = image;
+        _black = black;
+        _enabled = enabled;
+    }
+
+    public bool Enabled
+    {
+        get => _enabled;
+        set => _enabled = value;
+    }
+
+    public event Action<string>? Error;
+
+    public void SetImage(byte[] image) => _image = image;
+
+    // Change la période d'envoi (en secondes), sans redémarrer l'application.
+    public void SetInterval(double intervalSeconds)
+    {
+        int ms = Math.Max(100, (int)Math.Round(intervalSeconds * 1000));
+        Interlocked.Exchange(ref _intervalMs, ms);
+    }
+
+    public void Start()
+    {
+        _thread = new Thread(Loop) { IsBackground = true, Name = "EcranLCD" };
+        _thread.Start();
+    }
+
+    public void Stop()
+    {
+        _exit = true;
+        try
+        {
+            _thread?.Join(3000);
+        }
+        catch
+        {
+            // sans importance
+        }
+        ClosePort();
+    }
+
+    private void Loop()
+    {
+        while (!_exit)
+        {
+            byte[] frame = _enabled ? _image : _black;
+            try
+            {
+                _port ??= OpenPort();
+                _port.Write(frame, 0, frame.Length);
+                _lastError = null;
+            }
+            catch (Exception ex)
+            {
+                ClosePort();
+                string message = "Écran LCD indisponible : " + ex.Message;
+                if (message != _lastError)
+                {
+                    _lastError = message;
+                    Error?.Invoke(message);
+                }
+                Thread.Sleep(3000);
+                continue;
+            }
+
+            Thread.Sleep(_intervalMs);
+        }
+
+        ClosePort();
+    }
+
+    private SerialPort OpenPort()
+    {
+        string name = _portName ?? Program.FindPanelPort()
+            ?? throw new InvalidOperationException("aucun port série détecté");
+
+        var port = new SerialPort(name, 9600, Parity.None, 8, StopBits.One)
+        {
+            DtrEnable = true,
+            RtsEnable = false,
+            ReadTimeout = 300,
+            WriteTimeout = 10000,
+        };
+
+        try
+        {
+            port.Open();
+            port.DtrEnable = true;
+
+            port.Write(Program.InitQuery, 0, Program.InitQuery.Length);
+            Thread.Sleep(300);
+            if (port.BytesToRead > 0)
+            {
+                var sn = new byte[port.BytesToRead];
+                port.Read(sn, 0, sn.Length);
+            }
+
+            port.Write(Program.InitDisplay, 0, Program.InitDisplay.Length);
+            Thread.Sleep(200);
+            return port;
+        }
+        catch
+        {
+            port.Dispose();
+            throw;
+        }
+    }
+
+    private void ClosePort()
+    {
+        try
+        {
+            _port?.Dispose();
+        }
+        catch
+        {
+            // sans importance
+        }
+        _port = null;
+    }
+}
+
+// Partie de l'image affichée sur l'écran LCD (fractions 0..1 de l'image source).
+internal readonly record struct ImageCrop(double Left, double Top, double Right, double Bottom)
+{
+    public bool IsValid => Right > Left && Bottom > Top;
+
+    public override string ToString() => string.Join(";",
+        Left.ToString("R", CultureInfo.InvariantCulture),
+        Top.ToString("R", CultureInfo.InvariantCulture),
+        Right.ToString("R", CultureInfo.InvariantCulture),
+        Bottom.ToString("R", CultureInfo.InvariantCulture));
+
+    public static bool TryParse(string text, out ImageCrop crop)
+    {
+        crop = default;
+        string[] parts = text.Split(';');
+        if (parts.Length != 4
+            || !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double left)
+            || !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double top)
+            || !double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double right)
+            || !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double bottom))
+            return false;
+
+        // Une valeur abîmée (NaN, infini, hors bornes) ne doit pas produire
+        // un rectangle vide ou démesuré au chargement.
+        if (!double.IsFinite(left) || !double.IsFinite(top)
+            || !double.IsFinite(right) || !double.IsFinite(bottom))
+            return false;
+
+        left = Math.Clamp(left, 0, 1);
+        top = Math.Clamp(top, 0, 1);
+        right = Math.Clamp(right, 0, 1);
+        bottom = Math.Clamp(bottom, 0, 1);
+
+        crop = new ImageCrop(left, top, right, bottom);
+        return crop.IsValid && right - left >= 0.001 && bottom - top >= 0.001;
+    }
+}
+
+// Fenêtre de cadrage : aperçu aux proportions exactes de l'écran LCD (3:8).
+// L'image se déplace à la souris et se zoome à la molette avant validation.
+internal sealed class CropForm : Form
+{
+    private readonly CropView _view;
+
+    public ImageCrop Crop => _view.CurrentCrop;
+
+    public CropForm(Image image, ImageCrop? initial = null)
+    {
+        Text = "Cadrer l'image pour l'écran LCD";
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        AutoScaleMode = AutoScaleMode.None;
+        BackColor = Color.FromArgb(24, 24, 28);
+
+        Rectangle work = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
+        // 31 px de barre de titre + 44 px de barre de boutons.
+        int available = Math.Max(160, work.Height - 75);
+        int unit = Math.Max(20, Math.Min(120, available / 8));
+        int viewWidth = unit * 3;
+        int viewHeight = unit * 8;
+
+        _view = new CropView(image, initial) { Dock = DockStyle.Fill };
+
+        var bottom = new Panel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 44,
+            BackColor = Color.FromArgb(32, 32, 38),
+            Padding = new Padding(8, 7, 8, 7),
+        };
+
+        var hint = new Label
+        {
+            Text = "Glissez l'image, molette pour zoomer",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            ForeColor = Color.FromArgb(170, 170, 180),
+            Font = new Font("Segoe UI", 8f),
+            AutoEllipsis = true,
+        };
+
+        var validate = new Button
+        {
+            Text = "Valider",
+            DialogResult = DialogResult.OK,
+            Size = new Size(80, 30),
+            Margin = new Padding(4, 0, 0, 0),
+        };
+
+        var cancel = new Button
+        {
+            Text = "Annuler",
+            DialogResult = DialogResult.Cancel,
+            Size = new Size(80, 30),
+            Margin = new Padding(4, 0, 0, 0),
+        };
+
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
+            AutoSize = true,
+            WrapContents = false,
+            FlowDirection = FlowDirection.LeftToRight,
+        };
+        buttons.Controls.Add(validate);
+        buttons.Controls.Add(cancel);
+        bottom.Controls.Add(hint);
+        bottom.Controls.Add(buttons);
+
+        AcceptButton = validate;
+        CancelButton = cancel;
+
+        Controls.Add(_view);
+        Controls.Add(bottom);
+        ClientSize = new Size(viewWidth, viewHeight + bottom.Height);
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        Activate();
+        _view.Focus();
+    }
+
+    // Aperçu déplaçable de l'image.
+    private sealed class CropView : Control
+    {
+        private readonly Image _image;
+        private readonly ImageCrop? _initial;
+        private float _scale = 1f;
+        private float _minScale = 0.1f;
+        private float _maxScale = 4f;
+        private PointF _offset;
+        private bool _dragging;
+        private Point _dragStart;
+        private PointF _dragOrigin;
+        private bool _ready;
+
+        public CropView(Image image, ImageCrop? initial)
+        {
+            _image = image;
+            _initial = initial;
+            DoubleBuffered = true;
+            BackColor = Color.Black;
+            Cursor = Cursors.Hand;
+            SetStyle(ControlStyles.ResizeRedraw, true);
+        }
+
+        public ImageCrop CurrentCrop
+        {
+            get
+            {
+                float left = Math.Clamp(-_offset.X / _scale / _image.Width, 0f, 1f);
+                float top = Math.Clamp(-_offset.Y / _scale / _image.Height, 0f, 1f);
+                float right = Math.Clamp((Width - _offset.X) / _scale / _image.Width, 0f, 1f);
+                float bottom = Math.Clamp((Height - _offset.Y) / _scale / _image.Height, 0f, 1f);
+                return new ImageCrop(left, top, right, bottom);
+            }
+        }
+
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            if (!_ready && Width > 0 && Height > 0)
+            {
+                ResetView();
+                _ready = true;
+            }
+            else if (_ready)
+            {
+                ClampOffsets();
+            }
+        }
+
+        private void ResetView()
+        {
+            float cover = Math.Max((float)Width / _image.Width, (float)Height / _image.Height);
+            float contain = Math.Min((float)Width / _image.Width, (float)Height / _image.Height);
+            _minScale = contain;
+            _maxScale = Math.Max(cover * 4f, 1f);
+            _scale = cover;
+            _offset = new PointF(
+                (Width - _image.Width * _scale) / 2f,
+                (Height - _image.Height * _scale) / 2f);
+
+            if (_initial is { IsValid: true } crop)
+            {
+                float width = (float)((crop.Right - crop.Left) * _image.Width);
+                if (width > 0)
+                {
+                    float wanted = Width / width;
+                    _scale = Math.Clamp(wanted, _minScale, Math.Max(_maxScale, wanted));
+                    _maxScale = Math.Max(_maxScale, _scale);
+                    _offset = new PointF(
+                        (float)(-crop.Left * _image.Width * _scale),
+                        (float)(-crop.Top * _image.Height * _scale));
+                }
+            }
+
+            ClampOffsets();
+            Invalidate();
+        }
+
+        private void ClampOffsets()
+        {
+            float width = _image.Width * _scale;
+            float height = _image.Height * _scale;
+            _offset.X = width <= Width
+                ? (Width - width) / 2f
+                : Math.Clamp(_offset.X, Width - width, 0f);
+            _offset.Y = height <= Height
+                ? (Height - height) / 2f
+                : Math.Clamp(_offset.Y, Height - height, 0f);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear(Color.Black);
+            if (_image.Width <= 0)
+                return;
+
+            RectangleF visible = RectangleF.Intersect(
+                new RectangleF(0, 0, _image.Width, _image.Height),
+                new RectangleF(-_offset.X / _scale, -_offset.Y / _scale,
+                    Width / _scale, Height / _scale));
+            if (visible.Width > 0 && visible.Height > 0)
+            {
+                var target = new RectangleF(
+                    _offset.X + visible.X * _scale,
+                    _offset.Y + visible.Y * _scale,
+                    visible.Width * _scale,
+                    visible.Height * _scale);
+                g.InterpolationMode = _scale >= 1f
+                    ? InterpolationMode.NearestNeighbor
+                    : InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(_image, target, visible, GraphicsUnit.Pixel);
+            }
+
+            using var pen = new Pen(Color.FromArgb(70, 70, 80));
+            g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left)
+                return;
+            _dragging = true;
+            _dragStart = e.Location;
+            _dragOrigin = _offset;
+            Cursor = Cursors.SizeAll;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (!_dragging)
+                return;
+            _offset = new PointF(
+                _dragOrigin.X + e.X - _dragStart.X,
+                _dragOrigin.Y + e.Y - _dragStart.Y);
+            ClampOffsets();
+            Invalidate();
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            _dragging = false;
+            Cursor = Cursors.Hand;
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            float factor = e.Delta > 0 ? 1.15f : 1f / 1.15f;
+            float scale = Math.Clamp(_scale * factor, _minScale, _maxScale);
+            if (Math.Abs(scale - _scale) < 0.0001f)
+                return;
+
+            // Garde le point de l'image sous le curseur immobile.
+            float x = (e.X - _offset.X) / _scale;
+            float y = (e.Y - _offset.Y) / _scale;
+            _scale = scale;
+            _offset = new PointF(e.X - x * _scale, e.Y - y * _scale);
+            ClampOffsets();
+            Invalidate();
+        }
+    }
+}
+
+// Icône de la zone de notification et menu du clic droit.
+internal sealed class TrayContext : ApplicationContext
+{
+    private const string SettingsKey = @"Software\EcranLCD";
+
+    private readonly NotifyIcon _tray;
+    private readonly ToolStripMenuItem _toggle;
+    private readonly ToolStripMenuItem _startupItem;
+    private readonly LcdController _lcd;
+    private string _imagePath;
+    private readonly int _quality;
+    private double _intervalSeconds;
+    private ToolStripMenuItem[]? _intervalSubItems;
+    private ToolStripMenuItem[]? _alignmentSubItems;
+    private ToolStripMenuItem[]? _themeSubItems;
+    private readonly Icon _iconOn;
+    private readonly Icon _iconOff;
+    private readonly SynchronizationContext? _sync;
+    private readonly System.Windows.Forms.Timer _idle;
+    private ToolStripMenuItem[]? _sleepDelayItems;
+    private ToolStripMenuItem[]? _sleepTargetItems;
+    private int _sleepMinutes;
+    private Program.SleepTarget _sleepTarget;
+    private Program.SleepWindow _sleepWindow;
+    private ToolStripMenuItem[]? _sleepWindowItems;
+    private bool _inSleepWindow = true;
+    private ToolStripMenuItem[]? _alarmThresholdItems;
+    private bool _alarmEnabled;
+    private int _alarmThreshold;
+    private bool _monitorOff;
+    private bool _caseOff;
+    private readonly Renderer _renderer;
+    private readonly Control _marshal;
+    private ToolStripMenuItem _argbOnItem = null!;
+    private ToolStripMenuItem _argbOffItem = null!;
+    private ToolStripMenuItem _argbAutoItem = null!;
+    private string _argbMode;
+    private bool _argbOff;
+    private bool _argbBusy;
+    private DateTime _argbRetryAfter;
+    private System.Windows.Forms.Timer? _argbTimer;
+    private readonly System.Windows.Forms.Timer _hoverTimer;
+    private readonly Form _hoverForm;
+    private readonly Label _hoverLabel;
+    private bool _hoverArmed;
+    private DateTime _hoverSince;
+    private Point _hoverAnchor;
+
+    public TrayContext(string imagePath, string? portName, int quality, double intervalSeconds)
+    {
+        _imagePath = imagePath;
+        _quality = quality;
+        _intervalSeconds = intervalSeconds;
+        _sleepMinutes = Program.LoadSleepMinutes();
+        _sleepTarget = Program.LoadSleepTarget();
+        _sleepWindow = Program.LoadSleepWindow();
+        _inSleepWindow = Program.IsWithinSleepWindow(_sleepWindow);
+        _alarmEnabled = Program.LoadAlarmEnabled();
+        _alarmThreshold = Program.LoadAlarmThreshold();
+        ThermalInfo.ConfigureAlarm(_alarmEnabled, _alarmThreshold);
+        _argbMode = Program.LoadArgbMode();
+        _argbOff = Program.LoadArgbOff();
+        _marshal = new Control();
+        _ = _marshal.Handle;
+
+        // Bulle d'aide affichée au survol de l'icône : récapitule les réglages.
+        _hoverLabel = new Label
+        {
+            AutoSize = true,
+            MaximumSize = new Size(430, 0),
+            ForeColor = Color.FromArgb(236, 236, 242),
+            BackColor = Color.Transparent,
+            Font = new Font("Consolas", 9.5f),
+            Margin = Padding.Empty,
+        };
+        _hoverForm = new HoverForm
+        {
+            FormBorderStyle = FormBorderStyle.None,
+            ShowInTaskbar = false,
+            TopMost = true,
+            StartPosition = FormStartPosition.Manual,
+            BackColor = Color.FromArgb(28, 28, 34),
+            Padding = new Padding(14, 10, 14, 10),
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        };
+        _hoverForm.Controls.Add(_hoverLabel);
+        _hoverForm.Paint += (_, e) =>
+        {
+            using var pen = new Pen(Color.FromArgb(84, 84, 100));
+            e.Graphics.DrawRectangle(pen, 0, 0, _hoverForm.ClientSize.Width - 1, _hoverForm.ClientSize.Height - 1);
+        };
+
+        byte[] black = Program.CreateBlackJpeg();
+        string? loadError = null;
+        Bitmap source;
+        try
+        {
+            source = Program.LoadPanelImage(imagePath, Program.LoadImageCrop(imagePath));
+        }
+        catch (Exception ex)
+        {
+            source = Program.CreateBlackBitmap();
+            loadError = "Image introuvable ou illisible : " + ex.Message;
+        }
+
+        bool enabled = LoadEnabled();
+        _iconOn = Program.LoadIcon("EcranLCD.app.ico");
+        _iconOff = Program.LoadIcon("EcranLCD.app-off.ico");
+
+        _lcd = new LcdController(portName, intervalSeconds, black, black, enabled);
+        _lcd.Error += OnLcdError;
+        _renderer = new Renderer(source, quality, intervalSeconds, _lcd, CurrentSleepStatus);
+        _lcd.SetImage(_renderer.RenderFirst());
+
+        var menu = new ContextMenuStrip();
+        _sync = SynchronizationContext.Current;
+
+        _toggle = new ToolStripMenuItem("Écran LCD activé") { CheckOnClick = true, Checked = enabled };
+        _toggle.Click += (_, _) => Toggle();
+
+        menu.Items.Add(_toggle);
+        _startupItem = new ToolStripMenuItem("Lancer au démarrage de Windows")
+        {
+            CheckOnClick = true,
+            Checked = Program.IsStartupInstalled(),
+        };
+        _startupItem.Click += (_, _) => ToggleStartup(_startupItem.Checked);
+        menu.Items.Add(_startupItem);
+        menu.Items.Add(new ToolStripMenuItem("Choisir une image…", null, (_, _) => ChooseImage()));
+        menu.Items.Add(new ToolStripMenuItem("Recharger l'image", null, (_, _) => ReloadImage()));
+        AddIntervalSubMenu(menu);
+        AddAlignmentSubMenu(menu);
+        AddPanelsSubMenu(menu);
+        AddSleepSubMenu(menu);
+        AddAlarmSubMenu(menu);
+        AddThemeSubMenu(menu);
+
+        var argbMenu = new ToolStripMenuItem("Éclairage ARGB");
+        _argbOnItem = new ToolStripMenuItem("RGB ON");
+        _argbOffItem = new ToolStripMenuItem("RGB OFF");
+        _argbAutoItem = new ToolStripMenuItem("RGB AUTO");
+        _argbOnItem.Click += (_, _) => SetArgbMode("On");
+        _argbOffItem.Click += (_, _) => SetArgbMode("Off");
+        _argbAutoItem.Click += (_, _) => SetArgbMode("Auto");
+        argbMenu.DropDownItems.Add(_argbOnItem);
+        argbMenu.DropDownItems.Add(_argbOffItem);
+        argbMenu.DropDownItems.Add(_argbAutoItem);
+        argbMenu.DropDownItems.Add(new ToolStripSeparator());
+        argbMenu.DropDownItems.Add(new ToolStripMenuItem("Ouvrir OpenRGB", null, (_, _) => OpenOpenRgb()));
+        menu.Items.Add(argbMenu);
+        UpdateArgbChecks();
+
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(new ToolStripMenuItem("Quitter", null, (_, _) => ExitThread()));
+
+        _tray = new NotifyIcon
+        {
+            ContextMenuStrip = menu,
+            Icon = enabled ? _iconOn : _iconOff,
+            Text = string.Empty,
+            Visible = true,
+        };
+
+        // Au survol : affiche le récapitulatif après une courte attente.
+        _tray.MouseMove += (_, _) =>
+        {
+            Point position = Cursor.Position;
+            if (!_hoverArmed
+                || Math.Abs(position.X - _hoverAnchor.X) > 30
+                || Math.Abs(position.Y - _hoverAnchor.Y) > 30)
+            {
+                _hoverAnchor = position;
+                _hoverSince = DateTime.Now;
+                _hoverArmed = true;
+            }
+        };
+        _tray.MouseDown += (_, _) => HideHover();
+
+        UpdateTrayText();
+
+        // Surveille l'inactivité de la souris (une vérification par seconde).
+        _idle = new System.Windows.Forms.Timer { Interval = 1000 };
+        _idle.Tick += (_, _) => CheckIdle();
+
+        _hoverTimer = new System.Windows.Forms.Timer { Interval = 200 };
+        _hoverTimer.Tick += (_, _) => CheckHover();
+        _hoverTimer.Start();
+
+        // Bascule l'éclairage en mode automatique aux heures de la plage 21 h → 7 h.
+        _argbTimer = new System.Windows.Forms.Timer { Interval = 30000 };
+        _argbTimer.Tick += (_, _) => CheckArgbAuto();
+        _argbTimer.Start();
+
+        _lcd.Start();
+        _renderer.Start();
+        _idle.Start();
+
+        if (_argbMode != "On" || _argbOff)
+            ApplyArgbAtStartup();
+
+        if (loadError is not null)
+            ShowBalloon(loadError, ToolTipIcon.Warning);
+    }
+
+    private void ToggleStartup(bool enabled)
+    {
+        try
+        {
+            if (enabled)
+                Program.InstallStartup(null);
+            else
+                Program.UninstallStartup();
+
+            ShowBalloon(enabled ? "Démarrage avec Windows activé." : "Démarrage avec Windows désactivé.",
+                ToolTipIcon.Info);
+        }
+        catch (Exception ex)
+        {
+            _startupItem.Checked = !enabled;
+            MessageBox.Show("Impossible de modifier le démarrage automatique :\n" + ex.Message, "EcranLCD",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    // Exécute une action sur le thread de l'interface (le pilotage ARGB est sur un thread séparé).
+    private void Post(Action action)
+    {
+        if (_marshal.IsHandleCreated)
+        {
+            try
+            {
+                _marshal.BeginInvoke(action);
+                return;
+            }
+            catch (ObjectDisposedException)
+            {
+                // fenêtre de synchronisation déjà libérée
+            }
+        }
+
+        action();
+    }
+
+    // Choix du menu : Allumé, Éteint ou Automatique.
+    private void SetArgbMode(string mode)
+    {
+        if (_argbBusy)
+        {
+            UpdateArgbChecks();
+            return;
+        }
+
+        _argbMode = mode;
+        Program.SaveArgbMode(mode);
+        UpdateArgbChecks();
+
+        bool shouldOff = mode == "Off" || (mode == "Auto" && Program.IsWithinArgbAutoWindow());
+        if (shouldOff != _argbOff)
+            RunArgb(shouldOff);
+        else if (mode == "Auto")
+            ShowBalloon("Éclairage RGB automatique : extinction de 21 h à 7 h.", ToolTipIcon.Info);
+    }
+
+    private void UpdateArgbChecks()
+    {
+        _argbOnItem.Checked = _argbMode == "On";
+        _argbOffItem.Checked = _argbMode == "Off";
+        _argbAutoItem.Checked = _argbMode == "Auto";
+    }
+
+    // Vérification périodique du mode automatique (plage 21 h → 7 h).
+    private void CheckArgbAuto()
+    {
+        if (_argbMode != "Auto" || _argbBusy)
+            return;
+        if (DateTime.Now < _argbRetryAfter)
+            return;
+
+        bool shouldOff = Program.IsWithinArgbAutoWindow();
+        if (shouldOff != _argbOff)
+            RunArgb(shouldOff);
+    }
+
+    // Coupe ou rétablit l'éclairage sur un thread séparé.
+    private void RunArgb(bool turnOff)
+    {
+        if (_argbBusy)
+            return;
+
+        _argbBusy = true;
+        SetArgbItemsEnabled(false);
+        ShowBalloon(turnOff ? "Extinction de l'éclairage ARGB…" : "Rétablissement de l'éclairage ARGB…",
+            ToolTipIcon.Info);
+
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            bool ok = true;
+            string message;
+            try
+            {
+                if (turnOff)
+                {
+                    message = "Éclairage ARGB coupé : " + ArgbLighting.TurnOff() + ".";
+                }
+                else
+                {
+                    ArgbLighting.TurnOn();
+                    message = "Éclairage ARGB rétabli.";
+                }
+            }
+            catch (Exception ex)
+            {
+                ok = false;
+                message = "Éclairage ARGB : " + ex.Message;
+            }
+
+            Post(() =>
+            {
+                _argbBusy = false;
+                SetArgbItemsEnabled(true);
+                if (ok)
+                {
+                    _argbOff = turnOff;
+                    Program.SaveArgbOff(turnOff);
+                    _argbRetryAfter = DateTime.MinValue;
+                }
+                else
+                {
+                    // Évite de réessayer toutes les 30 s et d'enchaîner les notifications.
+                    _argbRetryAfter = DateTime.Now.AddMinutes(5);
+                }
+
+                UpdateArgbChecks();
+                ShowBalloon(message, ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
+            });
+        });
+    }
+
+    private void SetArgbItemsEnabled(bool enabled)
+    {
+        _argbOnItem.Enabled = enabled;
+        _argbOffItem.Enabled = enabled;
+        _argbAutoItem.Enabled = enabled;
+    }
+
+    // Au démarrage : applique le choix mémorisé, en laissant OpenRGB se lancer.
+    private void ApplyArgbAtStartup()
+    {
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            Thread.Sleep(5000);
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                string mode = Program.LoadArgbMode();
+                bool shouldOff = mode == "Off" || (mode == "Auto" && Program.IsWithinArgbAutoWindow());
+                bool currentlyOff = Program.LoadArgbOff();
+                if (!shouldOff && !currentlyOff)
+                    return;
+
+                try
+                {
+                    if (shouldOff)
+                        ArgbLighting.TurnOff();
+                    else
+                        ArgbLighting.TurnOn();
+
+                    Post(() =>
+                    {
+                        _argbMode = mode;
+                        _argbOff = shouldOff;
+                        Program.SaveArgbOff(shouldOff);
+                        UpdateArgbChecks();
+                    });
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    Program.WriteLog("ARGB (démarrage) : " + ex.Message);
+                }
+
+                Thread.Sleep(15000);
+            }
+        });
+    }
+
+    private void OpenOpenRgb()
+    {
+        string? executable = Program.FindOpenRgb();
+        if (executable is null)
+        {
+            ShowBalloon("OpenRGB est introuvable sur cet ordinateur.", ToolTipIcon.Warning);
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(executable)
+            {
+                UseShellExecute = true,
+                WorkingDirectory = Path.GetDirectoryName(executable) ?? Environment.CurrentDirectory,
+            });
+        }
+        catch (Exception ex)
+        {
+            ShowBalloon("Impossible d'ouvrir OpenRGB : " + ex.Message, ToolTipIcon.Warning);
+        }
+    }
+
+    private void Toggle()
+    {
+        _lcd.Enabled = _toggle.Checked;
+        SaveEnabled(_toggle.Checked);
+        _tray.Icon = _toggle.Checked ? _iconOn : _iconOff;
+        UpdateTrayText();
+    }
+
+    private void ReloadImage()
+    {
+        try
+        {
+            _renderer.SetSource(Program.LoadPanelImage(_imagePath, Program.LoadImageCrop(_imagePath)));
+            ShowBalloon("Image rechargée.", ToolTipIcon.Info);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Impossible de charger l'image :\n" + ex.Message, "EcranLCD",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private static readonly string[] IntervalOptions = { "0,25 s", "0,5 s", "1 s" };
+
+    private static double IntervalSecondsForIndex(int index) => index switch { 0 => 0.25, 1 => 0.5, _ => 1.0 };
+
+    // Ajoute un sous-menu « Fréquence de rafraîchissement » avec 0,25 s / 0,5 s / 1 s.
+    private void AddIntervalSubMenu(ContextMenuStrip menu)
+    {
+        var parent = new ToolStripMenuItem("Fréquence de rafraîchissement");
+        var subs = new ToolStripMenuItem[IntervalOptions.Length];
+
+        for (int i = 0; i < IntervalOptions.Length; i++)
+        {
+            int index = i;
+            var sub = new ToolStripMenuItem(IntervalOptions[index])
+            {
+                Checked = Math.Abs(_intervalSeconds - IntervalSecondsForIndex(index)) < 0.0001
+            };
+            sub.Click += (_, _) => ApplyIntervalChoice(index);
+            parent.DropDownItems.Add(sub);
+            subs[index] = sub;
+        }
+
+        _intervalSubItems = subs;
+        menu.Items.Add(parent);
+    }
+
+    private void ApplyIntervalChoice(int index)
+    {
+        double seconds = IntervalSecondsForIndex(index);
+        _intervalSeconds = seconds;
+        Program.SaveRefreshInterval(seconds);
+        _lcd.SetInterval(seconds);
+        _renderer.SetInterval(seconds);
+        ShowBalloon("Fréquence de rafraîchissement : " + IntervalOptions[index], ToolTipIcon.Info);
+
+        // Mettre à jour les cases à cocher du sous-menu.
+        if (_intervalSubItems is not null)
+        {
+            for (int i = 0; i < _intervalSubItems.Length; i++)
+                _intervalSubItems[i].Checked = Math.Abs(_intervalSeconds - IntervalSecondsForIndex(i)) < 0.0001;
+        }
+    }
+
+    private static readonly string[] AlignmentOptions = { "En haut", "En bas" };
+
+    private void AddAlignmentSubMenu(ContextMenuStrip menu)
+    {
+        var parent = new ToolStripMenuItem("Alignement des tableaux");
+        var subs = new ToolStripMenuItem[AlignmentOptions.Length];
+
+        for (int i = 0; i < AlignmentOptions.Length; i++)
+        {
+            int index = i;
+            var sub = new ToolStripMenuItem(AlignmentOptions[index])
+            {
+                Checked = Program.Alignment == AlignmentForIndex(index)
+            };
+            sub.Click += (_, _) => ApplyAlignment(index);
+            parent.DropDownItems.Add(sub);
+            subs[index] = sub;
+        }
+
+        _alignmentSubItems = subs;
+        menu.Items.Add(parent);
+    }
+
+    private static Program.PanelAlignment AlignmentForIndex(int index) =>
+        index == 1 ? Program.PanelAlignment.Bottom : Program.PanelAlignment.Top;
+
+    private void ApplyAlignment(int index)
+    {
+        Program.PanelAlignment alignment = AlignmentForIndex(index);
+        Program.Alignment = alignment;
+        Program.SavePanelAlignment(alignment);
+
+        // Recompose l'image de fond (le tableau des disques change de place) et la trame.
+        _renderer.RemakeBase();
+        ShowBalloon("Tableaux alignés " + (alignment == Program.PanelAlignment.Bottom ? "en bas" : "en haut"),
+            ToolTipIcon.Info);
+
+        if (_alignmentSubItems is not null)
+        {
+            for (int i = 0; i < _alignmentSubItems.Length; i++)
+                _alignmentSubItems[i].Checked = Program.Alignment == AlignmentForIndex(i);
+        }
+    }
+
+    private static readonly string[] PanelLabels =
+        { "Horloge", "Disques", "Réseau", "Système", "Températures", "Mise en veille", "Matériel" };
+
+    private static readonly Program.PanelKind[] PanelKinds =
+    {
+        Program.PanelKind.Clock, Program.PanelKind.Disks, Program.PanelKind.Network,
+        Program.PanelKind.System, Program.PanelKind.Temperature, Program.PanelKind.Sleep,
+        Program.PanelKind.Hardware,
+    };
+
+    private void AddPanelsSubMenu(ContextMenuStrip menu)
+    {
+        var parent = new ToolStripMenuItem("Tableaux affichés");
+        for (int i = 0; i < PanelLabels.Length; i++)
+        {
+            int index = i;
+            var item = new ToolStripMenuItem(PanelLabels[index])
+            {
+                CheckOnClick = true,
+                Checked = (Program.VisiblePanels & PanelKinds[index]) != 0,
+            };
+            item.CheckedChanged += (_, _) => ApplyPanelChoice(index, item.Checked);
+            parent.DropDownItems.Add(item);
+        }
+
+        menu.Items.Add(parent);
+    }
+
+    private void ApplyPanelChoice(int index, bool visible)
+    {
+        Program.PanelKind flag = PanelKinds[index];
+        Program.PanelKind panels = Program.VisiblePanels;
+        panels = visible
+            ? panels | flag
+            : panels & (Program.PanelKind)~(int)flag;
+
+        Program.VisiblePanels = panels;
+        Program.SaveVisiblePanels(panels);
+
+        // Recalcule la pile (positions) et renvoie la trame.
+        _renderer.RemakeBase();
+    }
+
+    private static readonly string[] SleepLabels = { "Désactivée", "1 min", "10 min", "30 min", "1 h" };
+
+    private static readonly int[] SleepMinuteOptions = { 0, 1, 10, 30, 60 };
+
+    private static readonly string[] SleepTargetLabels = { "Écran du boîtier", "Écran de l'ordinateur", "Les deux" };
+
+    private static readonly Program.SleepTarget[] SleepTargetOptions =
+    {
+        Program.SleepTarget.Case, Program.SleepTarget.Computer, Program.SleepTarget.Both,
+    };
+
+    private static readonly string[] SleepWindowLabels = { "24h sur 24h", "de 21h à 7h" };
+
+    private static readonly Program.SleepWindow[] SleepWindowOptions =
+    {
+        Program.SleepWindow.Always, Program.SleepWindow.Night,
+    };
+
+    private void AddSleepSubMenu(ContextMenuStrip menu)
+    {
+        var parent = new ToolStripMenuItem("Mise en veille");
+
+        var delayParent = new ToolStripMenuItem("Délai");
+        var delayItems = new ToolStripMenuItem[SleepLabels.Length];
+        for (int i = 0; i < SleepLabels.Length; i++)
+        {
+            int index = i;
+            var item = new ToolStripMenuItem(SleepLabels[index]);
+            item.Click += (_, _) => ApplySleepChoice(index);
+            delayParent.DropDownItems.Add(item);
+            delayItems[index] = item;
+        }
+        _sleepDelayItems = delayItems;
+        parent.DropDownItems.Add(delayParent);
+
+        var targetParent = new ToolStripMenuItem("Écran concerné");
+        var targetItems = new ToolStripMenuItem[SleepTargetLabels.Length];
+        for (int i = 0; i < SleepTargetLabels.Length; i++)
+        {
+            int index = i;
+            var item = new ToolStripMenuItem(SleepTargetLabels[index]);
+            item.Click += (_, _) => ApplySleepTarget(index);
+            targetParent.DropDownItems.Add(item);
+            targetItems[index] = item;
+        }
+        _sleepTargetItems = targetItems;
+        parent.DropDownItems.Add(targetParent);
+
+        var windowParent = new ToolStripMenuItem("Plage horaire");
+        var windowItems = new ToolStripMenuItem[SleepWindowLabels.Length];
+        for (int i = 0; i < SleepWindowLabels.Length; i++)
+        {
+            int index = i;
+            var item = new ToolStripMenuItem(SleepWindowLabels[index]);
+            item.Click += (_, _) => ApplySleepWindow(index);
+            windowParent.DropDownItems.Add(item);
+            windowItems[index] = item;
+        }
+        _sleepWindowItems = windowItems;
+        parent.DropDownItems.Add(windowParent);
+
+        UpdateSleepChecks();
+        menu.Items.Add(parent);
+    }
+
+    private static readonly int[] AlarmThresholdOptions = { 60, 65, 70, 75, 80, 85, 90, 95, 100 };
+
+    private void AddAlarmSubMenu(ContextMenuStrip menu)
+    {
+        var parent = new ToolStripMenuItem("Alarme de surchauffe");
+
+        var alarmItem = new ToolStripMenuItem("Alarme activée")
+        {
+            CheckOnClick = true,
+            Checked = _alarmEnabled,
+        };
+        alarmItem.Click += (_, _) => ApplyAlarmEnabled(alarmItem.Checked);
+        parent.DropDownItems.Add(alarmItem);
+        parent.DropDownItems.Add(new ToolStripSeparator());
+
+        var thresholdParent = new ToolStripMenuItem("Seuil de déclenchement");
+        var thresholdItems = new ToolStripMenuItem[AlarmThresholdOptions.Length];
+        for (int i = 0; i < AlarmThresholdOptions.Length; i++)
+        {
+            int value = AlarmThresholdOptions[i];
+            var item = new ToolStripMenuItem(value + " °C")
+            {
+                Checked = value == _alarmThreshold,
+            };
+            item.Click += (_, _) => ApplyAlarmThreshold(value);
+            thresholdParent.DropDownItems.Add(item);
+            thresholdItems[i] = item;
+        }
+        _alarmThresholdItems = thresholdItems;
+        parent.DropDownItems.Add(thresholdParent);
+
+        menu.Items.Add(parent);
+    }
+
+    private void ApplyAlarmEnabled(bool enabled)
+    {
+        _alarmEnabled = enabled;
+        _lastOverheat = null;
+        Program.SaveAlarmEnabled(enabled);
+        ThermalInfo.ConfigureAlarm(_alarmEnabled, _alarmThreshold);
+
+        ShowBalloon(enabled
+            ? "Alarme de surchauffe activée (" + _alarmThreshold + " °C)."
+            : "Alarme de surchauffe désactivée.", ToolTipIcon.Info);
+        UpdateTrayText();
+    }
+
+    private void ApplyAlarmThreshold(int value)
+    {
+        _alarmThreshold = value;
+        _lastOverheat = null;
+        Program.SaveAlarmThreshold(value);
+        ThermalInfo.ConfigureAlarm(_alarmEnabled, _alarmThreshold);
+        if (_alarmThresholdItems is not null)
+        {
+            for (int i = 0; i < _alarmThresholdItems.Length; i++)
+                _alarmThresholdItems[i].Checked = AlarmThresholdOptions[i] == value;
+        }
+
+        ShowBalloon("Alarme de surchauffe : " + value + " °C", ToolTipIcon.Info);
+        UpdateTrayText();
+    }
+
+    private void ApplySleepChoice(int index)
+    {
+        _sleepMinutes = SleepMinuteOptions[index];
+        Program.SaveSleepMinutes(_sleepMinutes);
+        UpdateSleepChecks();
+        UpdateTrayText();
+        ShowBalloon("Veille : " + SleepLabels[index], ToolTipIcon.Info);
+    }
+
+    private void ApplySleepTarget(int index)
+    {
+        _sleepTarget = SleepTargetOptions[index];
+        Program.SaveSleepTarget(_sleepTarget);
+        UpdateSleepChecks();
+        UpdateTrayText();
+        ShowBalloon("Veille : " + SleepTargetLabels[index], ToolTipIcon.Info);
+    }
+
+    private void ApplySleepWindow(int index)
+    {
+        _sleepWindow = SleepWindowOptions[index];
+        Program.SaveSleepWindow(_sleepWindow);
+        UpdateSleepChecks();
+        UpdateTrayText();
+        ShowBalloon("Veille : " + SleepWindowLabels[index], ToolTipIcon.Info);
+    }
+
+    private void AddThemeSubMenu(ContextMenuStrip menu)
+    {
+        var parent = new ToolStripMenuItem("Thème");
+        var subs = new ToolStripMenuItem[Theme.All.Length];
+
+        for (int i = 0; i < Theme.All.Length; i++)
+        {
+            Theme theme = Theme.All[i];
+            var sub = new ToolStripMenuItem(theme.Name) { Checked = Theme.Current == theme };
+            sub.Click += (_, _) => ApplyTheme(theme);
+            parent.DropDownItems.Add(sub);
+            subs[i] = sub;
+        }
+
+        _themeSubItems = subs;
+        menu.Items.Add(parent);
+    }
+
+    private void ApplyTheme(Theme theme)
+    {
+        Theme.Current = theme;
+        Program.SaveThemeName(theme.Name);
+        _renderer.RemakeBase();
+
+        if (_themeSubItems is not null)
+        {
+            for (int i = 0; i < _themeSubItems.Length; i++)
+                _themeSubItems[i].Checked = Theme.All[i] == theme;
+        }
+
+        ShowBalloon("Thème : " + theme.Name, ToolTipIcon.Info);
+    }
+
+    private void UpdateSleepChecks()
+    {
+        if (_sleepDelayItems is not null)
+        {
+            for (int i = 0; i < _sleepDelayItems.Length; i++)
+                _sleepDelayItems[i].Checked = _sleepMinutes == SleepMinuteOptions[i];
+        }
+
+        if (_sleepTargetItems is not null)
+        {
+            for (int i = 0; i < _sleepTargetItems.Length; i++)
+                _sleepTargetItems[i].Checked = _sleepTarget == SleepTargetOptions[i];
+        }
+
+        if (_sleepWindowItems is not null)
+        {
+            for (int i = 0; i < _sleepWindowItems.Length; i++)
+                _sleepWindowItems[i].Checked = _sleepWindow == SleepWindowOptions[i];
+        }
+    }
+
+    // Met à jour le récapitulatif affiché au survol (et masque l'infobulle native).
+    private void UpdateTrayText()
+    {
+        // L'infobulle native est remplacée par le récapitulatif affiché au survol.
+        _tray.Text = string.Empty;
+        if (_hoverForm.Visible)
+            _hoverLabel.Text = BuildSummary();
+    }
+
+    // Récapitulatif de tous les réglages, affiché au survol de l'icône.
+    private string BuildSummary()
+    {
+        string state = _caseOff ? "en veille" : _toggle.Checked ? "activé" : "désactivé";
+        string panels;
+        if (Program.VisiblePanels == Program.PanelKind.All)
+        {
+            panels = "tous";
+        }
+        else
+        {
+            var shown = new List<string>();
+            for (int i = 0; i < PanelLabels.Length; i++)
+            {
+                if ((Program.VisiblePanels & PanelKinds[i]) != 0)
+                    shown.Add(PanelLabels[i]);
+            }
+            panels = shown.Count == 0 ? "aucun" : string.Join(", ", shown);
+        }
+
+        string sleep;
+        if (_sleepMinutes > 0)
+        {
+            int delay = Math.Max(0, Array.IndexOf(SleepMinuteOptions, _sleepMinutes));
+            int target = Math.Max(0, Array.IndexOf(SleepTargetOptions, _sleepTarget));
+            string window = SleepWindowLabels[_sleepWindow == Program.SleepWindow.Night ? 1 : 0];
+            sleep = SleepLabels[delay] + " · " + SleepTargetLabels[target] + " · " + window;
+        }
+        else
+        {
+            sleep = "désactivée";
+        }
+
+        string rgb = _argbMode switch
+        {
+            "Off" => "éteint",
+            "Auto" => "auto (21 h – 7 h)",
+            _ => "allumé",
+        };
+
+        var lines = new List<string>
+        {
+            Row("Écran LCD", state),
+            Row("Image", Path.GetFileName(_imagePath)),
+            Row("Fréquence", _intervalSeconds.ToString("0.##") + " s"),
+            Row("Alignement", Program.Alignment == Program.PanelAlignment.Bottom ? "en bas" : "en haut"),
+            Row("Tableaux", panels),
+            Row("Veille", sleep),
+            Row("Alarme", _alarmEnabled ? _alarmThreshold + " °C" : "désactivée"),
+            Row("Thème", Theme.Current.Name),
+            Row("RGB", rgb),
+            Row("Démarrage", Program.IsStartupInstalled() ? "avec Windows" : "manuel"),
+        };
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    private static string Row(string label, string value) => label.PadRight(11) + " " + value;
+
+    private void CheckHover()
+    {
+        if (!_hoverArmed)
+            return;
+
+        Point position = Cursor.Position;
+        if (Math.Abs(position.X - _hoverAnchor.X) > 40 || Math.Abs(position.Y - _hoverAnchor.Y) > 40)
+        {
+            HideHover();
+            return;
+        }
+
+        if (!_hoverForm.Visible && (DateTime.Now - _hoverSince).TotalMilliseconds >= 550)
+            ShowHover(position);
+    }
+
+    private void ShowHover(Point position)
+    {
+        _hoverLabel.Text = BuildSummary();
+        _hoverForm.PerformLayout();
+
+        Size size = _hoverForm.Size;
+        Rectangle area = Screen.FromPoint(position).WorkingArea;
+        int x = Math.Clamp(position.X - size.Width / 2, area.Left + 4, Math.Max(area.Left + 4, area.Right - size.Width - 4));
+        int y = position.Y - size.Height - 16;
+        if (y < area.Top + 4)
+            y = position.Y + 24;
+
+        _hoverForm.Location = new Point(x, y);
+        _hoverForm.Show();
+    }
+
+    private void HideHover()
+    {
+        _hoverArmed = false;
+        _hoverForm.Hide();
+    }
+
+    // Petite fenêtre sans bord, sans activation ni entrée dans la barre des tâches.
+    private sealed class HoverForm : Form
+    {
+        protected override bool ShowWithoutActivation => true;
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams parameters = base.CreateParams;
+                parameters.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE
+                parameters.ExStyle |= 0x00000080; // WS_EX_TOOLWINDOW
+                return parameters;
+            }
+        }
+    }
+
+    private Program.SleepStatus CurrentSleepStatus() =>
+        Program.BuildSleepStatus(_sleepMinutes, _sleepTarget, _sleepWindow, _caseOff || _monitorOff);
+
+    // Appelé chaque seconde : met en veille le(s) écran(s) choisi(s) après le délai d'inactivité.
+    private void CheckIdle()
+    {
+        CheckOverheat();
+
+        // Une surchauffe prime sur la mise en veille.
+        bool alarm = ThermalInfo.Overheat is not null;
+
+        bool inWindow = Program.IsWithinSleepWindow(_sleepWindow);
+        if (inWindow != _inSleepWindow)
+        {
+            _inSleepWindow = inWindow;
+            UpdateTrayText();
+        }
+
+        bool timeout = false;
+        if (_sleepMinutes > 0 && inWindow)
+        {
+            uint idle = Program.GetIdleMilliseconds();
+            timeout = idle >= (uint)(_sleepMinutes * 60_000);
+        }
+
+        bool caseWanted = timeout && !alarm && (_sleepTarget & Program.SleepTarget.Case) != 0;
+        if (caseWanted != _caseOff)
+        {
+            _caseOff = caseWanted;
+            if (caseWanted)
+                SleepCase();
+            else
+                WakeCase();
+        }
+
+        bool monitorWanted = timeout && !alarm && (_sleepTarget & Program.SleepTarget.Computer) != 0;
+        if (monitorWanted)
+        {
+            if (!_monitorOff)
+            {
+                _monitorOff = true;
+                Program.TurnOffMonitor();
+            }
+        }
+        else
+        {
+            _monitorOff = false;
+        }
+    }
+
+    private ThermalInfo.OverheatInfo? _lastOverheat;
+
+    // Prévient (une fois par épisode) quand un composant surchauffe.
+    private void CheckOverheat()
+    {
+        ThermalInfo.OverheatInfo? current = ThermalInfo.Overheat;
+        if (current is null)
+        {
+            _lastOverheat = null;
+            return;
+        }
+
+        if (_lastOverheat is null || _lastOverheat.Component != current.Component)
+        {
+            Program.WriteLog("SURCHAUFFE " + current.Component + " : "
+                + current.Temperature.ToString("0", CultureInfo.InvariantCulture) + " °C");
+            ShowBalloon("SURCHAUFFE " + current.Component + " : "
+                    + current.Temperature.ToString("0", CultureInfo.InvariantCulture) + " °C"
+                    + Environment.NewLine + "Éteignez l'ordinateur.",
+                ToolTipIcon.Error);
+
+            // L'alarme prime sur la veille : on rallume l'écran du boîtier et du PC.
+            if (_caseOff)
+            {
+                _caseOff = false;
+                WakeCase();
+            }
+
+            if (_monitorOff)
+            {
+                _monitorOff = false;
+                Program.TurnOnMonitor();
+            }
+        }
+
+        _lastOverheat = current;
+    }
+
+    private void SleepCase()
+    {
+        _lcd.Enabled = false;
+        _tray.Icon = _iconOff;
+        UpdateTrayText();
+    }
+
+    private void WakeCase()
+    {
+        _lcd.Enabled = _toggle.Checked;
+        _tray.Icon = _toggle.Checked ? _iconOn : _iconOff;
+        UpdateTrayText();
+        if (_toggle.Checked)
+            _renderer.RemakeBase();
+    }
+
+    // Ouvre une boîte de dialogue Windows standard pour choisir un JPEG.
+    private void ChooseImage()
+    {
+        string? folder = Path.GetDirectoryName(_imagePath);
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Choisir l'image de l'écran LCD",
+            Filter = "Images JPEG (*.jpg;*.jpeg)|*.jpg;*.jpeg"
+                + "|Toutes les images|*.jpg;*.jpeg;*.png;*.bmp;*.gif"
+                + "|Tous les fichiers|*.*",
+            CheckFileExists = true,
+            InitialDirectory = Directory.Exists(folder)
+                ? folder
+                : Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+        };
+
+        if (dialog.ShowDialog() != DialogResult.OK)
+            return;
+
+        ImageCrop? crop = null;
+        try
+        {
+            using var source = Image.FromFile(dialog.FileName);
+            if (source.Width != Program.PanelWidth || source.Height != Program.PanelHeight)
+            {
+                using var framing = new CropForm(source, Program.LoadImageCrop(dialog.FileName));
+                if (framing.ShowDialog() != DialogResult.OK)
+                    return;
+                crop = framing.Crop;
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Cette image ne peut pas être ouverte :\n" + ex.Message, "EcranLCD",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        Bitmap replacement;
+        try
+        {
+            replacement = Program.LoadPanelImage(dialog.FileName, crop);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Cette image ne peut pas être ouverte :\n" + ex.Message, "EcranLCD",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        _renderer.SetSource(replacement);
+
+        _imagePath = dialog.FileName;
+        Program.SaveImagePath(_imagePath);
+        Program.SaveImageCrop(_imagePath, crop);
+        ShowBalloon("Image affichée : " + Path.GetFileName(_imagePath), ToolTipIcon.Info);
+    }
+
+    private void OnLcdError(string message)
+    {
+        Program.WriteLog("LCD : " + message);
+        void Show() => ShowBalloon(message, ToolTipIcon.Warning);
+        if (_sync is null)
+            Show();
+        else
+            _sync.Post(_ => Show(), null);
+    }
+
+    private void ShowBalloon(string message, ToolTipIcon icon)
+    {
+        _tray.BalloonTipTitle = "EcranLCD";
+        _tray.BalloonTipText = message;
+        _tray.BalloonTipIcon = icon;
+        _tray.ShowBalloonTip(4000);
+    }
+
+    private static bool LoadEnabled()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKey);
+        return key?.GetValue("Enabled") is int value ? value != 0 : true;
+    }
+
+    private static void SaveEnabled(bool enabled)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKey);
+        key.SetValue("Enabled", enabled ? 1 : 0, RegistryValueKind.DWord);
+    }
+
+    protected override void ExitThreadCore()
+    {
+        _idle.Stop();
+        _idle.Dispose();
+        _argbTimer?.Stop();
+        _argbTimer?.Dispose();
+        _hoverTimer.Stop();
+        _hoverTimer.Dispose();
+        _hoverForm.Dispose();
+        _tray.Visible = false;
+        _renderer.Dispose();
+        _lcd.Stop();
+        _tray.Dispose();
+        _marshal.Dispose();
+        ThermalInfo.Dispose();
+        _iconOn.Dispose();
+        _iconOff.Dispose();
+        base.ExitThreadCore();
+    }
+}
