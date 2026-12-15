@@ -1567,6 +1567,19 @@ internal static class Program
         }
     }
 
+    // Correction de l'ordre des canaux ARGB (certains appareils inversent rouge et vert).
+    internal static bool LoadArgbSwapRedGreen()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return key?.GetValue("ArgbSwapRedGreen") is int value && value != 0;
+    }
+
+    internal static void SaveArgbSwapRedGreen(bool swap)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("ArgbSwapRedGreen", swap ? 1 : 0, RegistryValueKind.DWord);
+    }
+
     // Alarme de surchauffe : activée ou non, et seuil de déclenchement (60-100 °C).
     internal static bool LoadAlarmEnabled()
     {
@@ -3620,6 +3633,10 @@ internal static class ArgbLighting
             throw new OpenRgbException("OpenRGB ne détecte aucun appareil d'éclairage.");
 
         var wanted = new RgbColor(color.R, color.G, color.B);
+        // Certains appareils (carte mère ASRock notamment) affichent rouge et vert
+        // inversés : une option du menu permet de compenser.
+        if (Program.LoadArgbSwapRedGreen())
+            wanted = new RgbColor(color.G, color.R, color.B);
         int controlled = 0;
         var names = new List<string>();
         foreach (RgbDevice device in devices)
@@ -4714,6 +4731,19 @@ internal sealed class TrayContext : ApplicationContext
         }
 
         parent.DropDownItems.Add(new ToolStripSeparator());
+        var swap = new ToolStripMenuItem("Inverser rouge et vert")
+        {
+            CheckOnClick = true,
+            Checked = Program.LoadArgbSwapRedGreen(),
+        };
+        swap.Click += (_, _) =>
+        {
+            Program.SaveArgbSwapRedGreen(swap.Checked);
+            ShowBalloon(swap.Checked
+                ? "Correction rouge/vert activée : les couleurs choisies seront corrigées."
+                : "Correction rouge/vert désactivée.", ToolTipIcon.Info);
+        };
+        parent.DropDownItems.Add(swap);
         parent.DropDownItems.Add(new ToolStripMenuItem("Choisir une couleur…", null,
             (_, _) => ChooseArgbColor()));
         _argbColorMenu = parent;

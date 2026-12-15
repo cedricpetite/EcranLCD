@@ -60,6 +60,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 
 - **RGB ON / RGB OFF / RGB AUTO** depuis le menu.
 - **Couleur** : palette prête à l'emploi (rouge, orange, ambre, vert, cyan, bleu, violet, rose, blanc) ou sélecteur complet, appliquée à tous les appareils.
+- **Inverser rouge et vert** : compense les appareils dont deux canaux sont permutés (constaté sur certaines cartes ASRock).
 - L'état d'origine est sauvegardé avant extinction et restauré au rallumage.
 - **AUTO** : extinction de 21 h à 7 h, rallumage le reste du temps.
 - Pilotage via le serveur SDK d'OpenRGB (port 6742), démarré au besoin.
