@@ -3633,15 +3633,17 @@ internal static class ArgbLighting
             throw new OpenRgbException("OpenRGB ne détecte aucun appareil d'éclairage.");
 
         var wanted = new RgbColor(color.R, color.G, color.B);
-        // Certains appareils (carte mère ASRock notamment) affichent rouge et vert
-        // inversés : une option du menu permet de compenser.
-        if (Program.LoadArgbSwapRedGreen())
-            wanted = new RgbColor(color.G, color.R, color.B);
+        bool swap = Program.LoadArgbSwapRedGreen();
         int controlled = 0;
         var names = new List<string>();
         foreach (RgbDevice device in devices)
         {
-            if (!ApplyColor(client, device, wanted))
+            // Certaines cartes mères affichent rouge et vert inversés : l'option
+            // du menu compense ce défaut, appareil par appareil (type carte mère).
+            RgbColor deviceColor = swap && device.Type == 0
+                ? new RgbColor(color.G, color.R, color.B)
+                : wanted;
+            if (!ApplyColor(client, device, deviceColor))
                 continue;
             controlled++;
             if (names.Count < 3)
@@ -4731,7 +4733,7 @@ internal sealed class TrayContext : ApplicationContext
         }
 
         parent.DropDownItems.Add(new ToolStripSeparator());
-        var swap = new ToolStripMenuItem("Inverser rouge et vert")
+        var swap = new ToolStripMenuItem("Inverser rouge et vert (carte mère)")
         {
             CheckOnClick = true,
             Checked = Program.LoadArgbSwapRedGreen(),
@@ -4740,7 +4742,7 @@ internal sealed class TrayContext : ApplicationContext
         {
             Program.SaveArgbSwapRedGreen(swap.Checked);
             ShowBalloon(swap.Checked
-                ? "Correction rouge/vert activée : les couleurs choisies seront corrigées."
+                ? "Correction rouge/vert activée pour la carte mère."
                 : "Correction rouge/vert désactivée.", ToolTipIcon.Info);
         };
         parent.DropDownItems.Add(swap);
