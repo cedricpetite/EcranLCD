@@ -1597,15 +1597,19 @@ internal static class Program
     internal static (int Cpu, int Gpu, int Ssd) LoadAlarmThresholds()
     {
         using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
-        int legacy = key?.GetValue("AlarmThreshold") is int old ? old : ThermalInfo.DefaultThreshold;
+        int legacy = key?.GetValue("AlarmThreshold") is int old ? old : -1;
 
-        int Read(string name)
+        int Read(string name, int fallback)
         {
-            int value = key?.GetValue(name) is int stored ? stored : legacy;
+            int value = key?.GetValue(name) is int stored ? stored
+                : legacy > 0 ? legacy
+                : fallback;
             return Math.Clamp(value, ThermalInfo.MinThreshold, ThermalInfo.MaxThreshold);
         }
 
-        return (Read("AlarmCpu"), Read("AlarmGpu"), Read("AlarmSsd"));
+        return (Read("AlarmCpu", ThermalInfo.DefaultCpuThreshold),
+            Read("AlarmGpu", ThermalInfo.DefaultGpuThreshold),
+            Read("AlarmSsd", ThermalInfo.DefaultSsdThreshold));
     }
 
     internal static void SaveAlarmThresholds(int cpu, int gpu, int ssd)
@@ -2244,14 +2248,16 @@ internal static class ThermalInfo
     // Réglages modifiables depuis le menu (seuil entre 60 et 100 °C).
     public const int MinThreshold = 60;
     public const int MaxThreshold = 100;
-    public const int DefaultThreshold = 85;
+    public const int DefaultCpuThreshold = 95;
+    public const int DefaultGpuThreshold = 85;
+    public const int DefaultSsdThreshold = 70;
 
     private const long OverheatDelayMs = 5000;
 
     private static volatile bool _alarmEnabled = true;
-    private static volatile int _cpuThreshold = DefaultThreshold;
-    private static volatile int _gpuThreshold = DefaultThreshold;
-    private static volatile int _ssdThreshold = DefaultThreshold;
+    private static volatile int _cpuThreshold = DefaultCpuThreshold;
+    private static volatile int _gpuThreshold = DefaultGpuThreshold;
+    private static volatile int _ssdThreshold = DefaultSsdThreshold;
 
     private static readonly object _overheatGate = new();
     private static OverheatInfo? _overheat;
