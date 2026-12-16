@@ -480,6 +480,7 @@ internal static class Program
                 var color = Color.FromArgb((packed >> 16) & 0xFF, (packed >> 8) & 0xFF, packed & 0xFF);
                 string message = "OK : " + ArgbLighting.SetColor(color);
                 Program.SaveArgbOff(false);
+                Program.SaveArgbColor(packed);
                 File.WriteAllText(target, message);
                 return 0;
             }
@@ -1565,6 +1566,22 @@ internal static class Program
             key.DeleteValue("CropPath", false);
             key.DeleteValue("CropRect", false);
         }
+    }
+
+    // Dernière couleur choisie (0xRRGGBB), réappliquée au démarrage et au rallumage.
+    internal static int? LoadArgbColor()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return key?.GetValue("ArgbColor") is int value ? value : null;
+    }
+
+    internal static void SaveArgbColor(int? packed)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        if (packed is int value)
+            key.SetValue("ArgbColor", value, RegistryValueKind.DWord);
+        else
+            key.DeleteValue("ArgbColor", false);
     }
 
     // Correction de l'ordre des canaux ARGB (certains appareils inversent rouge et vert).
@@ -4655,6 +4672,12 @@ internal sealed class TrayContext : ApplicationContext
             {
                 if (turnOff)
                     return "Éclairage ARGB coupé : " + ArgbLighting.TurnOff() + ".";
+                if (Program.LoadArgbColor() is int packed)
+                {
+                    // La dernière couleur choisie prime sur l'état mémorisé avant extinction.
+                    var color = Color.FromArgb((packed >> 16) & 0xFF, (packed >> 8) & 0xFF, packed & 0xFF);
+                    return "Couleur appliquée : " + ArgbLighting.SetColor(color) + ".";
+                }
                 ArgbLighting.TurnOn();
                 return "Éclairage ARGB rétabli.";
             },
@@ -4675,6 +4698,7 @@ internal sealed class TrayContext : ApplicationContext
             {
                 _argbOff = false;
                 Program.SaveArgbOff(false);
+                Program.SaveArgbColor((color.R << 16) | (color.G << 8) | color.B);
             });
     }
 
@@ -4772,6 +4796,11 @@ internal sealed class TrayContext : ApplicationContext
         parent.DropDownItems.Add(swap);
         parent.DropDownItems.Add(new ToolStripMenuItem("Choisir une couleur…", null,
             (_, _) => ChooseArgbColor()));
+        parent.DropDownItems.Add(new ToolStripMenuItem("Ne plus imposer de couleur", null, (_, _) =>
+        {
+            Program.SaveArgbColor(null);
+            ShowBalloon("La couleur choisie ne sera plus réappliquée au démarrage.", ToolTipIcon.Info);
+        }));
         _argbColorMenu = parent;
         argbMenu.DropDownItems.Add(parent);
     }
@@ -4805,15 +4834,26 @@ internal sealed class TrayContext : ApplicationContext
                 string mode = Program.LoadArgbMode();
                 bool shouldOff = mode == "Off" || (mode == "Auto" && Program.IsWithinArgbAutoWindow());
                 bool currentlyOff = Program.LoadArgbOff();
-                if (!shouldOff && !currentlyOff)
+                int? savedColor = Program.LoadArgbColor();
+                if (!shouldOff && !currentlyOff && savedColor is null)
                     return;
 
                 try
                 {
                     if (shouldOff)
+                    {
                         ArgbLighting.TurnOff();
+                    }
+                    else if (savedColor is int packed)
+                    {
+                        // Réapplique la couleur choisie, même si un autre logiciel l'a changée.
+                        var color = Color.FromArgb((packed >> 16) & 0xFF, (packed >> 8) & 0xFF, packed & 0xFF);
+                        ArgbLighting.SetColor(color);
+                    }
                     else
+                    {
                         ArgbLighting.TurnOn();
+                    }
 
                     Post(() =>
                     {

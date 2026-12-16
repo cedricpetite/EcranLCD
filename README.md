@@ -59,7 +59,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 ### 💡 Éclairage ARGB
 
 - **RGB ON / RGB OFF / RGB AUTO** depuis le menu.
-- **Couleur** : palette prête à l'emploi (rouge, orange, ambre, vert, cyan, bleu, violet, rose, blanc) ou sélecteur complet, appliquée à tous les appareils.
+- **Couleur** : palette prête à l'emploi (rouge, orange, ambre, vert, cyan, bleu, violet, rose, blanc) ou sélecteur complet, appliquée à tous les appareils. La dernière couleur choisie est réappliquée au démarrage et au rallumage (l'option « Ne plus imposer de couleur » rend la main à OpenRGB).
 - **Inverser rouge et vert (carte mère)** : compense les cartes mères dont deux canaux sont permutés (constaté sur certaines ASRock), sans toucher aux autres appareils.
 - L'état d'origine est sauvegardé avant extinction et restauré au rallumage.
 - **AUTO** : extinction de 21 h à 7 h, rallumage le reste du temps.
@@ -108,7 +108,7 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | `Theme` | Thème courant |
 | `MonitorSleepMinutes`, `SleepTarget`, `SleepWindow` | Délai, cible et plage de veille |
 | `AlarmEnabled`, `AlarmCpu`, `AlarmGpu`, `AlarmSsd` | Alarme de surchauffe |
-| `ArgbMode`, `ArgbOff` | État de l'éclairage |
+| `ArgbMode`, `ArgbOff`, `ArgbColor` | État de l'éclairage et dernière couleur choisie |
 | `Enabled` | Écran LCD allumé / éteint |
 
 Le fichier `%LOCALAPPDATA%\EcranLCD\ecranlcd.log` ne contient que les erreurs, et l'éventuel instantané ARGB vit dans `%LOCALAPPDATA%\EcranLCD\argb-snapshot.json`.
