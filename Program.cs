@@ -4416,6 +4416,7 @@ internal sealed class TrayContext : ApplicationContext
     private ToolStripMenuItem _argbColorMenu = null!;
     private ToolStripMenuItem[]? _argbColorItems;
     private ToolStripMenuItem _argbCustomItem = null!;
+    private ToolStripMenuItem _argbNoColorItem = null!;
     private string _argbMode;
     private bool _argbOff;
     private bool _argbBusy;
@@ -4808,12 +4809,13 @@ internal sealed class TrayContext : ApplicationContext
         _argbCustomItem = new ToolStripMenuItem("Choisir une couleur…", null,
             (_, _) => ChooseArgbColor());
         parent.DropDownItems.Add(_argbCustomItem);
-        parent.DropDownItems.Add(new ToolStripMenuItem("Ne plus imposer de couleur", null, (_, _) =>
+        _argbNoColorItem = new ToolStripMenuItem("Ne plus imposer de couleur", null, (_, _) =>
         {
             Program.SaveArgbColor(null);
             UpdateArgbColorChecks(null);
             ShowBalloon("La couleur choisie ne sera plus réappliquée au démarrage.", ToolTipIcon.Info);
-        }));
+        });
+        parent.DropDownItems.Add(_argbNoColorItem);
 
         UpdateArgbColorChecks(current);
         _argbColorMenu = parent;
@@ -4845,6 +4847,8 @@ internal sealed class TrayContext : ApplicationContext
             _argbCustomItem.Image?.Dispose();
             _argbCustomItem.Image = swatch;
         }
+
+        _argbNoColorItem.Checked = packed is null;
     }
 
     private static Bitmap ColorSwatch(Color color)
