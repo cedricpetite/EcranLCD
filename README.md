@@ -164,6 +164,14 @@ EcranLCD/
 
 ---
 
+## Sécurité réseau
+
+L'application n'envoie rien sur Internet : sa seule connexion est locale, vers le serveur SDK d'OpenRGB (`127.0.0.1:6742`). Aucun socket n'est ouvert au repos.
+
+Au démarrage, elle vérifie en plus que deux règles de pare-feu bloquant tout trafic entrant et sortant pour son exécutable existent (`EcranLCD - bloquer entrant` et `EcranLCD - bloquer sortant`, groupe `EcranLCD`), et les crée si besoin. La création demande l'élévation : Windows affiche une demande une seule fois par installation, puis la vérification est silencieuse.
+
+---
+
 ## Dépannage
 
 - **L'écran reste noir** : vérifiez le câble USB de l'écran et qu'aucune autre application (ex. MARS GAMING) n'occupe le port série. Consultez `ecranlcd.log`.

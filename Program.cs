@@ -15,6 +15,7 @@ using ISensor = LibreHardwareMonitor.Hardware.ISensor;
 using SensorType = LibreHardwareMonitor.Hardware.SensorType;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -487,6 +488,24 @@ internal static class Program
             catch (Exception ex)
             {
                 File.WriteAllText(target, "ERREUR : " + ex.Message);
+                return 1;
+            }
+        }
+
+        // Diagnostic : crée les règles de pare-feu bloquant le trafic de l'application.
+        // Nécessite l'élévation (l'application relance une copie élevée si besoin).
+        if (args.Contains("--firewall-rules"))
+        {
+            try
+            {
+                string exe = Environment.ProcessPath
+                    ?? throw new InvalidOperationException("Chemin de l'exécutable introuvable.");
+                FirewallBlock.CreateRules(exe);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                WriteLog("pare-feu : " + ex.Message);
                 return 1;
             }
         }
@@ -2237,6 +2256,103 @@ internal static class NativeMethods
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool CloseHandle(IntPtr handle);
+}
+
+// Règles de pare-feu bloquant tout trafic entrant et sortant de l'application.
+// La lecture ne demande aucun droit particulier ; la création exige l'élévation.
+internal static class FirewallBlock
+{
+    internal const string Group = "EcranLCD";
+    internal const string InboundName = "EcranLCD - bloquer entrant";
+    internal const string OutboundName = "EcranLCD - bloquer sortant";
+
+    internal static bool IsElevated()
+    {
+        using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+        return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+    }
+
+    // null : indéterminable (droits insuffisants) ; sinon les deux règles existent-elles
+    // bien pour cet exécutable ?
+    internal static bool? RulesPresent(string exePath)
+    {
+        try
+        {
+            dynamic policy = CreatePolicy();
+            bool inbound = false;
+            bool outbound = false;
+            foreach (dynamic rule in (System.Collections.IEnumerable)policy.Rules)
+            {
+                try
+                {
+                    if (!string.Equals((string?)rule.ApplicationName, exePath,
+                            StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string name = rule.Name;
+                    if (string.Equals(name, InboundName, StringComparison.OrdinalIgnoreCase))
+                        inbound = true;
+                    else if (string.Equals(name, OutboundName, StringComparison.OrdinalIgnoreCase))
+                        outbound = true;
+                }
+                catch
+                {
+                    // règle illisible : on l'ignore
+                }
+            }
+
+            return inbound && outbound;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    internal static void CreateRules(string exePath)
+    {
+        dynamic policy = CreatePolicy();
+        RemoveRule(policy, InboundName);
+        RemoveRule(policy, OutboundName);
+        AddRule(policy, InboundName,
+            "Bloque tout trafic entrant vers EcranLCD (règle créée automatiquement par EcranLCD).",
+            exePath, 1 /* entrant */);
+        AddRule(policy, OutboundName,
+            "Bloque tout trafic sortant depuis EcranLCD (règle créée automatiquement par EcranLCD).",
+            exePath, 2 /* sortant */);
+    }
+
+    private static dynamic CreatePolicy() =>
+        Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2")
+            ?? throw new InvalidOperationException("Pare-feu Windows indisponible."))!;
+
+    private static void RemoveRule(dynamic policy, string name)
+    {
+        try
+        {
+            policy.Rules.Remove(name);
+        }
+        catch
+        {
+            // règle absente
+        }
+    }
+
+    private static void AddRule(dynamic policy, string name, string description,
+        string exePath, int direction)
+    {
+        dynamic rule = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FWRule")!)!;
+        rule.Name = name;
+        rule.Description = description;
+        rule.ApplicationName = exePath;
+        rule.Protocol = 256;       // tous les protocoles
+        rule.Direction = direction; // 1 = entrant, 2 = sortant
+        rule.Action = 0;           // 0 = bloquer
+        rule.Enabled = true;
+        rule.Profiles = 0x7FFFFFFF; // tous les profils
+        rule.Grouping = Group;
+        policy.Rules.Add(rule);
+    }
 }
 
 // Températures CPU / GPU / SSD lues via LibreHardwareMonitor (PawnIO).
@@ -4583,6 +4699,9 @@ internal sealed class TrayContext : ApplicationContext
         if (_argbMode != "On" || _argbOff)
             ApplyArgbAtStartup();
 
+        // Vérifie les règles de blocage réseau du pare-feu (créées une fois si besoin).
+        ThreadPool.QueueUserWorkItem(_ => EnsureFirewallRules());
+
         if (loadError is not null)
             ShowBalloon(loadError, ToolTipIcon.Warning);
     }
@@ -5545,6 +5664,46 @@ internal sealed class TrayContext : ApplicationContext
         }
 
         _lastOverheat = current;
+    }
+
+    // Vérifie que les règles de blocage réseau existent ; les crée au besoin
+    // (une demande d'élévation a lieu la première fois).
+    private void EnsureFirewallRules()
+    {
+        string? exe = Environment.ProcessPath;
+        if (exe is null)
+            return;
+
+        bool? present = FirewallBlock.RulesPresent(exe);
+        if (present != false)
+            return;
+
+        try
+        {
+            if (FirewallBlock.IsElevated())
+            {
+                FirewallBlock.CreateRules(exe);
+            }
+            else
+            {
+                // Relance une copie élevée de l'application uniquement pour créer les règles.
+                var info = new ProcessStartInfo(exe, "--firewall-rules")
+                {
+                    UseShellExecute = true,
+                    Verb = "runas",
+                };
+                using Process? child = Process.Start(info);
+                child?.WaitForExit(120_000);
+            }
+
+            Program.WriteLog("pare-feu : règles de blocage vérifiées.");
+        }
+        catch (Exception ex)
+        {
+            Program.WriteLog("pare-feu : " + ex.Message);
+            Post(() => ShowBalloon("Règles de blocage réseau non créées : " + ex.Message,
+                ToolTipIcon.Warning));
+        }
     }
 
     private void SleepCase()
