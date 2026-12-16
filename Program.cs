@@ -4414,6 +4414,8 @@ internal sealed class TrayContext : ApplicationContext
     private ToolStripMenuItem _argbOffItem = null!;
     private ToolStripMenuItem _argbAutoItem = null!;
     private ToolStripMenuItem _argbColorMenu = null!;
+    private ToolStripMenuItem[]? _argbColorItems;
+    private ToolStripMenuItem _argbCustomItem = null!;
     private string _argbMode;
     private bool _argbOff;
     private bool _argbBusy;
@@ -4698,7 +4700,9 @@ internal sealed class TrayContext : ApplicationContext
             {
                 _argbOff = false;
                 Program.SaveArgbOff(false);
-                Program.SaveArgbColor((color.R << 16) | (color.G << 8) | color.B);
+                int packed = (color.R << 16) | (color.G << 8) | color.B;
+                Program.SaveArgbColor(packed);
+                UpdateArgbColorChecks(packed);
             });
     }
 
@@ -4769,16 +4773,22 @@ internal sealed class TrayContext : ApplicationContext
     };
 
     // Sous-menu « Couleur » : teintes prêtes à l'emploi + sélecteur complet.
+    // Une coche indique la couleur actuellement choisie.
     private void AddArgbColorSubMenu(ToolStripMenuItem argbMenu)
     {
         var parent = new ToolStripMenuItem("Couleur");
-        foreach ((string name, Color value) in ArgbColorPresets)
+        int? current = Program.LoadArgbColor();
+        var items = new ToolStripMenuItem[ArgbColorPresets.Length];
+        for (int i = 0; i < ArgbColorPresets.Length; i++)
         {
+            (string name, Color value) = ArgbColorPresets[i];
             Color color = value;
             var item = new ToolStripMenuItem(name) { Image = ColorSwatch(color) };
             item.Click += (_, _) => ApplyArgbColor(color);
             parent.DropDownItems.Add(item);
+            items[i] = item;
         }
+        _argbColorItems = items;
 
         parent.DropDownItems.Add(new ToolStripSeparator());
         var swap = new ToolStripMenuItem("Inverser rouge et vert (carte mère)")
@@ -4794,15 +4804,47 @@ internal sealed class TrayContext : ApplicationContext
                 : "Correction rouge/vert désactivée.", ToolTipIcon.Info);
         };
         parent.DropDownItems.Add(swap);
-        parent.DropDownItems.Add(new ToolStripMenuItem("Choisir une couleur…", null,
-            (_, _) => ChooseArgbColor()));
+
+        _argbCustomItem = new ToolStripMenuItem("Choisir une couleur…", null,
+            (_, _) => ChooseArgbColor());
+        parent.DropDownItems.Add(_argbCustomItem);
         parent.DropDownItems.Add(new ToolStripMenuItem("Ne plus imposer de couleur", null, (_, _) =>
         {
             Program.SaveArgbColor(null);
+            UpdateArgbColorChecks(null);
             ShowBalloon("La couleur choisie ne sera plus réappliquée au démarrage.", ToolTipIcon.Info);
         }));
+
+        UpdateArgbColorChecks(current);
         _argbColorMenu = parent;
         argbMenu.DropDownItems.Add(parent);
+    }
+
+    // Coche la teinte choisie (ou l'entrée personnalisée si elle ne figure pas dans la palette).
+    private void UpdateArgbColorChecks(int? packed)
+    {
+        bool preset = false;
+        if (_argbColorItems is not null)
+        {
+            for (int i = 0; i < _argbColorItems.Length; i++)
+            {
+                Color color = ArgbColorPresets[i].Value;
+                bool match = packed == ((color.R << 16) | (color.G << 8) | color.B);
+                _argbColorItems[i].Checked = match;
+                preset |= match;
+            }
+        }
+
+        if (_argbCustomItem is null)
+            return;
+
+        _argbCustomItem.Checked = packed is not null && !preset;
+        if (packed is int value && !preset)
+        {
+            Bitmap swatch = ColorSwatch(Color.FromArgb((value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF));
+            _argbCustomItem.Image?.Dispose();
+            _argbCustomItem.Image = swatch;
+        }
     }
 
     private static Bitmap ColorSwatch(Color color)
