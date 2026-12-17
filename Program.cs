@@ -31,8 +31,8 @@ internal sealed class Theme
         Color.FromArgb(148, 163, 184), Color.FromArgb(248, 250, 252), Color.FromArgb(226, 232, 240),
         Color.FromArgb(34, 211, 238), Color.FromArgb(251, 191, 36),
         Color.FromArgb(52, 211, 153), Color.FromArgb(96, 165, 250), Color.FromArgb(167, 139, 250),
-        Color.FromArgb(244, 114, 182), Color.FromArgb(52, 211, 153), Color.FromArgb(34, 211, 238),
-        Color.FromArgb(251, 191, 36), Color.FromArgb(226, 232, 240), 26);
+        Color.FromArgb(244, 114, 182), Color.FromArgb(52, 211, 153),
+        Color.FromArgb(226, 232, 240), 26);
 
     internal static readonly Theme Neon = new(
         "Néon", 3f, Color.FromArgb(20, 4, 30), 228,
@@ -40,8 +40,8 @@ internal sealed class Theme
         Color.FromArgb(196, 160, 214), Color.FromArgb(255, 240, 255), Color.FromArgb(245, 230, 250),
         Color.FromArgb(255, 0, 200), Color.FromArgb(0, 255, 220),
         Color.FromArgb(180, 80, 255), Color.FromArgb(255, 80, 220), Color.FromArgb(120, 180, 255),
-        Color.FromArgb(0, 255, 220), Color.FromArgb(0, 255, 180), Color.FromArgb(0, 255, 220),
-        Color.FromArgb(255, 0, 200), Color.FromArgb(255, 0, 200), 22);
+        Color.FromArgb(0, 255, 220), Color.FromArgb(0, 255, 180),
+        Color.FromArgb(255, 0, 200), 22);
 
     internal static readonly Theme Hologramme = new(
         "Hologramme", 20f, Color.FromArgb(240, 248, 255), 228,
@@ -49,8 +49,8 @@ internal sealed class Theme
         Color.FromArgb(70, 95, 120), Color.FromArgb(15, 30, 45), Color.FromArgb(25, 45, 65),
         Color.FromArgb(0, 120, 200), Color.FromArgb(230, 120, 0),
         Color.FromArgb(0, 150, 110), Color.FromArgb(30, 100, 220), Color.FromArgb(130, 60, 200),
-        Color.FromArgb(0, 150, 160), Color.FromArgb(0, 150, 110), Color.FromArgb(0, 120, 200),
-        Color.FromArgb(230, 120, 0), Color.FromArgb(30, 60, 90), 30);
+        Color.FromArgb(0, 150, 160), Color.FromArgb(0, 150, 110),
+        Color.FromArgb(30, 60, 90), 30);
 
     internal static readonly Theme[] All = { Classique, Neon, Hologramme };
 
@@ -69,7 +69,7 @@ internal sealed class Theme
     private Theme(string name, float cornerRadius, Color panelColor, int panelAlpha, Color border,
         int borderAlpha, float borderWidth, Color header, Color primary, Color value,
         Color accent1, Color accent2, Color accent3, Color cpu, Color ram, Color gpu, Color disk,
-        Color down, Color up, Color grid, int gridAlpha)
+        Color grid, int gridAlpha)
     {
         Name = name;
         CornerRadius = cornerRadius;
@@ -88,8 +88,6 @@ internal sealed class Theme
         Ram = ram;
         Gpu = gpu;
         Disk = disk;
-        Down = down;
-        Up = up;
         Grid = grid;
         GridAlpha = gridAlpha;
     }
@@ -111,8 +109,6 @@ internal sealed class Theme
     internal Color Ram { get; }
     internal Color Gpu { get; }
     internal Color Disk { get; }
-    internal Color Down { get; }
-    internal Color Up { get; }
     internal Color Grid { get; }
     internal int GridAlpha { get; }
 }
@@ -135,7 +131,7 @@ internal static class Ui
     private static Theme? _theme;
     private static SolidBrush _header = null!, _primary = null!, _value = null!,
         _accent2 = null!, _accent3 = null!, _cpu = null!, _ram = null!, _disk = null!, _gpu = null!,
-        _down = null!, _up = null!, _scale = null!, _empty = null!, _track = null!,
+        _scale = null!, _empty = null!, _track = null!,
         _panel = null!, _mutable = null!, _mutableAlt = null!;
     private static Pen _border = null!, _grid = null!, _flat = null!,
         _cpuPen = null!, _ramPen = null!, _diskPen = null!, _gpuPen = null!;
@@ -149,8 +145,6 @@ internal static class Ui
     internal static SolidBrush Ram => Brush(ref _ram, t => t.Ram);
     internal static SolidBrush Disk => Brush(ref _disk, t => t.Disk);
     internal static SolidBrush Gpu => Brush(ref _gpu, t => t.Gpu);
-    internal static SolidBrush Down => Brush(ref _down, t => t.Down);
-    internal static SolidBrush Up => Brush(ref _up, t => t.Up);
     internal static SolidBrush ScaleBrush => Brush(ref _scale, t => Color.FromArgb(150, t.Header));
     internal static SolidBrush Empty => Brush(ref _empty, t => Color.FromArgb(110, t.Header));
     internal static SolidBrush Track => Brush(ref _track, t => Color.FromArgb(40, t.Header));
@@ -215,8 +209,6 @@ internal static class Ui
         (_ram as IDisposable)?.Dispose();
         (_disk as IDisposable)?.Dispose();
         (_gpu as IDisposable)?.Dispose();
-        (_down as IDisposable)?.Dispose();
-        (_up as IDisposable)?.Dispose();
         (_scale as IDisposable)?.Dispose();
         (_empty as IDisposable)?.Dispose();
         (_track as IDisposable)?.Dispose();
@@ -240,8 +232,6 @@ internal static class Ui
         _ram = new SolidBrush(t.Ram);
         _disk = new SolidBrush(t.Disk);
         _gpu = new SolidBrush(t.Gpu);
-        _down = new SolidBrush(t.Down);
-        _up = new SolidBrush(t.Up);
         _scale = new SolidBrush(Color.FromArgb(150, t.Header));
         _empty = new SolidBrush(Color.FromArgb(110, t.Header));
         _track = new SolidBrush(Color.FromArgb(40, t.Header));
@@ -1140,8 +1130,8 @@ internal static class Program
         Font scaleFont = Ui.Scale;
 
         SolidBrush headerBrush = Ui.Header;
-        SolidBrush downBrush = Ui.Down;
-        SolidBrush upBrush = Ui.Up;
+        SolidBrush downBrush = Ui.Mutable;
+        SolidBrush upBrush = Ui.MutableAlt;
         SolidBrush scaleBrush = Ui.ScaleBrush;
 
         var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
@@ -1151,6 +1141,8 @@ internal static class Program
 
         double downNow = traffic?.DownNow ?? 0;
         double upNow = traffic?.UpNow ?? 0;
+        downBrush.Color = SpeedColor(downNow / DownColorScale, true);
+        upBrush.Color = SpeedColor(upNow / UpColorScale, false);
         g.DrawString("▼ " + FormatRate(downNow), valueFont, downBrush,
             new RectangleF(100, top + 4, 130, 20), right);
         g.DrawString("▲ " + FormatRate(upNow), valueFont, upBrush,
@@ -1593,9 +1585,8 @@ internal static class Program
             points[i] = new PointF(x, Math.Min(y, graph.Bottom - 1f));
         }
 
-        Color baseColor = down ? Theme.Current.Down : Theme.Current.Up;
         double scale = down ? DownColorScale : UpColorScale;
-        Color peakColor = SpeedColor(values.Max() / scale, baseColor);
+        Color peakColor = SpeedColor(values.Max() / scale, down);
 
         using (var area = new GraphicsPath())
         {
@@ -1612,31 +1603,45 @@ internal static class Program
         }
 
         for (int i = 1; i < count; i++)
-            g.DrawLine(SpeedPen((values[i - 1] + values[i]) / 2, scale, baseColor),
+            g.DrawLine(SpeedPen((values[i - 1] + values[i]) / 2, scale, down),
                 points[i - 1], points[i]);
     }
 
-    // Stylo du débit : teinte du thème à 0, ambre à mi-échelle, rouge au maximum,
-    // quantifiée en 12 niveaux pour réutiliser les stylos existants.
-    private static Pen SpeedPen(double value, double scale, Color baseColor)
+    // Stylo du débit : couleur du dégradé au niveau donné, quantifiée en 12 niveaux
+    // pour réutiliser les stylos existants.
+    private static Pen SpeedPen(double value, double scale, bool down)
     {
         int level = (int)Math.Round(Math.Clamp(value / scale, 0, 1) * 11);
-        return SpeedPens.TryGetValue((level, baseColor.ToArgb()), out Pen? pen)
-            ? pen
-            : SpeedPens[(level, baseColor.ToArgb())] = new Pen(
-                SpeedColor(level / 11.0, baseColor), 2f) { LineJoin = LineJoin.Round };
+        if (SpeedPens.TryGetValue((level, down), out Pen? pen))
+            return pen;
+        pen = new Pen(SpeedColor(level / 11.0, down), 2f) { LineJoin = LineJoin.Round };
+        SpeedPens[(level, down)] = pen;
+        return pen;
     }
 
-    private static readonly Dictionary<(int Level, int Base), Pen> SpeedPens = new();
+    private static readonly Dictionary<(int Level, bool Down), Pen> SpeedPens = new();
 
-    private static Color SpeedColor(double t, Color baseColor)
+    // Dégradés des débits, de familles distinctes pour que les deux courbes restent
+    // discernables : froid (vert → cyan → bleu) en réception, chaud (ambre → orange
+    // → rouge) en émission.
+    private static readonly Color[] DownRamp =
     {
-        t = Math.Clamp(t, 0, 1);
-        Color middle = Color.FromArgb(251, 191, 36);
-        Color end = Color.FromArgb(239, 68, 68);
-        Color from = t < 0.5 ? baseColor : middle;
-        Color to = t < 0.5 ? middle : end;
-        double f = t < 0.5 ? t * 2 : (t - 0.5) * 2;
+        Color.FromArgb(52, 211, 153), Color.FromArgb(34, 211, 238), Color.FromArgb(96, 165, 250),
+    };
+
+    private static readonly Color[] UpRamp =
+    {
+        Color.FromArgb(251, 191, 36), Color.FromArgb(249, 115, 22), Color.FromArgb(239, 68, 68),
+    };
+
+    private static Color SpeedColor(double t, bool down)
+    {
+        Color[] ramp = down ? DownRamp : UpRamp;
+        double position = Math.Clamp(t, 0, 1) * (ramp.Length - 1);
+        int index = Math.Min((int)position, ramp.Length - 2);
+        Color from = ramp[index];
+        Color to = ramp[index + 1];
+        double f = position - index;
 
         return Color.FromArgb(
             (int)Math.Round(from.R + (to.R - from.R) * f),
@@ -3170,6 +3175,9 @@ internal sealed class TrafficSampler
         // Delta par interface depuis le relevé précédent : une interface qui apparaît
         // démarre à zéro (pas de pic sur ses compteurs cumulés), une qui disparaît est
         // oubliée, et une réinitialisation ne produit pas de valeur négative.
+        // Une même carte peut être énumérée plusieurs fois (une entrée par couche de
+        // filtres réseau : WFP, Npcap, QoS…) avec les mêmes compteurs : on ne la compte
+        // qu'une fois, via son adresse MAC.
         long rx = 0;
         long tx = 0;
         var seen = new HashSet<string>();
@@ -3184,14 +3192,17 @@ internal sealed class TrafficSampler
 
             try
             {
+                string key = nic.GetPhysicalAddress().ToString();
+                if (key.Length == 0 || !seen.Add(key))
+                    continue;
+
                 IPInterfaceStatistics stats = nic.GetIPStatistics();
-                seen.Add(nic.Id);
-                if (_interfaces.TryGetValue(nic.Id, out (long Rx, long Tx) last))
+                if (_interfaces.TryGetValue(key, out (long Rx, long Tx) last))
                 {
                     rx += Math.Max(0, stats.BytesReceived - last.Rx);
                     tx += Math.Max(0, stats.BytesSent - last.Tx);
                 }
-                _interfaces[nic.Id] = (stats.BytesReceived, stats.BytesSent);
+                _interfaces[key] = (stats.BytesReceived, stats.BytesSent);
             }
             catch
             {

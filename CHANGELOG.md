@@ -11,7 +11,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Corrigé
 
-- **Débits réseau surestimés** : la mesure est désormais lissée sur 2 secondes et suivie interface par interface - les compteurs qui montent par paquets ne produisent plus de pics ni d'échelle de graphique irréaliste, et une interface qui apparaît ou disparaît ne fausse plus le total.
+- **Débits réseau surestimés** : la même carte réseau était comptée plusieurs fois (une entrée par couche de filtres : WFP, Npcap, QoS…), ce qui multipliait les débits par 5 ou 6. Chaque carte n'est plus comptée qu'une fois, les mesures sont lissées sur 2 secondes et une interface qui apparaît ou disparaît ne fausse plus le total.
 
 ## [1.3.0] - 2026-12-17
 
