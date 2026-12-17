@@ -1259,6 +1259,10 @@ internal static class Program
         else
             g.DrawLine(Ui.FlatPen, graphLeft, bottom - 1, rightEdge, bottom - 1);
 
+        if (!FpsSampler.Capturing)
+            g.DrawString("capture inactive", scaleFont, scaleBrush,
+                new RectangleF(graphLeft, graph.Top + 1, 120, 10), near);
+
         g.DrawString(max.ToString("0", CultureInfo.InvariantCulture) + " FPS", scaleFont, scaleBrush,
             new RectangleF(rightEdge - 90, graph.Top + 1, 90, 10), right);
     }
@@ -3208,6 +3212,9 @@ internal static class FpsSampler
     private static DateTime _watchStart;
     private static volatile bool _gameActive;
     private static bool _captureStarted;
+    private static volatile bool _connected;
+    private static NamedPipeServerStream? _pipe;
+    private static long _lastDiag;
     private static DateTime _retryAfter = DateTime.MinValue;
     private static string? _error;
     private static int _pidIndex = -1;
@@ -3218,6 +3225,9 @@ internal static class FpsSampler
 
     // Vrai tant que le jeu observé tourne (le tableau FPS n'est affiché que là).
     internal static bool GameActive => _gameActive;
+
+    // Vrai quand le flux de capture est connecté (PresentMon transmet ses données).
+    internal static bool Capturing => _connected;
 
     internal static double At(int index) => Values[History.Index(index)];
 
@@ -3248,10 +3258,23 @@ internal static class FpsSampler
             StartCapture();
 
         int frames;
+        string received;
         lock (Gate)
         {
             Frames.TryGetValue(_watchPid, out frames);
+            received = string.Join(", ", Frames.OrderByDescending(entry => entry.Value)
+                .Take(3).Select(entry => entry.Key + "=" + entry.Value));
             Frames.Clear();
+        }
+
+        // Rien ne remonte pour le jeu alors que la capture tourne : on trace l'état
+        // dans le journal (au plus une ligne toutes les 10 s) pour pouvoir diagnostiquer.
+        if (_connected && _gameActive && frames == 0
+            && Environment.TickCount64 - _lastDiag >= 10_000)
+        {
+            _lastDiag = Environment.TickCount64;
+            Program.WriteLog("FPS : 0 image pour le jeu " + _watchPid
+                + (received.Length > 0 ? " · reçues : " + received : " · aucune image reçue"));
         }
 
         if (_gameActive)
@@ -3275,6 +3298,7 @@ internal static class FpsSampler
         }
         History.Clear();
         _gameActive = true;
+        Program.WriteLog("FPS : jeu détecté " + name + " (" + pid + ")");
     }
 
     // Le processus observé tourne-t-il toujours ? (PID et heure de démarrage,
@@ -3343,6 +3367,27 @@ internal static class FpsSampler
         return ((int)pid, name);
     }
 
+    // Démarre la capture sur demande explicite (menu) : la demande d'élévation a
+    // alors lieu tout de suite, en dehors du lancement d'un jeu.
+    internal static void RequestCapture()
+    {
+        if (!_captureStarted)
+            StartCapture();
+    }
+
+    // Arrête la capture (tableau désactivé) : le canal se ferme et le helper coupe PresentMon.
+    internal static void StopCapture()
+    {
+        try
+        {
+            _pipe?.Dispose();
+        }
+        catch
+        {
+            // déjà fermé
+        }
+    }
+
     // Demande l'élévation (une seule fois) puis lit le canal nommé dans un thread.
     private static void StartCapture()
     {
@@ -3360,9 +3405,12 @@ internal static class FpsSampler
         catch (Exception ex)
         {
             _error = "FPS : " + ex.Message;
+            Program.WriteLog(_error);
             return;
         }
 
+        _pipe = pipe;
+        Program.WriteLog("FPS : demande de capture");
         try
         {
             var info = new ProcessStartInfo(exe,
@@ -3375,11 +3423,13 @@ internal static class FpsSampler
         }
         catch (Exception ex)
         {
+            _pipe = null;
             pipe.Dispose();
             _retryAfter = DateTime.Now.AddMinutes(RetryMinutes);
             _error = ex is System.ComponentModel.Win32Exception { NativeErrorCode: 1223 }
                 ? "FPS : autorisation administrateur refusée."
                 : "FPS : " + ex.Message;
+            Program.WriteLog(_error);
             return;
         }
 
@@ -3402,9 +3452,12 @@ internal static class FpsSampler
             {
                 pipe.Dispose();
                 _error = "FPS : la capture n'a pas démarré.";
+                Program.WriteLog(_error);
                 return;
             }
 
+            _connected = true;
+            Program.WriteLog("FPS : capture connectée");
             using var reader = new StreamReader(pipe, Encoding.UTF8);
             string? line;
             while ((line = reader.ReadLine()) is not null)
@@ -3424,8 +3477,11 @@ internal static class FpsSampler
         finally
         {
             pipe.Dispose();
+            _pipe = null;
+            _connected = false;
             _captureStarted = false;
             _retryAfter = DateTime.Now.AddMinutes(RetryMinutes);
+            Program.WriteLog("FPS : capture terminée");
         }
     }
 
@@ -3442,6 +3498,7 @@ internal static class FpsSampler
                 if (header[i] == "ProcessID")
                 {
                     _pidIndex = i;
+                    Program.WriteLog("FPS : flux CSV reçu (ProcessID colonne " + i + ")");
                     return;
                 }
             }
@@ -3489,7 +3546,7 @@ internal static class FpsCapture
         using var process = new Process
         {
             StartInfo = new ProcessStartInfo(presentMon,
-                "--session_name EcranLCD --stop_existing_session --output_stdout --no_console_stats")
+                "--session_name EcranLCD --stop_existing_session --output_stdout --no_console_stats --no_csv")
             {
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
@@ -5785,6 +5842,16 @@ internal sealed class TrayContext : ApplicationContext
 
         Program.VisiblePanels = panels;
         Program.SaveVisiblePanels(panels);
+
+        // Le tableau FPS : démarre la capture (et son autorisation) quand on l'active,
+        // l'arrête quand on le désactive.
+        if (flag == Program.PanelKind.Fps)
+        {
+            if (visible)
+                FpsSampler.RequestCapture();
+            else
+                FpsSampler.StopCapture();
+        }
 
         // Recalcule la pile (positions) et renvoie la trame.
         _renderer.RemakeBase();
