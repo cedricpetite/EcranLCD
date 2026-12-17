@@ -1,0 +1,43 @@
+# Journal des modifications
+
+Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
+Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
+
+## [Non publié]
+
+### Ajouté
+
+- **Tableau « FPS du jeu »** : images par seconde du jeu au premier plan, avec la courbe des 60 dernières secondes.
+  Capture par PresentMon (ETW, sans injection dans le jeu), lancée par une copie élevée de l'application et transmise par un canal local - rien n'est écrit sur le disque. Le tableau est masqué par défaut et une seule demande UAC a lieu par session.
+- **Règles de pare-feu** bloquant tout trafic entrant et sortant de l'application, créées automatiquement et vérifiées à chaque démarrage.
+- **Couleur ARGB mémorisée** : la dernière couleur choisie est réappliquée au démarrage et au rallumage, avec l'option « Ne plus imposer de couleur » pour rendre la main à OpenRGB.
+- **Coches dans le menu Couleur** : la teinte active (ou l'entrée personnalisée) et l'option « Ne plus imposer de couleur » indiquent leur état.
+
+### Modifié
+
+- **Horloge élastique** : elle se réduit automatiquement pour que tous les autres tableaux visibles tiennent dans l'écran.
+- **Seuils d'alarme par défaut** : CPU 95 °C, GPU 85 °C, SSD 70 °C.
+
+## [1.1.0] - 2026-12-15
+
+Deuxième version publique : couleurs ARGB et alarme affinée.
+
+### Ajouté
+
+- **Couleur ARGB** : palette de neuf teintes pures (rouge, orange, ambre, vert, cyan, bleu, violet, rose, blanc) ou sélecteur de couleur complet, appliquée à tous les appareils.
+- **Correction rouge/vert** optionnelle pour les cartes mères dont les canaux sont inversés (les autres appareils ne sont pas touchés).
+- **Seuils d'alarme distincts** pour le CPU, le GPU et le SSD (60 à 100 °C chacun).
+
+## [1.0.0] - 2026-12-15
+
+Première version publique d'EcranLCD.
+
+### Ajouté
+
+- Affichage en continu sur l'écran LCD 360 × 960 du boîtier, avec 7 tableaux superposés : horloge, disques, réseau, système, températures, veille et matériel.
+- 3 thèmes complets : Classique, Néon, Hologramme.
+- Alarme de surchauffe configurable (seuil de 60 à 100 °C, déclenchement après 5 s de dépassement) active 24 h / 24.
+- Éclairage ARGB : RGB ON / RGB OFF / RGB AUTO (extinction de 21 h à 7 h) via OpenRGB.
+- Mise en veille des écrans (boîtier / PC / les deux) avec plage horaire optionnelle.
+- Menu complet dans la zone de notification et récapitulatif des réglages au survol.
+- Cadrage d'image interactif aux proportions de l'écran.

@@ -31,6 +31,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Fréquence réglable** : 0,25 s, 0,5 s ou 1 s.
 - **Alignement des tableaux** en haut ou en bas de l'écran.
 - **Tableaux activables individuellement** : chacun peut être masqué sans toucher aux autres.
+- **Horloge élastique** : elle se réduit automatiquement (police comprise) pour que tous les autres tableaux visibles tiennent entièrement dans l'écran.
 - **Extinction de l'écran** d'un clic (l'image noire remplace l'affichage).
 
 ### 📊 Tableaux superposés
@@ -155,9 +156,11 @@ EcranLCD/
 ├── app-off.ico             # icône (éteinte)
 ├── Lib/                    # LibreHardwareMonitor et dépendances
 ├── Tools/
-│   └── PresentMon.exe      # capture des FPS (Intel PresentMon, MIT)
+│   ├── PresentMon.exe      # capture des FPS (Intel PresentMon, MIT)
+│   └── PresentMon.LICENSE.txt
 ├── docs/
 │   └── apercu.png          # capture pour ce README
+├── CHANGELOG.md            # journal des versions
 └── README.md
 ```
 
