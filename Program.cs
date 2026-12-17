@@ -383,7 +383,7 @@ internal static class Program
                         58 + 8 * Math.Cos(i / 11.0) + random.Next(-2, 3),
                         12 + 10 * Math.Sin(i / 4.0) + random.Next(-3, 4),
                         30 + 25 * Math.Sin(i / 6.0) + random.Next(-5, 6));
-                    FpsSampler.Push(60 + 60 * Math.Abs(Math.Sin(i / 9.0)) + random.Next(-5, 6));
+                    FpsSampler.Simulate(60 + 60 * Math.Abs(Math.Sin(i / 9.0)) + random.Next(-5, 6));
                 }
             }
             else
@@ -892,7 +892,10 @@ internal static class Program
         set => _visiblePanels = value;
     }
 
-    private static bool IsVisible(PanelKind kind) => (_visiblePanels & kind) != 0;
+    // Tableau effectivement affiché : coché dans le menu et, pour les FPS,
+    // uniquement pendant une partie.
+    private static bool IsVisible(PanelKind kind) =>
+        (_visiblePanels & kind) != 0 && (kind != PanelKind.Fps || FpsSampler.GameActive);
 
     private static float DiskPanelHeight(int driveCount) =>
         DiskPadTop + DiskHeaderHeight + driveCount * DiskRowHeight + DiskPadBottom;
@@ -3090,6 +3093,13 @@ internal sealed class TimeHistory
         int start = ((_head - _count) % Capacity + Capacity) % Capacity;
         return (start + index) % Capacity;
     }
+
+    // Vide l'historique (nouveau jeu, nouvelle mesure…).
+    public void Clear()
+    {
+        _head = 0;
+        _count = 0;
+    }
 }
 
 // Échantillonne le trafic réseau (toutes interfaces actives) une fois par seconde
@@ -3194,6 +3204,9 @@ internal static class FpsSampler
 
     private static double _now;
     private static string _gameName = "";
+    private static int _watchPid;
+    private static DateTime _watchStart;
+    private static volatile bool _gameActive;
     private static bool _captureStarted;
     private static DateTime _retryAfter = DateTime.MinValue;
     private static string? _error;
@@ -3202,6 +3215,9 @@ internal static class FpsSampler
     internal static double Now => _now;
     internal static string GameName => _gameName;
     internal static int Count => History.Count;
+
+    // Vrai tant que le jeu observé tourne (le tableau FPS n'est affiché que là).
+    internal static bool GameActive => _gameActive;
 
     internal static double At(int index) => Values[History.Index(index)];
 
@@ -3213,26 +3229,77 @@ internal static class FpsSampler
         return error;
     }
 
-    // Appelé une fois par seconde : détecte un jeu plein écran, démarre la capture
-    // si besoin et complète l'historique.
+    // Appelé une fois par seconde : suit le jeu lancé, démarre la capture si besoin
+    // et complète l'historique. Le tableau disparaît dès que le jeu est fermé.
     internal static void Sample()
     {
         (int pid, string name) = DetectGame();
-        if (pid != 0)
-            _gameName = name;
+        if (pid != 0 && (pid != _watchPid || !_gameActive))
+            StartWatching(pid, name);
 
-        bool visible = (Program.VisiblePanels & Program.PanelKind.Fps) != 0;
-        if (visible && !_captureStarted && pid != 0 && DateTime.Now >= _retryAfter)
+        if (!IsWatchedGameAlive())
+        {
+            _watchPid = 0;
+            _gameActive = false;
+        }
+
+        bool enabled = (Program.VisiblePanels & Program.PanelKind.Fps) != 0;
+        if (enabled && !_captureStarted && pid != 0 && DateTime.Now >= _retryAfter)
             StartCapture();
 
         int frames;
         lock (Gate)
         {
-            Frames.TryGetValue(pid, out frames);
+            Frames.TryGetValue(_watchPid, out frames);
             Frames.Clear();
         }
 
-        Push(Math.Min(frames, 1000));
+        if (_gameActive)
+            Push(Math.Min(frames, 1000));
+    }
+
+    // Nouveau jeu observé : repart d'un graphique vide sous son nom.
+    private static void StartWatching(int pid, string name)
+    {
+        _watchPid = pid;
+        _gameName = name;
+        _watchStart = default;
+        try
+        {
+            using Process process = Process.GetProcessById(pid);
+            _watchStart = process.StartTime;
+        }
+        catch
+        {
+            // heure de démarrage indisponible : le suivi se fait alors par PID
+        }
+        History.Clear();
+        _gameActive = true;
+    }
+
+    // Le processus observé tourne-t-il toujours ? (PID et heure de démarrage,
+    // pour ne pas confondre un PID réutilisé avec le jeu.)
+    private static bool IsWatchedGameAlive()
+    {
+        if (_watchPid == 0)
+            return false;
+        try
+        {
+            using Process process = Process.GetProcessById(_watchPid);
+            return !process.HasExited && (_watchStart == default || process.StartTime == _watchStart);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    // Alimente l'historique sans capture réelle (aperçu de l'écran).
+    internal static void Simulate(double value)
+    {
+        _gameName = "Jeu (aperçu)";
+        _gameActive = true;
+        Push(value);
     }
 
     internal static void Push(double value)

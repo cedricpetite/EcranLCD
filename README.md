@@ -48,6 +48,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 ### 🎮 FPS du jeu
 
 - **Mesure automatique** des images par seconde du jeu au premier plan (fenêtre plein écran), avec un graphique sur 60 secondes.
+- **Affichage lié à la partie** : le tableau apparaît quand un jeu plein écran est lancé et disparaît quand il est fermé - le graphique repart de zéro à chaque nouveau jeu.
 - **Courbe colorée selon les FPS** : verte (≥ 60, fluide), ambre (30 à 60), rouge (< 30, saccadé) - segment par segment, et la valeur affichée prend la même couleur.
 - Capture par **PresentMon** (ETW, aucune injection dans le jeu, compatible avec tous les GPU et anti-triches).
 - Le tableau est **masqué par défaut** ; une fois affiché, la première capture demande l'**élévation** (une demande UAC par session), ensuite silencieuse.

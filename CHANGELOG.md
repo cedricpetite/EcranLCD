@@ -7,6 +7,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Modifié
 
+- **Le tableau FPS ne s'affiche que pendant une partie** : il apparaît au lancement d'un jeu plein écran, reste visible tant que le jeu tourne et disparaît à sa fermeture ; le graphique est réinitialisé pour chaque nouveau jeu.
 - **Courbe des FPS colorée** selon le nombre d'images par seconde : verte (≥ 60), ambre (30 à 60), rouge (< 30), et valeur affichée de la même couleur.
 
 ## [1.2.0] - 2026-12-17
