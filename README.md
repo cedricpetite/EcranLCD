@@ -38,7 +38,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 
 - **Horloge** : heure courante, en grand.
 - **Disques** : lettre, nom, espace total / utilisé / libre pour chaque disque fixe ou amovible.
-- **Réseau** : débits montant et descendant instantanés, avec les courbes des 60 dernières secondes dont la couleur évolue avec le débit (jusqu'à 100 Mo/s en réception et 150 Mo/s en émission).
+- **Réseau** : débits montant et descendant lissés sur 2 secondes, avec les courbes des 60 dernières secondes dont la couleur évolue avec le débit (jusqu'à 100 Mo/s en réception et 150 Mo/s en émission).
 - **FPS du jeu** : images par seconde du jeu au premier plan, avec la courbe des 60 dernières secondes (masqué par défaut).
 - **Système** : quatre courbes (CPU, RAM, disque, GPU) et les valeurs courantes.
 - **Températures** : CPU, GPU et SSD avec jauges colorées.

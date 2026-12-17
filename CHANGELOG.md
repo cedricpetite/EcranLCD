@@ -9,6 +9,10 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 - **Courbe réseau colorée** selon le débit : la teinte évolue progressivement jusqu'à 100 Mo/s en réception et 150 Mo/s en émission.
 
+### Corrigé
+
+- **Débits réseau surestimés** : la mesure est désormais lissée sur 2 secondes et suivie interface par interface - les compteurs qui montent par paquets ne produisent plus de pics ni d'échelle de graphique irréaliste, et une interface qui apparaît ou disparaît ne fausse plus le total.
+
 ## [1.3.0] - 2026-12-17
 
 ### Modifié

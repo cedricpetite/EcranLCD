@@ -3137,17 +3137,19 @@ internal sealed class TimeHistory
     }
 }
 
-// Échantillonne le trafic réseau (toutes interfaces actives) une fois par seconde
-// et conserve les 60 dernières secondes pour tracer les courbes.
+// Échantillonne le trafic réseau des interfaces actives et conserve les 60 dernières
+// secondes pour tracer les courbes. Le débit est lissé sur ~2 s : les compteurs de la
+// carte montent par paquets, une mesure sur un seul intervalle est très bruitée.
 internal sealed class TrafficSampler
 {
+    private const long RateWindowMs = 2000;
+
     private readonly TimeHistory _history = new();
 
     private readonly double[] _down = new double[TimeHistory.Capacity];
     private readonly double[] _up = new double[TimeHistory.Capacity];
-    private long _rx = -1;
-    private long _tx = -1;
-    private long _stamp;
+    private readonly Dictionary<string, (long Rx, long Tx)> _interfaces = new();
+    private readonly List<(long Stamp, long Rx, long Tx)> _recent = new();
     private NetworkInterface[] _nics = Array.Empty<NetworkInterface>();
     private long _nicsStamp;
 
@@ -3165,8 +3167,12 @@ internal sealed class TrafficSampler
             _nicsStamp = now;
         }
 
+        // Delta par interface depuis le relevé précédent : une interface qui apparaît
+        // démarre à zéro (pas de pic sur ses compteurs cumulés), une qui disparaît est
+        // oubliée, et une réinitialisation ne produit pas de valeur négative.
         long rx = 0;
         long tx = 0;
+        var seen = new HashSet<string>();
         foreach (NetworkInterface nic in _nics)
         {
             if (nic.OperationalStatus != OperationalStatus.Up)
@@ -3179,8 +3185,13 @@ internal sealed class TrafficSampler
             try
             {
                 IPInterfaceStatistics stats = nic.GetIPStatistics();
-                rx += stats.BytesReceived;
-                tx += stats.BytesSent;
+                seen.Add(nic.Id);
+                if (_interfaces.TryGetValue(nic.Id, out (long Rx, long Tx) last))
+                {
+                    rx += Math.Max(0, stats.BytesReceived - last.Rx);
+                    tx += Math.Max(0, stats.BytesSent - last.Tx);
+                }
+                _interfaces[nic.Id] = (stats.BytesReceived, stats.BytesSent);
             }
             catch
             {
@@ -3188,15 +3199,26 @@ internal sealed class TrafficSampler
             }
         }
 
-        if (_rx >= 0 && now > _stamp)
-        {
-            double seconds = (now - _stamp) / 1000.0;
-            Push(Math.Max(0, rx - _rx) / seconds, Math.Max(0, tx - _tx) / seconds);
-        }
+        foreach (string id in _interfaces.Keys.Where(id => !seen.Contains(id)).ToArray())
+            _interfaces.Remove(id);
 
-        _rx = rx;
-        _tx = tx;
-        _stamp = now;
+        // Fenêtre glissante : le débit affiché est la moyenne sur les ~2 dernières secondes.
+        _recent.Add((now, rx, tx));
+        while (_recent.Count > 1 && now - _recent[1].Stamp >= RateWindowMs)
+            _recent.RemoveAt(0);
+
+        double seconds = (now - _recent[0].Stamp) / 1000.0;
+        if (seconds > 0)
+        {
+            long windowRx = 0;
+            long windowTx = 0;
+            foreach ((long _, long entryRx, long entryTx) in _recent)
+            {
+                windowRx += entryRx;
+                windowTx += entryTx;
+            }
+            Push(windowRx / seconds, windowTx / seconds);
+        }
     }
 
     // Ajoute un point à l'historique (utilisé par la mesure et par l'aperçu).
