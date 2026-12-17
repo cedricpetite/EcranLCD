@@ -3164,7 +3164,8 @@ internal static class FpsSampler
         if (pid != 0)
             _gameName = name;
 
-        if (!_captureStarted && pid != 0 && DateTime.Now >= _retryAfter)
+        bool visible = (Program.VisiblePanels & Program.PanelKind.Fps) != 0;
+        if (visible && !_captureStarted && pid != 0 && DateTime.Now >= _retryAfter)
             StartCapture();
 
         int frames;
