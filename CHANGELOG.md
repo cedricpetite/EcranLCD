@@ -3,6 +3,12 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [Non publié]
+
+### Modifié
+
+- **Courbe des FPS colorée** selon le nombre d'images par seconde : verte (≥ 60), ambre (30 à 60), rouge (< 30), et valeur affichée de la même couleur.
+
 ## [1.2.0] - 2026-12-17
 
 ### Ajouté

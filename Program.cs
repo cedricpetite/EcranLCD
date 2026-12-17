@@ -139,7 +139,7 @@ internal static class Ui
         _panel = null!, _mutable = null!, _mutableAlt = null!;
     private static Pen _border = null!, _grid = null!, _flat = null!,
         _cpuPen = null!, _ramPen = null!, _diskPen = null!, _gpuPen = null!,
-        _downPen = null!, _upPen = null!, _fpsPen = null!;
+        _downPen = null!, _upPen = null!;
 
     internal static SolidBrush Header => Brush(ref _header, t => t.Header);
     internal static SolidBrush Primary => Brush(ref _primary, t => t.PrimaryText);
@@ -184,7 +184,6 @@ internal static class Ui
     internal static Pen GpuPen => ThemePen(ref _gpuPen, t => t.Gpu);
     internal static Pen DownPen => ThemePen(ref _downPen, t => t.Down);
     internal static Pen UpPen => ThemePen(ref _upPen, t => t.Up);
-    internal static Pen FpsPen => ThemePen(ref _fpsPen, t => t.Accent1);
 
     private static Pen ThemePen(ref Pen target, Func<Theme, Color> color)
     {
@@ -236,7 +235,6 @@ internal static class Ui
         _gpuPen?.Dispose();
         _downPen?.Dispose();
         _upPen?.Dispose();
-        _fpsPen?.Dispose();
 
         _header = new SolidBrush(t.Header);
         _primary = new SolidBrush(t.PrimaryText);
@@ -264,7 +262,6 @@ internal static class Ui
         _gpuPen = new Pen(t.Gpu, 2f) { LineJoin = LineJoin.Round };
         _downPen = new Pen(t.Down, 2f) { LineJoin = LineJoin.Round };
         _upPen = new Pen(t.Up, 2f) { LineJoin = LineJoin.Round };
-        _fpsPen = new Pen(t.Accent1, 2f) { LineJoin = LineJoin.Round };
     }
 }
 
@@ -1229,7 +1226,7 @@ internal static class Program
             new RectangleF(100, top + 6, 120, 18), near);
 
         SolidBrush valueBrush = Ui.Mutable;
-        valueBrush.Color = Theme.Current.Accent1;
+        valueBrush.Color = FpsColor(FpsSampler.Now);
         g.DrawString(FpsSampler.Now.ToString("0", CultureInfo.InvariantCulture) + " FPS",
             valueFont, valueBrush, new RectangleF(232, top + 4, 110, 20), right);
 
@@ -1263,20 +1260,23 @@ internal static class Program
             new RectangleF(rightEdge - 90, graph.Top + 1, 90, 10), right);
     }
 
-    // Remplit l'aire sous la courbe des FPS puis trace la courbe.
+    // Remplit l'aire sous la courbe des FPS puis trace la courbe, colorée selon le
+    // nombre d'images par seconde (vert ≥ 60, ambre 30-60, rouge < 30).
     private static void DrawFpsArea(Graphics g, int count, RectangleF graph, double max)
     {
         var points = new PointF[count];
+        var values = new double[count];
         float step = (graph.Width - 1f) / (count - 1);
         for (int i = 0; i < count; i++)
         {
             double v = FpsSampler.At(i);
+            values[i] = v;
             float x = graph.Left + i * step;
             float y = graph.Bottom - (float)(v / max * (graph.Height - 2));
             points[i] = new PointF(x, Math.Min(y, graph.Bottom - 1f));
         }
 
-        Color color = Theme.Current.Accent1;
+        Color color = FpsColor(FpsSampler.Now);
         using (var area = new GraphicsPath())
         {
             area.AddLines(points);
@@ -1291,8 +1291,21 @@ internal static class Program
             g.FillPath(gradient, area);
         }
 
-        g.DrawLines(Ui.FpsPen, points);
+        for (int i = 1; i < count; i++)
+            g.DrawLine(FpsPenFor((values[i - 1] + values[i]) / 2), points[i - 1], points[i]);
     }
+
+    // Couleur d'un niveau de FPS : vert (fluide), ambre (moyen), rouge (saccadé).
+    private static Color FpsColor(double fps) => fps >= 60
+        ? Color.FromArgb(52, 211, 153)
+        : fps >= 30 ? Color.FromArgb(251, 191, 36)
+        : Color.FromArgb(239, 68, 68);
+
+    private static readonly Pen FpsHighPen = new(Color.FromArgb(52, 211, 153), 2f) { LineJoin = LineJoin.Round };
+    private static readonly Pen FpsMidPen = new(Color.FromArgb(251, 191, 36), 2f) { LineJoin = LineJoin.Round };
+    private static readonly Pen FpsLowPen = new(Color.FromArgb(239, 68, 68), 2f) { LineJoin = LineJoin.Round };
+
+    private static Pen FpsPenFor(double fps) => fps >= 60 ? FpsHighPen : fps >= 30 ? FpsMidPen : FpsLowPen;
 
     // Panneau « Système » : CPU, mémoire et activité disque sur un même graphique 0-100 %.
     private static void DrawSystemPanel(Graphics g, SystemSampler? system, float top)
