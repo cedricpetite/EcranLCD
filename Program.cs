@@ -693,7 +693,7 @@ internal static class Program
 
         // Le panneau des disques est déjà dessiné : on ajoute les tableaux visibles.
         if (IsVisible(PanelKind.Clock))
-            DrawClockPanel(g, DateTime.Now, StackTop(g, driveCount));
+            DrawClockPanel(g, DateTime.Now, StackTop(g, driveCount), driveCount);
         if (IsVisible(PanelKind.Network))
             DrawTrafficPanel(g, traffic, TrafficTop(g, driveCount));
         if (IsVisible(PanelKind.Fps))
@@ -903,7 +903,10 @@ internal static class Program
     // --- Horloge -------------------------------------------------------------
 
     private const float ClockTargetWidth = 180f;
+    private const float ClockMinHeight = 44f;
     private static Font? _clockFont;
+    private static Font? _clockFontFit;
+    private static float _clockFitHeight = -1;
 
     // Police dimensionnée pour que « 00:00 » mesure environ ClockTargetWidth pixels.
     private static Font ClockFont()
@@ -921,12 +924,53 @@ internal static class Program
         return _clockFont;
     }
 
-    private static float ClockPanelHeight(Graphics g) => ClockFont().GetHeight(g) + 16f;
+    // Police réduite quand le panneau de l'horloge est raccourci pour laisser
+    // la place aux autres tableaux (la hauteur de police suit linéairement la taille).
+    private static Font ClockFontFor(Graphics g, float panelHeight)
+    {
+        Font natural = ClockFont();
+        float wanted = panelHeight - 16f;
+        if (natural.GetHeight(g) <= wanted)
+            return natural;
+
+        if (_clockFontFit is not null && Math.Abs(_clockFitHeight - wanted) < 0.5f)
+            return _clockFontFit;
+
+        float points = natural.SizeInPoints * wanted / natural.GetHeight(g);
+        _clockFontFit?.Dispose();
+        _clockFontFit = new Font("Segoe UI", Math.Max(6f, points), FontStyle.Regular, GraphicsUnit.Point);
+        _clockFitHeight = wanted;
+        return _clockFontFit;
+    }
+
+    // Hauteur de l'horloge : naturelle, sauf si la pile des tableaux visibles
+    // dépasse l'écran - elle se réduit alors juste assez pour que tout tienne.
+    private static float ClockPanelHeight(Graphics g, int driveCount)
+    {
+        float natural = ClockFont().GetHeight(g) + 16f;
+        if (!IsVisible(PanelKind.Clock))
+            return natural;
+
+        float available = PanelHeight - PanelTop - PanelBottom;
+        float others = 0;
+        int count = 0;
+        foreach (PanelKind kind in PanelOrder)
+        {
+            if (!IsVisible(kind))
+                continue;
+            count++;
+            if (kind != PanelKind.Clock)
+                others += PanelHeightOf(kind, g, driveCount);
+        }
+
+        float budget = available - others - Math.Max(0, count - 1) * PanelGap;
+        return Math.Clamp(budget, ClockMinHeight, natural);
+    }
 
     // Hauteur d'un tableau donné.
     private static float PanelHeightOf(PanelKind kind, Graphics g, int driveCount) => kind switch
     {
-        PanelKind.Clock => ClockPanelHeight(g),
+        PanelKind.Clock => ClockPanelHeight(g, driveCount),
         PanelKind.Disks => DiskPanelHeight(driveCount),
         PanelKind.Network => TrafficPanelHeight,
         PanelKind.Fps => FpsPanelHeight,
@@ -995,14 +1039,14 @@ internal static class Program
     private static float TemperatureTop(Graphics g, int driveCount) =>
         PanelTopOf(g, driveCount, PanelKind.Temperature);
 
-    private static void DrawClockPanel(Graphics g, DateTime time, float top)
+    private static void DrawClockPanel(Graphics g, DateTime time, float top, int driveCount)
     {
-        float height = ClockPanelHeight(g);
+        float height = ClockPanelHeight(g, driveCount);
         var panel = new RectangleF(PanelLeft, top, PanelWidthPx, height);
 
         DrawPanelBackground(g, panel);
 
-        Font font = ClockFont();
+        Font font = ClockFontFor(g, height);
         SolidBrush brush = Ui.Primary;
         StringFormat format = StringFormat.GenericTypographic;
 
