@@ -138,8 +138,7 @@ internal static class Ui
         _down = null!, _up = null!, _scale = null!, _empty = null!, _track = null!,
         _panel = null!, _mutable = null!, _mutableAlt = null!;
     private static Pen _border = null!, _grid = null!, _flat = null!,
-        _cpuPen = null!, _ramPen = null!, _diskPen = null!, _gpuPen = null!,
-        _downPen = null!, _upPen = null!;
+        _cpuPen = null!, _ramPen = null!, _diskPen = null!, _gpuPen = null!;
 
     internal static SolidBrush Header => Brush(ref _header, t => t.Header);
     internal static SolidBrush Primary => Brush(ref _primary, t => t.PrimaryText);
@@ -182,8 +181,6 @@ internal static class Ui
     internal static Pen RamPen => ThemePen(ref _ramPen, t => t.Ram);
     internal static Pen DiskPen => ThemePen(ref _diskPen, t => t.Disk);
     internal static Pen GpuPen => ThemePen(ref _gpuPen, t => t.Gpu);
-    internal static Pen DownPen => ThemePen(ref _downPen, t => t.Down);
-    internal static Pen UpPen => ThemePen(ref _upPen, t => t.Up);
 
     private static Pen ThemePen(ref Pen target, Func<Theme, Color> color)
     {
@@ -233,8 +230,6 @@ internal static class Ui
         _ramPen?.Dispose();
         _diskPen?.Dispose();
         _gpuPen?.Dispose();
-        _downPen?.Dispose();
-        _upPen?.Dispose();
 
         _header = new SolidBrush(t.Header);
         _primary = new SolidBrush(t.PrimaryText);
@@ -260,8 +255,6 @@ internal static class Ui
         _ramPen = new Pen(t.Ram, 2f) { LineJoin = LineJoin.Round };
         _diskPen = new Pen(t.Disk, 2f) { LineJoin = LineJoin.Round };
         _gpuPen = new Pen(t.Gpu, 2f) { LineJoin = LineJoin.Round };
-        _downPen = new Pen(t.Down, 2f) { LineJoin = LineJoin.Round };
-        _upPen = new Pen(t.Up, 2f) { LineJoin = LineJoin.Round };
     }
 }
 
@@ -1578,22 +1571,31 @@ internal static class Program
         return percent.ToString("0", CultureInfo.InvariantCulture) + " %";
     }
 
-    // Remplit l'aire sous une courbe (descendant ou montant) puis trace la courbe.
+    // Échelles de couleur des débits : 100 Mo/s en réception, 150 Mo/s en émission.
+    private const double DownColorScale = 100 * 1024 * 1024;
+    private const double UpColorScale = 150 * 1024 * 1024;
+
+    // Remplit l'aire sous une courbe (descendant ou montant) puis trace la courbe,
+    // colorée progressivement selon le débit.
     private static void DrawArea(Graphics g, TrafficSampler traffic, int count,
         RectangleF graph, double max, bool down)
     {
         var points = new PointF[count];
+        var values = new double[count];
         float step = count > 1 ? (graph.Width - 1f) / (count - 1) : 0f;
         for (int i = 0; i < count; i++)
         {
             (double d, double u) = traffic.At(i);
             double v = down ? d : u;
+            values[i] = v;
             float x = graph.Left + i * step;
             float y = graph.Bottom - (float)(v / max * (graph.Height - 2));
             points[i] = new PointF(x, Math.Min(y, graph.Bottom - 1f));
         }
 
-        Color color = down ? Theme.Current.Down : Theme.Current.Up;
+        Color baseColor = down ? Theme.Current.Down : Theme.Current.Up;
+        double scale = down ? DownColorScale : UpColorScale;
+        Color peakColor = SpeedColor(values.Max() / scale, baseColor);
 
         using (var area = new GraphicsPath())
         {
@@ -1603,14 +1605,43 @@ internal static class Program
 
             using var gradient = new LinearGradientBrush(
                 new RectangleF(graph.Left, graph.Top, graph.Width, graph.Height),
-                Color.FromArgb(down ? 90 : 70, color),
-                Color.FromArgb(0, color),
+                Color.FromArgb(down ? 90 : 70, peakColor),
+                Color.FromArgb(0, peakColor),
                 LinearGradientMode.Vertical);
             g.FillPath(gradient, area);
         }
 
-        Pen pen = down ? Ui.DownPen : Ui.UpPen;
-        g.DrawLines(pen, points);
+        for (int i = 1; i < count; i++)
+            g.DrawLine(SpeedPen((values[i - 1] + values[i]) / 2, scale, baseColor),
+                points[i - 1], points[i]);
+    }
+
+    // Stylo du débit : teinte du thème à 0, ambre à mi-échelle, rouge au maximum,
+    // quantifiée en 12 niveaux pour réutiliser les stylos existants.
+    private static Pen SpeedPen(double value, double scale, Color baseColor)
+    {
+        int level = (int)Math.Round(Math.Clamp(value / scale, 0, 1) * 11);
+        return SpeedPens.TryGetValue((level, baseColor.ToArgb()), out Pen? pen)
+            ? pen
+            : SpeedPens[(level, baseColor.ToArgb())] = new Pen(
+                SpeedColor(level / 11.0, baseColor), 2f) { LineJoin = LineJoin.Round };
+    }
+
+    private static readonly Dictionary<(int Level, int Base), Pen> SpeedPens = new();
+
+    private static Color SpeedColor(double t, Color baseColor)
+    {
+        t = Math.Clamp(t, 0, 1);
+        Color middle = Color.FromArgb(251, 191, 36);
+        Color end = Color.FromArgb(239, 68, 68);
+        Color from = t < 0.5 ? baseColor : middle;
+        Color to = t < 0.5 ? middle : end;
+        double f = t < 0.5 ? t * 2 : (t - 0.5) * 2;
+
+        return Color.FromArgb(
+            (int)Math.Round(from.R + (to.R - from.R) * f),
+            (int)Math.Round(from.G + (to.G - from.G) * f),
+            (int)Math.Round(from.B + (to.B - from.B) * f));
     }
 
     private static double NiceCeiling(double value)

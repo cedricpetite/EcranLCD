@@ -3,6 +3,12 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [Non publié]
+
+### Modifié
+
+- **Courbe réseau colorée** selon le débit : la teinte évolue progressivement jusqu'à 100 Mo/s en réception et 150 Mo/s en émission.
+
 ## [1.3.0] - 2026-12-17
 
 ### Modifié
