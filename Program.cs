@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
@@ -18,8 +17,6 @@ using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
-using System.Threading;
-using System.Windows.Forms;
 using Microsoft.Win32;
 
 namespace EcranLCD;
@@ -1067,13 +1064,12 @@ internal static class Program
     // Panneau « Réseau » : débits instantanés + courbes des 60 dernières secondes.
     private static void DrawTrafficPanel(Graphics g, TrafficSampler? traffic, float top)
     {
-        const float height = 108f;
         const float graphLeft = 20f;
         const float graphTopOffset = 36f;
         const float graphWidth = 320f;
         const float graphHeight = 62f;
 
-        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, height);
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, TrafficPanelHeight);
         DrawPanelBackground(g, panel);
 
         Font titleFont = Ui.Regular;
@@ -1140,13 +1136,12 @@ internal static class Program
     // Panneau « Système » : CPU, mémoire et activité disque sur un même graphique 0-100 %.
     private static void DrawSystemPanel(Graphics g, SystemSampler? system, float top)
     {
-        const float height = 140f;
         const float graphLeft = 20f;
         const float graphTopOffset = 34f;
         const float graphWidth = 320f;
         const float graphHeight = 58f;
 
-        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, height);
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, SystemPanelHeight());
         DrawPanelBackground(g, panel);
 
         Font titleFont = Ui.Regular;
@@ -1545,7 +1540,7 @@ internal static class Program
             ?? ports.FirstOrDefault();
     }
 
-    private const string SettingsKeyPath = @"Software\EcranLCD";
+    internal const string SettingsKeyPath = @"Software\EcranLCD";
 
     // Chemin de l'image choisie via le menu (mémorisé pour les démarrages suivants).
     internal static string? LoadImagePath()
@@ -4492,8 +4487,6 @@ internal sealed class CropForm : Form
 // Icône de la zone de notification et menu du clic droit.
 internal sealed class TrayContext : ApplicationContext
 {
-    private const string SettingsKey = @"Software\EcranLCD";
-
     private readonly NotifyIcon _tray;
     private readonly ToolStripMenuItem _toggle;
     private readonly ToolStripMenuItem _startupItem;
@@ -5800,13 +5793,13 @@ internal sealed class TrayContext : ApplicationContext
 
     private static bool LoadEnabled()
     {
-        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKey);
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(Program.SettingsKeyPath);
         return key?.GetValue("Enabled") is int value ? value != 0 : true;
     }
 
     private static void SaveEnabled(bool enabled)
     {
-        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKey);
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(Program.SettingsKeyPath);
         key.SetValue("Enabled", enabled ? 1 : 0, RegistryValueKind.DWord);
     }
 
