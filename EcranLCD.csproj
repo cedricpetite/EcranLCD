@@ -39,4 +39,18 @@
     <EmbeddedResource Include="app-off.ico" LogicalName="EcranLCD.app-off.ico" />
   </ItemGroup>
 
+  <!-- Outil de capture des FPS (PresentMon, licence MIT). -->
+  <ItemGroup>
+    <Content Include="Tools\PresentMon.exe">
+      <Link>PresentMon.exe</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="Tools\PresentMon.LICENSE.txt">
+      <Link>PresentMon.LICENSE.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
 </Project>

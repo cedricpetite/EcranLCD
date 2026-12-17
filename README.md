@@ -1,6 +1,6 @@
 # EcranLCD
 
-> **Pilotez l'écran LCD de votre boîtier PC.** Une image en continu sur l'écran 360 × 960 du boîtier, des tableaux superposés (horloge, disques, réseau, système, températures, veille, matériel), une alarme de surchauffe et le pilotage de l'éclairage ARGB - le tout depuis la zone de notification.
+> **Pilotez l'écran LCD de votre boîtier PC.** Une image en continu sur l'écran 360 × 960 du boîtier, des tableaux superposés (horloge, disques, réseau, FPS du jeu, système, températures, veille, matériel), une alarme de surchauffe et le pilotage de l'éclairage ARGB - le tout depuis la zone de notification.
 
 [![plateforme](https://img.shields.io/badge/plateforme-Windows%2010%2F11-blue)](https://img.shields.io/badge/plateforme-Windows%2010%2F11-blue)
 [![langage](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)
@@ -38,10 +38,18 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Horloge** : heure courante, en grand.
 - **Disques** : lettre, nom, espace total / utilisé / libre pour chaque disque fixe ou amovible.
 - **Réseau** : débits montant et descendant instantanés, avec les courbes des 60 dernières secondes.
+- **FPS du jeu** : images par seconde du jeu au premier plan, avec la courbe des 60 dernières secondes (masqué par défaut).
 - **Système** : quatre courbes (CPU, RAM, disque, GPU) et les valeurs courantes.
 - **Températures** : CPU, GPU et SSD avec jauges colorées.
 - **Mise en veille** : délai restant avant extinction, cible et plage horaire.
 - **Matériel** : version de Windows, processeur (vitesse réelle), carte graphique (VRAM), mémoire.
+
+### 🎮 FPS du jeu
+
+- **Mesure automatique** des images par seconde du jeu au premier plan (fenêtre plein écran), avec un graphique sur 60 secondes.
+- Capture par **PresentMon** (ETW, aucune injection dans le jeu, compatible avec tous les GPU et anti-triches).
+- Le tableau est **masqué par défaut** ; une fois affiché, la première capture demande l'**élévation** (une demande UAC par session), ensuite silencieuse.
+- La capture tourne dans une copie élevée de l'application et transmet ses données par un canal local ; **rien n'est écrit sur le disque** et elle s'arrête avec l'application.
 
 ### 🎨 Thèmes
 
@@ -124,7 +132,7 @@ dotnet build -c Release
 dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o App
 ```
 
-Les DLL de `Lib/` (LibreHardwareMonitor et ses dépendances) sont copiées à côté de l'exécutable : elles doivent rester présentes dans le dossier de publication. Le binaire publié nécessite le **.NET 10 Desktop Runtime**.
+Les DLL de `Lib/` (LibreHardwareMonitor et ses dépendances) et `Tools/PresentMon.exe` (capture des FPS, licence MIT) sont copiés à côté de l'exécutable : ils doivent rester présents dans le dossier de publication. Le binaire publié nécessite le **.NET 10 Desktop Runtime**.
 
 Modes de diagnostic :
 
@@ -146,6 +154,8 @@ EcranLCD/
 ├── app.ico                 # icône de la zone de notification (allumée)
 ├── app-off.ico             # icône (éteinte)
 ├── Lib/                    # LibreHardwareMonitor et dépendances
+├── Tools/
+│   └── PresentMon.exe      # capture des FPS (Intel PresentMon, MIT)
 ├── docs/
 │   └── apercu.png          # capture pour ce README
 └── README.md
@@ -160,6 +170,7 @@ EcranLCD/
 - **Écran** : port série 9600 8N1 (DTR actif) ; `F0 A5 5A 0F` (numéro de série), `AA BB 64 CC DD` (mode affichage), puis JPEG en continu
 - **Capteurs** : LibreHardwareMonitor (PawnIO) pour températures, horloges CPU et mémoire GPU ; `IOCTL_DISK_PERFORMANCE` pour les disques ; `GetSystemTimes` / `GlobalMemoryStatusEx` pour CPU et RAM
 - **Éclairage** : SDK réseau d'OpenRGB (TCP, port 6742)
+- **FPS** : PresentMon (ETW) lancé par une copie élevée de l'application, CSV transmis par canal nommé local
 - **Persistance** : registre utilisateur, aucun fichier de configuration
 
 ---
@@ -177,6 +188,7 @@ Au démarrage, elle vérifie en plus que deux règles de pare-feu bloquant tout 
 - **L'écran reste noir** : vérifiez le câble USB de l'écran et qu'aucune autre application (ex. MARS GAMING) n'occupe le port série. Consultez `ecranlcd.log`.
 - **Pas de températures** : installez LibreHardwareMonitor / PawnIO ; sans droits administrateur, certaines lectures peuvent être indisponibles.
 - **RGB sans effet** : vérifiez qu'OpenRGB est installé et que son serveur SDK est actif (port 6742), puis relancez l'action.
+- **FPS absent** : le tableau « FPS du jeu » doit être coché dans « Tableaux affichés », le jeu doit être au premier plan en plein écran, et la demande d'élévation (UAC) doit être acceptée au premier lancement. Vérifiez que `PresentMon.exe` est présent à côté de l'exécutable.
 - **Démarrage automatique** : l'entrée est dans `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (valeur `EcranLCD`).
 
 ---

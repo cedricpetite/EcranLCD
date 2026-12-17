@@ -3,6 +3,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Globalization;
+using System.IO.Pipes;
 using System.IO.Ports;
 using System.Management;
 using System.Net.NetworkInformation;
@@ -138,7 +139,7 @@ internal static class Ui
         _panel = null!, _mutable = null!, _mutableAlt = null!;
     private static Pen _border = null!, _grid = null!, _flat = null!,
         _cpuPen = null!, _ramPen = null!, _diskPen = null!, _gpuPen = null!,
-        _downPen = null!, _upPen = null!;
+        _downPen = null!, _upPen = null!, _fpsPen = null!;
 
     internal static SolidBrush Header => Brush(ref _header, t => t.Header);
     internal static SolidBrush Primary => Brush(ref _primary, t => t.PrimaryText);
@@ -183,6 +184,7 @@ internal static class Ui
     internal static Pen GpuPen => ThemePen(ref _gpuPen, t => t.Gpu);
     internal static Pen DownPen => ThemePen(ref _downPen, t => t.Down);
     internal static Pen UpPen => ThemePen(ref _upPen, t => t.Up);
+    internal static Pen FpsPen => ThemePen(ref _fpsPen, t => t.Accent1);
 
     private static Pen ThemePen(ref Pen target, Func<Theme, Color> color)
     {
@@ -234,6 +236,7 @@ internal static class Ui
         _gpuPen?.Dispose();
         _downPen?.Dispose();
         _upPen?.Dispose();
+        _fpsPen?.Dispose();
 
         _header = new SolidBrush(t.Header);
         _primary = new SolidBrush(t.PrimaryText);
@@ -261,6 +264,7 @@ internal static class Ui
         _gpuPen = new Pen(t.Gpu, 2f) { LineJoin = LineJoin.Round };
         _downPen = new Pen(t.Down, 2f) { LineJoin = LineJoin.Round };
         _upPen = new Pen(t.Up, 2f) { LineJoin = LineJoin.Round };
+        _fpsPen = new Pen(t.Accent1, 2f) { LineJoin = LineJoin.Round };
     }
 }
 
@@ -382,6 +386,7 @@ internal static class Program
                         58 + 8 * Math.Cos(i / 11.0) + random.Next(-2, 3),
                         12 + 10 * Math.Sin(i / 4.0) + random.Next(-3, 4),
                         30 + 25 * Math.Sin(i / 6.0) + random.Next(-5, 6));
+                    FpsSampler.Push(60 + 60 * Math.Abs(Math.Sin(i / 9.0)) + random.Next(-5, 6));
                 }
             }
             else
@@ -505,6 +510,20 @@ internal static class Program
                 WriteLog("pare-feu : " + ex.Message);
                 return 1;
             }
+        }
+
+        // Copie élevée lancée pour la capture des FPS : démarre PresentMon et
+        // transmet son CSV par le canal nommé jusqu'à l'arrêt de l'application.
+        if (args.Contains("--fps-capture"))
+        {
+            int index = Array.IndexOf(args, "--fps-capture");
+            string pipeName = index + 1 < args.Length ? args[index + 1] : "";
+            int parentPid = index + 2 < args.Length
+                && int.TryParse(args[index + 2], NumberStyles.Integer, CultureInfo.InvariantCulture,
+                    out int parsed)
+                ? parsed
+                : 0;
+            return FpsCapture.Run(pipeName, parentPid);
         }
 
         using var mutex = new Mutex(true, @"Local\EcranLCD", out bool firstInstance);
@@ -677,6 +696,8 @@ internal static class Program
             DrawClockPanel(g, DateTime.Now, StackTop(g, driveCount));
         if (IsVisible(PanelKind.Network))
             DrawTrafficPanel(g, traffic, TrafficTop(g, driveCount));
+        if (IsVisible(PanelKind.Fps))
+            DrawFpsPanel(g, FpsTop(g, driveCount));
         if (IsVisible(PanelKind.System))
             DrawSystemPanel(g, system, SystemTop(g, driveCount));
         if (IsVisible(PanelKind.Temperature))
@@ -830,7 +851,8 @@ internal static class Program
         Temperature = 16,
         Sleep = 32,
         Hardware = 64,
-        All = Clock | Disks | Network | System | Temperature | Sleep | Hardware,
+        Fps = 128,
+        All = Clock | Disks | Network | System | Temperature | Sleep | Hardware | Fps,
     }
 
     [Flags]
@@ -850,7 +872,7 @@ internal static class Program
 
     private static readonly PanelKind[] PanelOrder =
     {
-        PanelKind.Clock, PanelKind.Disks, PanelKind.Network, PanelKind.System,
+        PanelKind.Clock, PanelKind.Disks, PanelKind.Network, PanelKind.Fps, PanelKind.System,
         PanelKind.Temperature, PanelKind.Sleep, PanelKind.Hardware,
     };
 
@@ -907,6 +929,7 @@ internal static class Program
         PanelKind.Clock => ClockPanelHeight(g),
         PanelKind.Disks => DiskPanelHeight(driveCount),
         PanelKind.Network => TrafficPanelHeight,
+        PanelKind.Fps => FpsPanelHeight,
         PanelKind.System => SystemPanelHeight(),
         PanelKind.Temperature => TemperaturePanelHeight,
         PanelKind.Sleep => SleepPanelHeight,
@@ -961,6 +984,9 @@ internal static class Program
     private static float TrafficTop(Graphics g, int driveCount) => PanelTopOf(g, driveCount, PanelKind.Network);
 
     internal const float TrafficPanelHeight = 108f;
+    internal const float FpsPanelHeight = 108f;
+
+    private static float FpsTop(Graphics g, int driveCount) => PanelTopOf(g, driveCount, PanelKind.Fps);
 
     private static float SystemTop(Graphics g, int driveCount) => PanelTopOf(g, driveCount, PanelKind.System);
 
@@ -1131,6 +1157,97 @@ internal static class Program
         // Échelle du graphique (valeur haute), dessinée au-dessus des courbes.
         g.DrawString(FormatRate(max), scaleFont, scaleBrush,
             new RectangleF(rightEdge - 90, graph.Top + 1, 90, 10), right);
+    }
+
+    // Panneau « FPS du jeu » : images par seconde du jeu au premier plan + courbe sur 60 s.
+    private static void DrawFpsPanel(Graphics g, float top)
+    {
+        const float graphLeft = 20f;
+        const float graphTopOffset = 36f;
+        const float graphWidth = 320f;
+        const float graphHeight = 62f;
+
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, FpsPanelHeight);
+        DrawPanelBackground(g, panel);
+
+        Font titleFont = Ui.Regular;
+        Font valueFont = Ui.Value12_5;
+        Font scaleFont = Ui.Scale;
+
+        SolidBrush headerBrush = Ui.Header;
+        SolidBrush scaleBrush = Ui.ScaleBrush;
+
+        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+        var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+
+        g.DrawString("FPS du jeu", titleFont, headerBrush, new RectangleF(20, top + 6, 80, 18), near);
+        g.DrawString(FpsSampler.GameName, scaleFont, scaleBrush,
+            new RectangleF(100, top + 6, 120, 18), near);
+
+        SolidBrush valueBrush = Ui.Mutable;
+        valueBrush.Color = Theme.Current.Accent1;
+        g.DrawString(FpsSampler.Now.ToString("0", CultureInfo.InvariantCulture) + " FPS",
+            valueFont, valueBrush, new RectangleF(232, top + 4, 110, 20), right);
+
+        var graph = new RectangleF(graphLeft, top + graphTopOffset, graphWidth, graphHeight);
+        float bottom = graph.Bottom;
+        float rightEdge = graph.Right;
+
+        // Échelle automatique : au moins 60 FPS pour garder une référence lisible.
+        double peak = 0;
+        int count = FpsSampler.Count;
+        for (int i = 0; i < count; i++)
+            peak = Math.Max(peak, FpsSampler.At(i));
+        double max = NiceCeiling(Math.Max(peak, 60));
+
+        Pen grid = Ui.GridPen;
+        {
+            for (int line = 1; line <= 2; line++)
+            {
+                float y = bottom - graphHeight * line / 3f;
+                g.DrawLine(grid, graphLeft, y, rightEdge, y);
+            }
+            g.DrawLine(grid, graphLeft, bottom, rightEdge, bottom);
+        }
+
+        if (count > 1)
+            DrawFpsArea(g, count, graph, max);
+        else
+            g.DrawLine(Ui.FlatPen, graphLeft, bottom - 1, rightEdge, bottom - 1);
+
+        g.DrawString(max.ToString("0", CultureInfo.InvariantCulture) + " FPS", scaleFont, scaleBrush,
+            new RectangleF(rightEdge - 90, graph.Top + 1, 90, 10), right);
+    }
+
+    // Remplit l'aire sous la courbe des FPS puis trace la courbe.
+    private static void DrawFpsArea(Graphics g, int count, RectangleF graph, double max)
+    {
+        var points = new PointF[count];
+        float step = (graph.Width - 1f) / (count - 1);
+        for (int i = 0; i < count; i++)
+        {
+            double v = FpsSampler.At(i);
+            float x = graph.Left + i * step;
+            float y = graph.Bottom - (float)(v / max * (graph.Height - 2));
+            points[i] = new PointF(x, Math.Min(y, graph.Bottom - 1f));
+        }
+
+        Color color = Theme.Current.Accent1;
+        using (var area = new GraphicsPath())
+        {
+            area.AddLines(points);
+            area.AddLine(points[count - 1].X, graph.Bottom, points[0].X, graph.Bottom);
+            area.CloseFigure();
+
+            using var gradient = new LinearGradientBrush(
+                new RectangleF(graph.Left, graph.Top, graph.Width, graph.Height),
+                Color.FromArgb(90, color),
+                Color.FromArgb(0, color),
+                LinearGradientMode.Vertical);
+            g.FillPath(gradient, area);
+        }
+
+        g.DrawLines(Ui.FpsPen, points);
     }
 
     // Panneau « Système » : CPU, mémoire et activité disque sur un même graphique 0-100 %.
@@ -1693,7 +1810,7 @@ internal static class Program
     {
         using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
         if (key?.GetValue("VisiblePanels") is not string value)
-            return PanelKind.All;
+            return PanelKind.All & ~PanelKind.Fps; // le tableau FPS est masqué par défaut
 
         PanelKind panels = PanelKind.None;
         foreach (string name in value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -2251,6 +2368,25 @@ internal static class NativeMethods
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool CloseHandle(IntPtr handle);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct WindowRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    internal static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    internal static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetWindowRect(IntPtr window, out WindowRect rect);
 }
 
 // Règles de pare-feu bloquant tout trafic entrant et sortant de l'application.
@@ -2976,6 +3112,328 @@ internal sealed class TrafficSampler
     {
         int i = _history.Index(index);
         return (_down[i], _up[i]);
+    }
+}
+
+// Capture des FPS du jeu au premier plan : PresentMon (ETW) tourne dans une copie
+// élevée de l'application et transmet son CSV par un canal nommé (rien sur disque).
+internal static class FpsSampler
+{
+    private const int RetryMinutes = 10;
+    private const int PipeConnectTimeoutMs = 90_000;
+
+    private static readonly TimeHistory History = new();
+    private static readonly double[] Values = new double[TimeHistory.Capacity];
+    private static readonly Dictionary<int, int> Frames = new();
+    private static readonly object Gate = new();
+
+    // Applications plein écran qui ne sont pas des jeux.
+    private static readonly string[] Ignored =
+    {
+        "explorer", "dwm", "LockApp", "ShellExperienceHost", "StartMenuExperienceHost",
+        "SearchHost", "TextInputHost", "ApplicationFrameHost",
+        "chrome", "msedge", "firefox", "opera", "brave", "vlc", "mpv", "potplayermini64",
+    };
+
+    private static double _now;
+    private static string _gameName = "";
+    private static bool _captureStarted;
+    private static DateTime _retryAfter = DateTime.MinValue;
+    private static string? _error;
+    private static int _pidIndex = -1;
+
+    internal static double Now => _now;
+    internal static string GameName => _gameName;
+    internal static int Count => History.Count;
+
+    internal static double At(int index) => Values[History.Index(index)];
+
+    // Erreur à signaler une seule fois à l'utilisateur (null si rien à dire).
+    internal static string? ConsumeError()
+    {
+        string? error = _error;
+        _error = null;
+        return error;
+    }
+
+    // Appelé une fois par seconde : détecte un jeu plein écran, démarre la capture
+    // si besoin et complète l'historique.
+    internal static void Sample()
+    {
+        (int pid, string name) = DetectGame();
+        if (pid != 0)
+            _gameName = name;
+
+        if (!_captureStarted && pid != 0 && DateTime.Now >= _retryAfter)
+            StartCapture();
+
+        int frames;
+        lock (Gate)
+        {
+            Frames.TryGetValue(pid, out frames);
+            Frames.Clear();
+        }
+
+        Push(Math.Min(frames, 1000));
+    }
+
+    internal static void Push(double value)
+    {
+        _now = Math.Max(0, value);
+        int index = History.Add(Environment.TickCount64);
+        Values[index] = _now;
+    }
+
+    // Jeu au premier plan : fenêtre couvrant tout l'écran, hors applications connues.
+    private static (int Pid, string Name) DetectGame()
+    {
+        IntPtr window = NativeMethods.GetForegroundWindow();
+        if (window == IntPtr.Zero)
+            return (0, "");
+
+        NativeMethods.GetWindowThreadProcessId(window, out uint pid);
+        if (pid == 0 || pid == (uint)Environment.ProcessId)
+            return (0, "");
+
+        if (!NativeMethods.GetWindowRect(window, out NativeMethods.WindowRect rect))
+            return (0, "");
+
+        Rectangle screen = Screen.FromHandle(window).Bounds;
+        if (rect.Left > screen.Left || rect.Top > screen.Top
+            || rect.Right < screen.Right || rect.Bottom < screen.Bottom)
+            return (0, "");
+
+        string name;
+        try
+        {
+            name = Process.GetProcessById((int)pid).ProcessName;
+        }
+        catch
+        {
+            return (0, "");
+        }
+
+        if (Ignored.Contains(name, StringComparer.OrdinalIgnoreCase))
+            return (0, "");
+        return ((int)pid, name);
+    }
+
+    // Demande l'élévation (une seule fois) puis lit le canal nommé dans un thread.
+    private static void StartCapture()
+    {
+        string? exe = Environment.ProcessPath;
+        if (exe is null)
+            return;
+
+        string pipeName = "EcranLCD-fps-" + Environment.ProcessId;
+        NamedPipeServerStream pipe;
+        try
+        {
+            pipe = new NamedPipeServerStream(pipeName, PipeDirection.In, 1,
+                PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        }
+        catch (Exception ex)
+        {
+            _error = "FPS : " + ex.Message;
+            return;
+        }
+
+        try
+        {
+            var info = new ProcessStartInfo(exe,
+                "--fps-capture " + pipeName + " " + Environment.ProcessId)
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+            };
+            using Process? child = Process.Start(info);
+        }
+        catch (Exception ex)
+        {
+            pipe.Dispose();
+            _retryAfter = DateTime.Now.AddMinutes(RetryMinutes);
+            _error = ex is System.ComponentModel.Win32Exception { NativeErrorCode: 1223 }
+                ? "FPS : autorisation administrateur refusée."
+                : "FPS : " + ex.Message;
+            return;
+        }
+
+        _captureStarted = true;
+        var thread = new Thread(() => ReadPipe(pipe))
+        {
+            IsBackground = true,
+            Name = "EcranLCD-fps",
+        };
+        thread.Start();
+    }
+
+    // Lit le CSV transmis par la copie élevée jusqu'à la fermeture du canal.
+    private static void ReadPipe(NamedPipeServerStream pipe)
+    {
+        try
+        {
+            Task wait = pipe.WaitForConnectionAsync();
+            if (!wait.Wait(PipeConnectTimeoutMs))
+            {
+                pipe.Dispose();
+                _error = "FPS : la capture n'a pas démarré.";
+                return;
+            }
+
+            using var reader = new StreamReader(pipe, Encoding.UTF8);
+            string? line;
+            while ((line = reader.ReadLine()) is not null)
+            {
+                if (line.StartsWith("ERROR ", StringComparison.Ordinal))
+                {
+                    _error = "FPS : " + line["ERROR ".Length..];
+                    continue;
+                }
+                CountFrame(line);
+            }
+        }
+        catch
+        {
+            // capture arrêtée
+        }
+        finally
+        {
+            pipe.Dispose();
+            _captureStarted = false;
+            _retryAfter = DateTime.Now.AddMinutes(RetryMinutes);
+        }
+    }
+
+    // Une ligne CSV = une image présentée ; on compte les images par processus.
+    private static void CountFrame(string line)
+    {
+        if (_pidIndex < 0)
+        {
+            if (!line.StartsWith("Application,", StringComparison.Ordinal))
+                return;
+            string[] header = line.Split(',');
+            for (int i = 0; i < header.Length; i++)
+            {
+                if (header[i] == "ProcessID")
+                {
+                    _pidIndex = i;
+                    return;
+                }
+            }
+            return;
+        }
+
+        string[] fields = line.Split(',');
+        if (fields.Length <= _pidIndex
+            || !int.TryParse(fields[_pidIndex], NumberStyles.Integer, CultureInfo.InvariantCulture,
+                out int pid))
+            return;
+
+        lock (Gate)
+            Frames[pid] = Frames.TryGetValue(pid, out int count) ? count + 1 : 1;
+    }
+}
+
+// Copie élevée de l'application : lance PresentMon et recopie son CSV dans le canal
+// nommé fourni par l'instance principale, jusqu'à ce que celle-ci se termine.
+internal static class FpsCapture
+{
+    internal static int Run(string pipeName, int parentPid)
+    {
+        if (pipeName.Length == 0)
+            return 1;
+
+        using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.Out);
+        try
+        {
+            pipe.Connect(30_000);
+        }
+        catch
+        {
+            return 1;
+        }
+
+        using var writer = new StreamWriter(pipe, new UTF8Encoding(false)) { AutoFlush = true };
+        string presentMon = Path.Combine(AppContext.BaseDirectory, "PresentMon.exe");
+        if (!File.Exists(presentMon))
+        {
+            writer.WriteLine("ERROR PresentMon.exe est absent de l'application.");
+            return 1;
+        }
+
+        using var process = new Process
+        {
+            StartInfo = new ProcessStartInfo(presentMon,
+                "--session_name EcranLCD --stop_existing_session --output_stdout --no_console_stats")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                CreateNoWindow = true,
+            },
+        };
+        try
+        {
+            process.Start();
+        }
+        catch (Exception ex)
+        {
+            writer.WriteLine("ERROR " + ex.Message);
+            return 1;
+        }
+
+        var reader = new Thread(() =>
+        {
+            try
+            {
+                string? line;
+                while ((line = process.StandardOutput.ReadLine()) is not null)
+                    writer.WriteLine(line);
+            }
+            catch
+            {
+                // canal fermé : on arrête PresentMon
+            }
+            try
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            catch
+            {
+                // déjà terminé
+            }
+        })
+        { IsBackground = true };
+        reader.Start();
+
+        if (parentPid > 0)
+        {
+            try
+            {
+                using Process parent = Process.GetProcessById(parentPid);
+                while (!parent.WaitForExit(500) && !process.HasExited)
+                {
+                }
+            }
+            catch
+            {
+                // processus appelant déjà terminé
+            }
+        }
+        else
+        {
+            process.WaitForExit();
+        }
+
+        try
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+        }
+        catch
+        {
+            // déjà terminé
+        }
+        return 0;
     }
 }
 
@@ -5165,13 +5623,13 @@ internal sealed class TrayContext : ApplicationContext
     }
 
     private static readonly string[] PanelLabels =
-        { "Horloge", "Disques", "Réseau", "Système", "Températures", "Mise en veille", "Matériel" };
+        { "Horloge", "Disques", "Réseau", "FPS du jeu", "Système", "Températures", "Mise en veille", "Matériel" };
 
     private static readonly Program.PanelKind[] PanelKinds =
     {
         Program.PanelKind.Clock, Program.PanelKind.Disks, Program.PanelKind.Network,
-        Program.PanelKind.System, Program.PanelKind.Temperature, Program.PanelKind.Sleep,
-        Program.PanelKind.Hardware,
+        Program.PanelKind.Fps, Program.PanelKind.System, Program.PanelKind.Temperature,
+        Program.PanelKind.Sleep, Program.PanelKind.Hardware,
     };
 
     private void AddPanelsSubMenu(ContextMenuStrip menu)
@@ -5619,6 +6077,11 @@ internal sealed class TrayContext : ApplicationContext
         {
             _monitorOff = false;
         }
+
+        // FPS du jeu au premier plan (démarre la capture au premier jeu plein écran).
+        FpsSampler.Sample();
+        if (FpsSampler.ConsumeError() is string fpsError)
+            ShowBalloon(fpsError, ToolTipIcon.Warning);
     }
 
     private ThermalInfo.OverheatInfo? _lastOverheat;
