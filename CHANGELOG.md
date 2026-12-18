@@ -7,6 +7,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Ajouté
 
+- **Inversion rouge/vert par zone ARGB** : la fenêtre « Zones ARGB… » liste les zones de chaque appareil (PCH, PCB, en-têtes adressables…) ; les zones cochées reçoivent rouge et vert inversés à chaque application de couleur, avec un bouton « Tester en rouge » pour vérifier immédiatement sur le boîtier. Réglage mémorisé (`ArgbSwapZones`), utile quand seules certaines zones d'une carte mère ont les canaux permutés.
 - **Aperçu en direct** de l'écran LCD dans la fenêtre de disposition : la trame réellement rendue (valeurs FPS, CPU, températures, mode performance compris) est affichée en miniature et rafraîchie en continu.
 - **Tests automatisés** (xUnit, `Tests/`) couvrant le cadrage d'image (lecture, bornage, refus des valeurs invalides), le protocole OpenRGB (lecture binaire, textes, couleurs), l'historique glissant, la mémorisation des modes ARGB, les thèmes et le formatage des tailles.
 - **Nouveau tableau « Processus »** : les trois applications les plus gourmandes en CPU, avec pourcentage CPU et mémoire (relevé une fois par seconde).

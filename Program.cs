@@ -420,6 +420,8 @@ internal static class Program
                 foreach (RgbDevice device in devices)
                 {
                     report.AppendLine($"#{device.Index} {device.Name} [{device.Vendor}] type={device.Type} LED={device.Colors.Count} mode actif={device.ActiveMode}");
+                    foreach (RgbZone zone in device.Zones)
+                        report.AppendLine($"  zone {zone.Name} : LED {zone.LedMin}..{zone.LedMin + zone.LedCount - 1}");
                     report.AppendLine("  couleurs : " + string.Join(" ", device.Colors.Take(24).Select(c => c.ToString())));
                     foreach (RgbMode mode in device.Modes)
                     {
@@ -2029,6 +2031,26 @@ internal static class Program
     {
         using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
         key.SetValue("ArgbSwapRedGreen", swap ? 1 : 0, RegistryValueKind.DWord);
+    }
+
+    // Zones dont les canaux rouge et vert sont inversés : entrées « appareil|zone ».
+    internal static HashSet<string> LoadArgbSwapZones()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        var zones = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (key?.GetValue("ArgbSwapZones") is string text)
+        {
+            foreach (string entry in text.Split(';',
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                zones.Add(entry);
+        }
+        return zones;
+    }
+
+    internal static void SaveArgbSwapZones(IEnumerable<string> zones)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("ArgbSwapZones", string.Join(";", zones), RegistryValueKind.String);
     }
 
     // Alarme de surchauffe : activée ou non, et seuil de déclenchement (60-100 °C).
@@ -4578,7 +4600,16 @@ internal sealed class RgbDevice
     public string Vendor = "";
     public int ActiveMode;
     public List<RgbMode> Modes = new();
+    public List<RgbZone> Zones = new();
     public List<RgbColor> Colors = new();
+}
+
+// Zone d'un appareil (ex. « JRA1 », « PCH », « arrière de carte ») : plage de LED.
+internal sealed class RgbZone
+{
+    public string Name = "";
+    public int LedMin;
+    public int LedCount;
 }
 
 // Lecture des blocs binaires du protocole OpenRGB (petit-boutiste).
@@ -4816,7 +4847,7 @@ internal sealed class OpenRgbClient : IDisposable
 
         int zoneCount = reader.UInt16();
         for (int i = 0; i < zoneCount; i++)
-            ReadZone(reader);
+            device.Zones.Add(ReadZone(reader));
 
         int ledCount = reader.UInt16();
         for (int i = 0; i < ledCount; i++)
@@ -4854,13 +4885,13 @@ internal sealed class OpenRgbClient : IDisposable
         return mode;
     }
 
-    private static void ReadZone(OpenRgbReader reader)
+    private static RgbZone ReadZone(OpenRgbReader reader)
     {
-        reader.Text(); // nom
+        var zone = new RgbZone { Name = reader.Text() };
         reader.Int32(); // type
-        reader.UInt32(); // LED min
+        zone.LedMin = (int)reader.UInt32();
         reader.UInt32(); // LED max
-        reader.UInt32(); // nombre de LED
+        zone.LedCount = (int)reader.UInt32();
         int matrixSize = reader.UInt16();
         if (matrixSize > 0)
         {
@@ -4878,6 +4909,7 @@ internal sealed class OpenRgbClient : IDisposable
             reader.UInt32(); // première LED
             reader.UInt32(); // nombre de LED
         }
+        return zone;
     }
 
     // Change l'appareil en mode « pilotage direct » s'il en propose un.
@@ -5131,7 +5163,10 @@ internal static class ArgbLighting
 
     // Applique une couleur unie à tous les appareils pilotés par OpenRGB.
     // L'instantané d'extinction devient caduc : la couleur choisie fait foi.
-    public static string SetColor(Color color)
+    public static string SetColor(Color color) => SetColor(color, Program.LoadArgbSwapZones());
+
+    // Version utilisée aussi par la calibration : zones inversées fournies sans enregistrer.
+    internal static string SetColor(Color color, ISet<string> swapZones)
     {
         EnsureRunning();
         using var client = new OpenRgbClient();
@@ -5150,7 +5185,7 @@ internal static class ArgbLighting
             RgbColor deviceColor = swap && device.Type == 0
                 ? new RgbColor(color.G, color.R, color.B)
                 : wanted;
-            if (!ApplyColor(client, device, deviceColor))
+            if (!ApplyColor(client, device, deviceColor, swapZones))
                 continue;
             controlled++;
             if (names.Count < 3)
@@ -5163,6 +5198,14 @@ internal static class ArgbLighting
         DiscardSnapshot();
         string suffix = names.Count > 0 ? " (" + string.Join(", ", names) + ")" : "";
         return controlled + " appareil(s) sur " + devices.Count + suffix;
+    }
+
+    // Appareils vus par OpenRGB (pour la calibration des zones).
+    internal static List<RgbDevice> ReadDevices()
+    {
+        EnsureRunning();
+        using var client = new OpenRgbClient();
+        return WaitDevices(client);
     }
 
     // Supprime l'état mémorisé avant extinction (la couleur actuelle le remplace).
@@ -5178,7 +5221,8 @@ internal static class ArgbLighting
         }
     }
 
-    private static bool ApplyColor(OpenRgbClient client, RgbDevice device, RgbColor color)
+    private static bool ApplyColor(OpenRgbClient client, RgbDevice device, RgbColor color,
+        ISet<string> swapZones)
     {
         RgbDevice fresh;
         try
@@ -5201,7 +5245,12 @@ internal static class ArgbLighting
         bool applied = false;
         if (active.PerLed && fresh.Colors.Count > 0)
         {
-            client.UpdateLeds(device.Index, Enumerable.Repeat(color, fresh.Colors.Count).ToArray());
+            // Zones calibrées : leurs LED reçoivent les canaux rouge et vert inversés.
+            bool[] swap = ZoneSwapMask(fresh, swapZones);
+            var colors = new RgbColor[fresh.Colors.Count];
+            for (int i = 0; i < colors.Length; i++)
+                colors[i] = swap[i] ? new RgbColor(color.G, color.R, color.B) : color;
+            client.UpdateLeds(device.Index, colors);
             applied = true;
         }
         else if (active.ModeSpecific && active.Colors.Count > 0)
@@ -5221,6 +5270,24 @@ internal static class ArgbLighting
         }
 
         return applied;
+    }
+
+    // LED à inverser pour cet appareil : celles des zones cochées (« appareil|zone »).
+    private static bool[] ZoneSwapMask(RgbDevice device, ISet<string> zones)
+    {
+        var mask = new bool[device.Colors.Count];
+        if (zones.Count == 0)
+            return mask;
+
+        foreach (RgbZone zone in device.Zones)
+        {
+            if (!zones.Contains(device.Name + "|" + zone.Name))
+                continue;
+            int end = Math.Min(mask.Length, zone.LedMin + zone.LedCount);
+            for (int i = Math.Max(0, zone.LedMin); i < end; i++)
+                mask[i] = true;
+        }
+        return mask;
     }
 
     // Laisse à OpenRGB le temps de détecter les appareils juste après son démarrage.
@@ -6010,6 +6077,7 @@ internal sealed class TrayContext : ApplicationContext
         argbMenu.DropDownItems.Add(_argbAutoItem);
         argbMenu.DropDownItems.Add(new ToolStripSeparator());
         AddArgbColorSubMenu(argbMenu);
+        argbMenu.DropDownItems.Add(new ToolStripMenuItem("Zones ARGB…", null, (_, _) => ConfigureArgbZones()));
         argbMenu.DropDownItems.Add(new ToolStripMenuItem("Ouvrir OpenRGB", null, (_, _) => OpenOpenRgb()));
         menu.Items.Add(argbMenu);
         UpdateArgbChecks();
@@ -6400,6 +6468,22 @@ internal sealed class TrayContext : ApplicationContext
                 Thread.Sleep(15000);
             }
         });
+    }
+
+    // Calibration des zones dont les canaux rouge et vert sont inversés.
+    private void ConfigureArgbZones()
+    {
+        using var form = new ArgbZonesForm();
+        if (form.ShowDialog() != DialogResult.OK)
+            return;
+
+        Program.SaveArgbSwapZones(form.SelectedZones);
+        if (Program.LoadArgbColor() is int packed)
+        {
+            var color = Color.FromArgb((packed >> 16) & 0xFF, (packed >> 8) & 0xFF, packed & 0xFF);
+            ApplyArgbColor(color);
+        }
+        ShowBalloon("Zones ARGB enregistrées.", ToolTipIcon.Info);
     }
 
     private void OpenOpenRgb()
@@ -7750,5 +7834,134 @@ internal sealed class LivePreview : Control
             _frame?.Dispose();
         }
         base.Dispose(disposing);
+    }
+}
+
+// Choix des zones dont les canaux rouge et vert sont inversés, avec essai immédiat
+// en rouge pour repérer visuellement les zones concernées sur le boîtier.
+internal sealed class ArgbZonesForm : Form
+{
+    private readonly List<(string Key, CheckBox Box)> _boxes = new();
+
+    public ArgbZonesForm()
+    {
+        Text = "Zones ARGB";
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        AutoScaleMode = AutoScaleMode.None;
+        BackColor = Color.FromArgb(24, 24, 28);
+        ForeColor = Color.FromArgb(220, 220, 228);
+        ClientSize = new Size(420, 560);
+
+        var hint = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 42,
+            Padding = new Padding(10, 8, 10, 0),
+            Text = "Cochez les zones qui affichent le rouge et le vert inversés, "
+                + "puis « Tester en rouge » pour vérifier sur le boîtier.",
+            ForeColor = Color.FromArgb(170, 170, 180),
+            Font = new Font("Segoe UI", 8.5f),
+        };
+
+        var list = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            AutoScroll = true,
+            Padding = new Padding(10, 6, 10, 6),
+            BackColor = Color.FromArgb(16, 16, 20),
+        };
+
+        HashSet<string> saved = Program.LoadArgbSwapZones();
+        try
+        {
+            foreach (RgbDevice device in ArgbLighting.ReadDevices())
+            {
+                if (device.Zones.Count == 0)
+                    continue;
+                list.Controls.Add(new Label
+                {
+                    Text = device.Name,
+                    AutoSize = true,
+                    ForeColor = Color.FromArgb(251, 191, 36),
+                    Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                    Margin = new Padding(0, 6, 0, 2),
+                });
+                foreach (RgbZone zone in device.Zones)
+                {
+                    string key = device.Name + "|" + zone.Name;
+                    var box = new CheckBox
+                    {
+                        Text = zone.Name + " (" + zone.LedCount + " LED)",
+                        Checked = saved.Contains(key),
+                        AutoSize = true,
+                        ForeColor = Color.FromArgb(220, 220, 228),
+                        Margin = new Padding(12, 1, 0, 1),
+                    };
+                    list.Controls.Add(box);
+                    _boxes.Add((key, box));
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            list.Controls.Add(new Label
+            {
+                Text = "Impossible de lire OpenRGB : " + ex.Message,
+                AutoSize = true,
+                ForeColor = Color.FromArgb(239, 68, 68),
+            });
+        }
+
+        var test = Ui.DialogButton("Tester en rouge", DialogResult.None, new Size(130, 30));
+        test.Click += (_, _) => TestRed();
+        var validate = Ui.DialogButton("Valider", DialogResult.OK, new Size(90, 30));
+        var cancel = Ui.DialogButton("Annuler", DialogResult.Cancel, new Size(90, 30));
+
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 44,
+            FlowDirection = FlowDirection.RightToLeft,
+            Padding = new Padding(8, 7, 8, 7),
+            BackColor = Color.FromArgb(32, 32, 38),
+        };
+        buttons.Controls.Add(validate);
+        buttons.Controls.Add(cancel);
+        buttons.Controls.Add(test);
+
+        AcceptButton = validate;
+        CancelButton = cancel;
+        Controls.Add(list);
+        Controls.Add(hint);
+        Controls.Add(buttons);
+    }
+
+    public IEnumerable<string> SelectedZones =>
+        _boxes.Where(entry => entry.Box.Checked).Select(entry => entry.Key);
+
+    // Applique du rouge avec les zones cochées, pour voir le résultat sur le boîtier.
+    private void TestRed()
+    {
+        Cursor = Cursors.WaitCursor;
+        try
+        {
+            ArgbLighting.SetColor(Color.Red,
+                new HashSet<string>(SelectedZones, StringComparer.OrdinalIgnoreCase));
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Impossible d'appliquer la couleur :\n" + ex.Message, "EcranLCD",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            Cursor = Cursors.Default;
+        }
     }
 }

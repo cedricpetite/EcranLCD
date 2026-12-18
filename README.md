@@ -80,6 +80,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **RGB ON / RGB OFF / RGB AUTO** depuis le menu.
 - **Couleur** : palette prête à l'emploi (rouge, orange, ambre, vert, cyan, bleu, violet, rose, blanc) ou sélecteur complet, appliquée à tous les appareils. La dernière couleur choisie est réappliquée au démarrage et au rallumage (l'option « Ne plus imposer de couleur » rend la main à OpenRGB).
 - **Inverser rouge et vert (carte mère)** : compense les cartes mères dont deux canaux sont permutés (constaté sur certaines ASRock), sans toucher aux autres appareils.
+- **Zones ARGB…** : fenêtre de calibration listant les zones de chaque appareil (PCH, PCB, en-têtes adressables…) - cochez celles qui affichent rouge et vert inversés, « Tester en rouge » applique le résultat immédiatement pour vérifier sur le boîtier, puis Valider l'enregistre. Chaque zone est ensuite inversée individuellement à chaque application de couleur.
 - L'état d'origine est sauvegardé avant extinction et restauré au rallumage.
 - **AUTO** : extinction de 21 h à 7 h, rallumage le reste du temps.
 - Pilotage via le serveur SDK d'OpenRGB (port 6742), démarré au besoin.
@@ -130,6 +131,7 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | `MonitorSleepMinutes`, `SleepTarget`, `SleepWindow` | Délai, cible et plage de veille |
 | `AlarmEnabled`, `AlarmCpu`, `AlarmGpu`, `AlarmSsd` | Alarme de surchauffe |
 | `ArgbMode`, `ArgbOff`, `ArgbColor` | État de l'éclairage et dernière couleur choisie |
+| `ArgbSwapRedGreen`, `ArgbSwapZones` | Correction des canaux rouge/vert (global, puis par zone) |
 | `Enabled` | Écran LCD allumé / éteint |
 
 Le fichier `%LOCALAPPDATA%\EcranLCD\ecranlcd.log` ne contient que les erreurs, et l'éventuel instantané ARGB vit dans `%LOCALAPPDATA%\EcranLCD\argb-snapshot.json`.
