@@ -7281,6 +7281,8 @@ internal sealed class LayoutEditor : Control
         _enabled.Aggregate(Program.PanelKind.None, (set, kind) => set | kind);
 
     // Alignement de la pile dans l'aperçu (mis à jour par la fenêtre).
+    [System.ComponentModel.DesignerSerializationVisibility(
+        System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal Program.PanelAlignment Alignment { get; set; } = Program.Alignment;
 
     // Vrai si la disposition tient dans l'écran (horloge élastique comprise).
