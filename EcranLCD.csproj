@@ -25,6 +25,19 @@
     </Reference>
   </ItemGroup>
 
+  <!-- Le projet de tests a son propre fichier projet : il est exclu de la compilation. -->
+  <ItemGroup>
+    <Compile Remove="Tests\**" />
+    <EmbeddedResource Remove="Tests\**" />
+    <Content Remove="Tests\**" />
+    <None Remove="Tests\**" />
+  </ItemGroup>
+
+  <!-- Les tests (Tests/) accèdent aux types internes. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="EcranLCD.Tests" />
+  </ItemGroup>
+
   <!-- Dépendances de LibreHardwareMonitor, copiées à côté de l'exécutable. -->
   <ItemGroup>
     <Content Include="Lib\*.dll">

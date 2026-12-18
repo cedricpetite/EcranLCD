@@ -145,6 +145,12 @@ dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile
 
 Les DLL de `Lib/` (LibreHardwareMonitor et ses dépendances) et `Tools/PresentMon.exe` (capture des FPS, licence MIT) sont copiés à côté de l'exécutable : ils doivent rester présents dans le dossier de publication. Le binaire publié nécessite le **.NET 10 Desktop Runtime**.
 
+Tests (xUnit) :
+
+```
+dotnet test Tests\EcranLCD.Tests.csproj
+```
+
 Modes de diagnostic :
 
 ```
@@ -168,6 +174,7 @@ EcranLCD/
 ├── Tools/
 │   ├── PresentMon.exe      # capture des FPS (Intel PresentMon, MIT)
 │   └── PresentMon.LICENSE.txt
+├── Tests/                  # tests automatisés (xUnit)
 ├── docs/
 │   └── apercu.png          # capture pour ce README
 ├── CHANGELOG.md            # journal des versions
