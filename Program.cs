@@ -3457,7 +3457,10 @@ internal static class FpsSampler
     private static readonly TimeHistory History = new();
     private static readonly double[] Values = new double[TimeHistory.Capacity];
     private static readonly Dictionary<int, int> Frames = new();
-    private static readonly Queue<long> FrameStamps = new();
+    // Temps de frame récents (ms) du jeu observé : fenêtre glissante d'une seconde.
+    private static readonly Queue<double> RecentFrameTimes = new();
+    private static double _recentFrameSum;
+    private static long _lastFrameStamp;
     private static readonly object Gate = new();
 
     // Applications plein écran qui ne sont pas des jeux.
@@ -3562,15 +3565,20 @@ internal static class FpsSampler
             Push(fps);
     }
 
-    // Images reçues pour le jeu observé pendant la dernière seconde.
+    // Images reçues pour le jeu observé pendant la dernière seconde, d'après les
+    // horodatages de présentation (et non l'arrivée des lignes, livrées par paquets).
     private static double SlidingFps()
     {
         lock (Gate)
         {
-            long now = Environment.TickCount64;
-            while (FrameStamps.Count > 0 && now - FrameStamps.Peek() > 1000)
-                FrameStamps.Dequeue();
-            return FrameStamps.Count;
+            if (RecentFrameTimes.Count == 0 || Environment.TickCount64 - _lastFrameStamp > 2000)
+            {
+                // Jeu en pause ou terminé : on repart de zéro au prochain rendu.
+                RecentFrameTimes.Clear();
+                _recentFrameSum = 0;
+                return 0;
+            }
+            return RecentFrameTimes.Count * 1000.0 / _recentFrameSum;
         }
     }
 
@@ -3595,7 +3603,8 @@ internal static class FpsSampler
             Array.Clear(FrameTimes);
             _frameTotal = 0;
             _frameTimeSum = 0;
-            FrameStamps.Clear();
+            RecentFrameTimes.Clear();
+            _recentFrameSum = 0;
         }
         _retryAfter = DateTime.MinValue; // nouveau jeu : nouvelle tentative immédiate
         _gameActive = true;
@@ -3857,19 +3866,19 @@ internal static class FpsSampler
         lock (Gate)
         {
             Frames[pid] = Frames.TryGetValue(pid, out int count) ? count + 1 : 1;
-            if (pid == _watchPid)
-            {
-                // Horodatages bornés à la dernière seconde (au pire 1000 images).
-                FrameStamps.Enqueue(Environment.TickCount64);
-                while (FrameStamps.Count > 1000)
-                    FrameStamps.Dequeue();
-            }
             if (pid == _watchPid && ms > 0)
             {
                 int bucket = Math.Clamp((int)Math.Round(ms), 1, MaxFrameTimeMs);
                 FrameTimes[bucket]++;
                 _frameTotal++;
                 _frameTimeSum += ms;
+
+                // FPS glissant : somme des temps de frame des ~1000 dernières ms.
+                RecentFrameTimes.Enqueue(ms);
+                _recentFrameSum += ms;
+                while (_recentFrameSum > 1000 && RecentFrameTimes.Count > 0)
+                    _recentFrameSum -= RecentFrameTimes.Dequeue();
+                _lastFrameStamp = Environment.TickCount64;
             }
         }
     }
