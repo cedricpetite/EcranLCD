@@ -34,7 +34,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Alignement des tableaux** en haut ou en bas de l'écran.
 - **Tableaux activables individuellement** : chacun peut être masqué sans toucher aux autres.
 - **Remplissage automatique** : si la pile n'occupe pas toute la hauteur, les tableaux à graphique (Réseau, FPS, Système) s'étirent pour occuper 100 % de l'écran ; l'horloge se réduit au contraire si tout ne tient pas.
-- **Disposition visuelle** : une fenêtre réunit la liste de tous les tableaux (cases à cocher), un aperçu de l'écran LCD à l'échelle - qui ne montre que les tableaux cochés, déplaçables par glisser - et un aperçu en direct de la trame réellement affichée. La validation est refusée si la pile dépasse l'écran.
+- **Disposition visuelle** : une fenêtre réunit la liste de tous les tableaux (cases à cocher), un aperçu de l'écran LCD à l'échelle - qui ne montre que les tableaux cochés, déplaçables par glisser -, un aperçu en direct de la trame réellement affichée, ainsi que l'alignement des tableaux et la fréquence de rafraîchissement. La validation est refusée si la pile dépasse l'écran.
 - **Horloge élastique** : elle se réduit automatiquement (police comprise) pour que tous les autres tableaux visibles tiennent entièrement dans l'écran.
 - **Extinction de l'écran** d'un clic (l'image noire remplace l'affichage).
 

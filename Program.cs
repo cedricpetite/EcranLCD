@@ -3878,14 +3878,6 @@ internal static class FpsSampler
         return ((int)pid, name);
     }
 
-    // Démarre la capture sur demande explicite (menu) : la demande d'élévation a
-    // alors lieu tout de suite, en dehors du lancement d'un jeu.
-    internal static void RequestCapture()
-    {
-        if (!_captureStarted)
-            StartCapture();
-    }
-
     // Arrête la capture (tableau désactivé) : le canal se ferme et le helper coupe PresentMon.
     internal static void StopCapture()
     {
@@ -5812,8 +5804,6 @@ internal sealed class TrayContext : ApplicationContext
     private string _imagePath;
     private readonly int _quality;
     private double _intervalSeconds;
-    private ToolStripMenuItem[]? _intervalSubItems;
-    private ToolStripMenuItem[]? _alignmentSubItems;
     private ToolStripMenuItem[]? _themeSubItems;
     private readonly Icon _iconOn;
     private readonly Icon _iconOff;
@@ -5824,7 +5814,6 @@ internal sealed class TrayContext : ApplicationContext
     private int _sleepMinutes;
     private Program.SleepTarget _sleepTarget;
     private Program.SleepWindow _sleepWindow;
-    private ToolStripMenuItem[]? _panelItems;
     private ToolStripMenuItem[]? _sleepWindowItems;
     private bool _inSleepWindow = true;
     private ToolStripMenuItem[]? _alarmThresholdItems;
@@ -5940,9 +5929,6 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(_startupItem);
         menu.Items.Add(new ToolStripMenuItem("Choisir une image…", null, (_, _) => ChooseImage()));
         menu.Items.Add(new ToolStripMenuItem("Recharger l'image", null, (_, _) => ReloadImage()));
-        AddIntervalSubMenu(menu);
-        AddAlignmentSubMenu(menu);
-        AddPanelsSubMenu(menu);
         menu.Items.Add(new ToolStripMenuItem("Disposition des tableaux…", null, (_, _) => EditLayout()));
 
         // Mode performance : pendant une partie, seuls le bandeau, les FPS, le système
@@ -6418,47 +6404,6 @@ internal sealed class TrayContext : ApplicationContext
         }
     }
 
-    private static readonly string[] IntervalOptions = { "0,25 s", "0,5 s", "1 s" };
-
-    private static double IntervalSecondsForIndex(int index) => index switch { 0 => 0.25, 1 => 0.5, _ => 1.0 };
-
-    // Ajoute un sous-menu « Fréquence de rafraîchissement » avec 0,25 s / 0,5 s / 1 s.
-    private void AddIntervalSubMenu(ContextMenuStrip menu)
-    {
-        var parent = new ToolStripMenuItem("Fréquence de rafraîchissement");
-        var subs = new ToolStripMenuItem[IntervalOptions.Length];
-
-        for (int i = 0; i < IntervalOptions.Length; i++)
-        {
-            int index = i;
-            var sub = new ToolStripMenuItem(IntervalOptions[index])
-            {
-                Checked = Math.Abs(_intervalSeconds - IntervalSecondsForIndex(index)) < 0.0001
-            };
-            sub.Click += (_, _) => ApplyIntervalChoice(index);
-            parent.DropDownItems.Add(sub);
-            subs[index] = sub;
-        }
-
-        _intervalSubItems = subs;
-        menu.Items.Add(parent);
-    }
-
-    private void ApplyIntervalChoice(int index)
-    {
-        _intervalSeconds = IntervalSecondsForIndex(index);
-        Program.SaveRefreshInterval(_intervalSeconds);
-        ApplyIntervals();
-        ShowBalloon("Fréquence de rafraîchissement : " + IntervalOptions[index], ToolTipIcon.Info);
-
-        // Mettre à jour les cases à cocher du sous-menu.
-        if (_intervalSubItems is not null)
-        {
-            for (int i = 0; i < _intervalSubItems.Length; i++)
-                _intervalSubItems[i].Checked = Math.Abs(_intervalSeconds - IntervalSecondsForIndex(i)) < 0.0001;
-        }
-    }
-
     // Pendant une partie, l'écran est rafraîchi beaucoup plus souvent (graphiques fluides),
     // puis la fréquence choisie est rétablie à la sortie du mode performance.
     private const double PerformanceIntervalSeconds = 0.1;
@@ -6475,50 +6420,6 @@ internal sealed class TrayContext : ApplicationContext
         _renderer.SetInterval(seconds);
     }
 
-    private static readonly string[] AlignmentOptions = { "En haut", "En bas" };
-
-    private void AddAlignmentSubMenu(ContextMenuStrip menu)
-    {
-        var parent = new ToolStripMenuItem("Alignement des tableaux");
-        var subs = new ToolStripMenuItem[AlignmentOptions.Length];
-
-        for (int i = 0; i < AlignmentOptions.Length; i++)
-        {
-            int index = i;
-            var sub = new ToolStripMenuItem(AlignmentOptions[index])
-            {
-                Checked = Program.Alignment == AlignmentForIndex(index)
-            };
-            sub.Click += (_, _) => ApplyAlignment(index);
-            parent.DropDownItems.Add(sub);
-            subs[index] = sub;
-        }
-
-        _alignmentSubItems = subs;
-        menu.Items.Add(parent);
-    }
-
-    private static Program.PanelAlignment AlignmentForIndex(int index) =>
-        index == 1 ? Program.PanelAlignment.Bottom : Program.PanelAlignment.Top;
-
-    private void ApplyAlignment(int index)
-    {
-        Program.PanelAlignment alignment = AlignmentForIndex(index);
-        Program.Alignment = alignment;
-        Program.SavePanelAlignment(alignment);
-
-        // Recompose l'image de fond (le tableau des disques change de place) et la trame.
-        _renderer.RemakeBase();
-        ShowBalloon("Tableaux alignés " + (alignment == Program.PanelAlignment.Bottom ? "en bas" : "en haut"),
-            ToolTipIcon.Info);
-
-        if (_alignmentSubItems is not null)
-        {
-            for (int i = 0; i < _alignmentSubItems.Length; i++)
-                _alignmentSubItems[i].Checked = Program.Alignment == AlignmentForIndex(i);
-        }
-    }
-
     private static readonly string[] PanelLabels =
         { "Horloge", "Disques", "Réseau", "Système", "Processus", "Températures", "Mise en veille", "Matériel" };
 
@@ -6529,31 +6430,10 @@ internal sealed class TrayContext : ApplicationContext
         Program.PanelKind.Sleep, Program.PanelKind.Hardware,
     };
 
-    private void AddPanelsSubMenu(ContextMenuStrip menu)
-    {
-        var parent = new ToolStripMenuItem("Tableaux affichés");
-        var items = new ToolStripMenuItem[PanelLabels.Length];
-        for (int i = 0; i < PanelLabels.Length; i++)
-        {
-            int index = i;
-            var item = new ToolStripMenuItem(PanelLabels[index])
-            {
-                CheckOnClick = true,
-                Checked = (Program.VisiblePanels & PanelKinds[index]) != 0,
-            };
-            item.CheckedChanged += (_, _) => ApplyPanelChoice(index, item.Checked);
-            parent.DropDownItems.Add(item);
-            items[i] = item;
-        }
-
-        _panelItems = items;
-        menu.Items.Add(parent);
-    }
-
-    // Ouvre la fenêtre de disposition : ordre des tableaux et affichage, à la souris.
+    // Ouvre la fenêtre de disposition : ordre, tableaux affichés, alignement et fréquence.
     private void EditLayout()
     {
-        using var form = new LayoutForm(_renderer.Snapshot);
+        using var form = new LayoutForm(_renderer.Snapshot, _intervalSeconds);
         if (form.ShowDialog() != DialogResult.OK)
             return;
 
@@ -6562,32 +6442,12 @@ internal sealed class TrayContext : ApplicationContext
         Program.VisiblePanels = form.VisiblePanels;
         Program.SaveVisiblePanels(form.VisiblePanels);
 
-        if (_panelItems is not null)
-        {
-            for (int i = 0; i < _panelItems.Length; i++)
-                _panelItems[i].Checked = (Program.VisiblePanels & PanelKinds[i]) != 0;
-        }
+        Program.Alignment = form.Alignment;
+        Program.SavePanelAlignment(form.Alignment);
+        _intervalSeconds = form.Interval;
+        Program.SaveRefreshInterval(_intervalSeconds);
+        ApplyIntervals();
 
-        if ((Program.VisiblePanels & Program.PanelKind.Fps) != 0)
-            FpsSampler.RequestCapture();
-        else
-            FpsSampler.StopCapture();
-
-        _renderer.RemakeBase();
-    }
-
-    private void ApplyPanelChoice(int index, bool visible)
-    {
-        Program.PanelKind flag = PanelKinds[index];
-        Program.PanelKind panels = Program.VisiblePanels;
-        panels = visible
-            ? panels | flag
-            : panels & (Program.PanelKind)~(int)flag;
-
-        Program.VisiblePanels = panels;
-        Program.SaveVisiblePanels(panels);
-
-        // Recalcule la pile (positions) et renvoie la trame.
         _renderer.RemakeBase();
     }
 
@@ -7220,14 +7080,21 @@ internal sealed class TrayContext : ApplicationContext
     }
 }
 
-// Fenêtre de disposition : aperçu à l'échelle de l'écran LCD, tableaux déplaçables
-// par glisser et activables d'un clic, avec refus des dispositions qui débordent.
+// Fenêtre de disposition : liste à cocher et aperçu, alignement et fréquence de
+// rafraîchissement réunis au même endroit, avec refus des dispositions qui débordent.
 internal sealed class LayoutForm : Form
 {
+    private static readonly double[] IntervalValues = { 0.25, 0.5, 1.0 };
+    private static readonly string[] IntervalLabels = { "0,25 s", "0,5 s", "1 s" };
+
     private readonly LayoutEditor _editor;
     private readonly Button _validate;
+    private readonly Button _alignmentButton;
+    private readonly Button _intervalButton;
+    private Program.PanelAlignment _alignment;
+    private double _interval;
 
-    public LayoutForm(Func<Bitmap?> snapshot)
+    public LayoutForm(Func<Bitmap?> snapshot, double interval)
     {
         Text = "Disposition des tableaux";
         FormBorderStyle = FormBorderStyle.FixedSingle;
@@ -7238,6 +7105,9 @@ internal sealed class LayoutForm : Form
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.FromArgb(24, 24, 28);
         ClientSize = new Size(820, 780);
+
+        _alignment = Program.Alignment;
+        _interval = interval;
 
         _editor = new LayoutEditor { Dock = DockStyle.Fill };
         _editor.Changed += (_, _) => UpdateValidate();
@@ -7260,6 +7130,34 @@ internal sealed class LayoutForm : Form
         };
         previewHost.Controls.Add(new LivePreview(snapshot) { Dock = DockStyle.Fill });
         previewHost.Controls.Add(previewTitle);
+
+        _alignmentButton = SettingButton();
+        _alignmentButton.Click += (_, _) =>
+        {
+            _alignment = _alignment == Program.PanelAlignment.Top
+                ? Program.PanelAlignment.Bottom
+                : Program.PanelAlignment.Top;
+            UpdateSettingTexts();
+        };
+        _intervalButton = SettingButton();
+        _intervalButton.Click += (_, _) =>
+        {
+            int index = Math.Max(0, Array.IndexOf(IntervalValues, _interval));
+            _interval = IntervalValues[(index + 1) % IntervalValues.Length];
+            UpdateSettingTexts();
+        };
+        UpdateSettingTexts();
+
+        var settings = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 38,
+            WrapContents = false,
+            Padding = new Padding(10, 4, 10, 4),
+            BackColor = Color.FromArgb(24, 24, 28),
+        };
+        settings.Controls.Add(_alignmentButton);
+        settings.Controls.Add(_intervalButton);
 
         _validate = new Button
         {
@@ -7292,6 +7190,7 @@ internal sealed class LayoutForm : Form
         CancelButton = cancel;
         Controls.Add(_editor);
         Controls.Add(previewHost);
+        Controls.Add(settings);
         Controls.Add(buttons);
 
         UpdateValidate();
@@ -7300,6 +7199,29 @@ internal sealed class LayoutForm : Form
     public Program.PanelKind[] Order => _editor.Order;
 
     public Program.PanelKind VisiblePanels => _editor.VisiblePanels;
+
+    public Program.PanelAlignment Alignment => _alignment;
+
+    public double Interval => _interval;
+
+    private static Button SettingButton() => new()
+    {
+        AutoSize = true,
+        FlatStyle = FlatStyle.Flat,
+        UseVisualStyleBackColor = false,
+        ForeColor = Color.FromArgb(220, 220, 228),
+        BackColor = Color.FromArgb(32, 32, 38),
+        Margin = new Padding(0, 3, 12, 3),
+        Padding = new Padding(8, 2, 8, 2),
+    };
+
+    private void UpdateSettingTexts()
+    {
+        _alignmentButton.Text = "Alignement : "
+            + (_alignment == Program.PanelAlignment.Bottom ? "en bas" : "en haut");
+        int index = Math.Max(0, Array.IndexOf(IntervalValues, _interval));
+        _intervalButton.Text = "Fréquence de rafraîchissement : " + IntervalLabels[index];
+    }
 
     private void UpdateValidate() => _validate.Enabled = _editor.Fits;
 

@@ -19,6 +19,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Modifié
 
+- **Menu allégé** : les entrées « Tableaux affichés », « Alignement des tableaux » et « Fréquence de rafraîchissement » sont réunies dans la fenêtre de disposition des tableaux (avec l'ordre et l'aperçu en direct).
 - **Fenêtre de disposition repensée** : la liste de tous les tableaux (avec cases à cocher) est à gauche, l'aperçu de l'écran ne montre que les tableaux cochés et permet de les réordonner par glisser, et l'aperçu en direct reste à droite. Un tableau décoché descend en fin de liste ; plus aucun bloc ne déborde de l'aperçu.
 - **FPS plus réactif et stable** : la valeur affichée est un FPS glissant sur la dernière seconde, calculé à partir des temps de frame réels (et non de l'arrivée des données, livrées par paquets) : plus de fausses chutes quand le jeu est fluide. Mise à jour à la cadence de rafraîchissement (10 fois par seconde en jeu).
 - **Cadence accélérée en jeu** : pendant une partie, l'écran est rafraîchi toutes les 100 ms (graphiques FPS et système fluides) ; la fréquence choisie revient à la sortie du mode performance. Une image inchangée n'est plus renvoyée à l'écran LCD.
