@@ -4100,6 +4100,7 @@ internal sealed class Renderer : IDisposable
     private readonly Func<Program.SleepStatus> _status;
     private readonly int _quality;
     private readonly object _gate = new();
+    private readonly object _frameGate = new();
     private volatile int _intervalMs;
     private volatile bool _exit;
     private volatile bool _rebuildBase;
@@ -4250,6 +4251,15 @@ internal sealed class Renderer : IDisposable
         _base = updated;
     }
 
+    // Copie de la dernière trame rendue (pour l'aperçu en direct des réglages).
+    public Bitmap? Snapshot()
+    {
+        lock (_frameGate)
+        {
+            return _frame is null ? null : new Bitmap(_frame);
+        }
+    }
+
     private byte[] RenderFrame()
     {
         if (_base is null)
@@ -4257,7 +4267,10 @@ internal sealed class Renderer : IDisposable
 
         _frame ??= new Bitmap(Program.PanelWidth, Program.PanelHeight, PixelFormat.Format24bppRgb);
         _graphics ??= Graphics.FromImage(_frame);
-        Program.DrawFrame(_graphics, _base, _drives.Length, _traffic, _system, _status());
+        lock (_frameGate)
+        {
+            Program.DrawFrame(_graphics, _base, _drives.Length, _traffic, _system, _status());
+        }
         return Program.EncodeJpeg(_frame, _quality);
     }
 
@@ -4274,7 +4287,11 @@ internal sealed class Renderer : IDisposable
         }
 
         _graphics?.Dispose();
-        _frame?.Dispose();
+        lock (_frameGate)
+        {
+            _frame?.Dispose();
+            _frame = null;
+        }
         _base?.Dispose();
         _source?.Dispose();
         lock (_gate)
@@ -6355,7 +6372,7 @@ internal sealed class TrayContext : ApplicationContext
     // Ouvre la fenêtre de disposition : ordre des tableaux et affichage, à la souris.
     private void EditLayout()
     {
-        using var form = new LayoutForm();
+        using var form = new LayoutForm(_renderer.Snapshot);
         if (form.ShowDialog() != DialogResult.OK)
             return;
 
@@ -7027,7 +7044,7 @@ internal sealed class LayoutForm : Form
     private readonly LayoutEditor _editor;
     private readonly Button _validate;
 
-    public LayoutForm()
+    public LayoutForm(Func<Bitmap?> snapshot)
     {
         Text = "Disposition des tableaux";
         FormBorderStyle = FormBorderStyle.FixedSingle;
@@ -7037,10 +7054,29 @@ internal sealed class LayoutForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.FromArgb(24, 24, 28);
-        ClientSize = new Size(360, 820);
+        ClientSize = new Size(548, 820);
 
         _editor = new LayoutEditor { Dock = DockStyle.Fill };
         _editor.Changed += (_, _) => UpdateValidate();
+
+        var previewTitle = new Label
+        {
+            Text = "Aperçu en direct",
+            Dock = DockStyle.Top,
+            Height = 20,
+            TextAlign = ContentAlignment.MiddleCenter,
+            ForeColor = Color.FromArgb(170, 170, 180),
+            Font = new Font("Segoe UI", 8f),
+        };
+        var previewHost = new Panel
+        {
+            Dock = DockStyle.Right,
+            Width = 180,
+            Padding = new Padding(6),
+            BackColor = Color.FromArgb(14, 14, 18),
+        };
+        previewHost.Controls.Add(new LivePreview(snapshot) { Dock = DockStyle.Fill });
+        previewHost.Controls.Add(previewTitle);
 
         _validate = new Button
         {
@@ -7072,6 +7108,7 @@ internal sealed class LayoutForm : Form
         AcceptButton = _validate;
         CancelButton = cancel;
         Controls.Add(_editor);
+        Controls.Add(previewHost);
         Controls.Add(buttons);
 
         UpdateValidate();
@@ -7377,5 +7414,58 @@ internal sealed class LayoutEditor : Control
         Capture = false;
         Cursor = Cursors.Hand;
         Invalidate();
+    }
+}
+
+// Miniature en direct de l'écran LCD, rafraîchie plusieurs fois par seconde.
+internal sealed class LivePreview : Control
+{
+    private readonly Func<Bitmap?> _snapshot;
+    private readonly System.Windows.Forms.Timer _timer;
+    private Bitmap? _frame;
+
+    public LivePreview(Func<Bitmap?> snapshot)
+    {
+        _snapshot = snapshot;
+        DoubleBuffered = true;
+        BackColor = Color.Black;
+
+        _timer = new System.Windows.Forms.Timer { Interval = 250 };
+        _timer.Tick += (_, _) => RefreshFrame();
+        _timer.Start();
+    }
+
+    private void RefreshFrame()
+    {
+        Bitmap? frame = _snapshot();
+        if (frame is null)
+            return;
+        _frame?.Dispose();
+        _frame = frame;
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.Clear(Color.Black);
+        if (_frame is null)
+            return;
+
+        float scale = Math.Min(Width / (float)Program.PanelWidth, Height / (float)Program.PanelHeight);
+        float width = Program.PanelWidth * scale;
+        float height = Program.PanelHeight * scale;
+        e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        e.Graphics.DrawImage(_frame, (Width - width) / 2f, (Height - height) / 2f, width, height);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _timer.Stop();
+            _timer.Dispose();
+            _frame?.Dispose();
+        }
+        base.Dispose(disposing);
     }
 }

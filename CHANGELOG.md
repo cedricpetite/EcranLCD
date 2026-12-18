@@ -7,6 +7,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Ajouté
 
+- **Aperçu en direct** de l'écran LCD dans la fenêtre de disposition : la trame réellement rendue (valeurs FPS, CPU, températures, mode performance compris) est affichée en miniature et rafraîchie en continu.
 - **Tests automatisés** (xUnit, `Tests/`) couvrant le cadrage d'image (lecture, bornage, refus des valeurs invalides), le protocole OpenRGB (lecture binaire, textes, couleurs), l'historique glissant, la mémorisation des modes ARGB, les thèmes et le formatage des tailles.
 - **Statistiques FPS avancées** : moyenne, 1 % low, 0,1 % low et minimum de la partie en cours, affichés sous le graphique du tableau FPS et calculés sur les temps de frame réels (percentiles), remis à zéro à chaque nouveau jeu.
 - **Fenêtre de disposition des tableaux** : aperçu à l'échelle de l'écran LCD, réorganisation par glisser-déposer, activation/désactivation d'un clic ; l'horloge élastique est représentée et la validation est bloquée si la pile dépasse l'écran. L'ordre est mémorisé (`PanelOrder`).
