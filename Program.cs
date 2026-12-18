@@ -7171,9 +7171,11 @@ internal sealed class LayoutForm : Form
             Padding = new Padding(6),
             BackColor = Color.FromArgb(14, 14, 18),
         };
-        previewHost.Controls.Add(new LivePreview(
+        var livePreview = new LivePreview(
             () => renderer.PreviewLayout(_editor.VisiblePanels, _editor.Order, _alignment))
-        { Dock = DockStyle.Fill });
+        { Dock = DockStyle.Fill };
+        livePreview.SetUpdateInterval((int)Math.Round(_interval * 1000));
+        previewHost.Controls.Add(livePreview);
         previewHost.Controls.Add(previewTitle);
 
         _alignmentButton = SettingButton();
@@ -7191,6 +7193,7 @@ internal sealed class LayoutForm : Form
         {
             int index = Math.Max(0, Array.IndexOf(IntervalValues, _interval));
             _interval = IntervalValues[(index + 1) % IntervalValues.Length];
+            livePreview.SetUpdateInterval((int)Math.Round(_interval * 1000));
             UpdateSettingTexts();
         };
         UpdateSettingTexts();
@@ -7693,6 +7696,9 @@ internal sealed class LivePreview : Control
             // un aperçu ne doit jamais faire tomber l'application
         }
     }
+
+    // Cadence de rafraîchissement de l'aperçu (suit la fréquence choisie).
+    public void SetUpdateInterval(int milliseconds) => _timer.Interval = Math.Max(100, milliseconds);
 
     protected override void OnPaint(PaintEventArgs e)
     {
