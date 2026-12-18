@@ -29,6 +29,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 
 - **Image en continu** sur l'écran LCD 360 × 960, sans transformation inutile (JPEG encodé une fois par trame).
 - **Fréquence réglable** : 0,25 s, 0,5 s ou 1 s.
+- **Cadence accélérée en jeu** : pendant une partie, l'écran est rafraîchi toutes les 100 ms pour des graphiques fluides, puis la fréquence choisie est rétablie.
 - **Alignement des tableaux** en haut ou en bas de l'écran.
 - **Tableaux activables individuellement** : chacun peut être masqué sans toucher aux autres.
 - **Remplissage automatique** : si la pile n'occupe pas toute la hauteur, les tableaux à graphique (Réseau, FPS, Système) s'étirent pour occuper 100 % de l'écran ; l'horloge se réduit au contraire si tout ne tient pas.

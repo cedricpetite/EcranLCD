@@ -1034,7 +1034,7 @@ internal static class Program
 
     // Mode performance pendant une partie : seuls le bandeau, les FPS, le système
     // et les températures sont affichés.
-    private static bool PerformanceLayout => _performanceMode && FpsSampler.GameActive;
+    internal static bool PerformanceLayout => _performanceMode && FpsSampler.GameActive;
 
     // Hauteur totale de la pile des tableaux visibles.
     private static float StackHeight(Graphics g, int driveCount)
@@ -5075,6 +5075,7 @@ internal sealed class LcdController
     private Thread? _thread;
     private SerialPort? _port;
     private string? _lastError;
+    private byte[]? _lastFrame;
 
     public LcdController(string? portName, double intervalSeconds, byte[] image, byte[] black, bool enabled)
     {
@@ -5130,7 +5131,12 @@ internal sealed class LcdController
             try
             {
                 _port ??= OpenPort();
-                _port.Write(frame, 0, frame.Length);
+                // Une image inchangée n'est pas renvoyée : l'écran garde la précédente.
+                if (!ReferenceEquals(frame, _lastFrame))
+                {
+                    _port.Write(frame, 0, frame.Length);
+                    _lastFrame = frame;
+                }
                 _lastError = null;
             }
             catch (Exception ex)
@@ -5200,6 +5206,7 @@ internal sealed class LcdController
             // sans importance
         }
         _port = null;
+        _lastFrame = null; // après reconnexion, la trame courante est renvoyée
     }
 }
 
@@ -6143,11 +6150,9 @@ internal sealed class TrayContext : ApplicationContext
 
     private void ApplyIntervalChoice(int index)
     {
-        double seconds = IntervalSecondsForIndex(index);
-        _intervalSeconds = seconds;
-        Program.SaveRefreshInterval(seconds);
-        _lcd.SetInterval(seconds);
-        _renderer.SetInterval(seconds);
+        _intervalSeconds = IntervalSecondsForIndex(index);
+        Program.SaveRefreshInterval(_intervalSeconds);
+        ApplyIntervals();
         ShowBalloon("Fréquence de rafraîchissement : " + IntervalOptions[index], ToolTipIcon.Info);
 
         // Mettre à jour les cases à cocher du sous-menu.
@@ -6156,6 +6161,22 @@ internal sealed class TrayContext : ApplicationContext
             for (int i = 0; i < _intervalSubItems.Length; i++)
                 _intervalSubItems[i].Checked = Math.Abs(_intervalSeconds - IntervalSecondsForIndex(i)) < 0.0001;
         }
+    }
+
+    // Pendant une partie, l'écran est rafraîchi beaucoup plus souvent (graphiques fluides),
+    // puis la fréquence choisie est rétablie à la sortie du mode performance.
+    private const double PerformanceIntervalSeconds = 0.1;
+    private bool _lastPerformance;
+
+    private void ApplyIntervals()
+    {
+        bool performance = Program.PerformanceLayout;
+        _lastPerformance = performance;
+        double seconds = performance
+            ? Math.Min(_intervalSeconds, PerformanceIntervalSeconds)
+            : _intervalSeconds;
+        _lcd.SetInterval(seconds);
+        _renderer.SetInterval(seconds);
     }
 
     private static readonly string[] AlignmentOptions = { "En haut", "En bas" };
@@ -6692,6 +6713,10 @@ internal sealed class TrayContext : ApplicationContext
         FpsSampler.Sample();
         if (FpsSampler.ConsumeError() is string fpsError)
             ShowBalloon(fpsError, ToolTipIcon.Warning);
+
+        // Entrée ou sortie du mode performance : ajuste la cadence de rafraîchissement.
+        if (Program.PerformanceLayout != _lastPerformance)
+            ApplyIntervals();
     }
 
     private ThermalInfo.OverheatInfo? _lastOverheat;
