@@ -1327,12 +1327,9 @@ internal static class Program
         float bottom = graph.Bottom;
         float rightEdge = graph.Right;
 
-        // Échelle automatique : au moins 60 FPS pour garder une référence lisible.
-        double peak = 0;
+        // Échelle fixe 0-200 FPS : plus lisible qu'une échelle qui s'envole.
+        const double max = FpsGraphMax;
         int count = FpsSampler.Count;
-        for (int i = 0; i < count; i++)
-            peak = Math.Max(peak, FpsSampler.At(i));
-        double max = NiceCeiling(Math.Max(peak, 60));
 
         Pen grid = Ui.GridPen;
         {
@@ -1404,17 +1401,33 @@ internal static class Program
             g.DrawLine(FpsPenFor((values[i - 1] + values[i]) / 2), points[i - 1], points[i]);
     }
 
-    // Couleur d'un niveau de FPS : vert (fluide), ambre (moyen), rouge (saccadé).
-    private static Color FpsColor(double fps) => fps >= 60
-        ? Color.FromArgb(52, 211, 153)
-        : fps >= 30 ? Color.FromArgb(251, 191, 36)
-        : Color.FromArgb(239, 68, 68);
+    // Couleur d'un niveau de FPS : rouge (0) → ambre (60) → vert (200), en continu.
+    private static Color FpsColor(double fps)
+    {
+        double value = Math.Clamp(fps, 0, FpsGraphMax);
+        Color from = value < 60 ? Color.FromArgb(239, 68, 68) : Color.FromArgb(251, 191, 36);
+        Color to = value < 60 ? Color.FromArgb(251, 191, 36) : Color.FromArgb(52, 211, 153);
+        double f = value < 60 ? value / 60 : (value - 60) / (FpsGraphMax - 60);
 
-    private static readonly Pen FpsHighPen = new(Color.FromArgb(52, 211, 153), 2f) { LineJoin = LineJoin.Round };
-    private static readonly Pen FpsMidPen = new(Color.FromArgb(251, 191, 36), 2f) { LineJoin = LineJoin.Round };
-    private static readonly Pen FpsLowPen = new(Color.FromArgb(239, 68, 68), 2f) { LineJoin = LineJoin.Round };
+        return Color.FromArgb(
+            (int)Math.Round(from.R + (to.R - from.R) * f),
+            (int)Math.Round(from.G + (to.G - from.G) * f),
+            (int)Math.Round(from.B + (to.B - from.B) * f));
+    }
 
-    private static Pen FpsPenFor(double fps) => fps >= 60 ? FpsHighPen : fps >= 30 ? FpsMidPen : FpsLowPen;
+    private const double FpsGraphMax = 200;
+    private static readonly Dictionary<int, Pen> FpsPens = new();
+
+    // Stylo de la courbe, quantifié en 40 niveaux pour réutiliser les stylos existants.
+    private static Pen FpsPenFor(double fps)
+    {
+        int level = (int)Math.Round(Math.Clamp(fps, 0, FpsGraphMax) / FpsGraphMax * 40);
+        if (FpsPens.TryGetValue(level, out Pen? pen))
+            return pen;
+        pen = new Pen(FpsColor(level * FpsGraphMax / 40), 2f) { LineJoin = LineJoin.Round };
+        FpsPens[level] = pen;
+        return pen;
+    }
 
     // Panneau « Système » : CPU, mémoire et activité disque sur un même graphique 0-100 %.
     private static void DrawSystemPanel(Graphics g, SystemSampler? system, float top, int driveCount)
