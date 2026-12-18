@@ -7206,19 +7206,9 @@ internal sealed class LayoutForm : Form
         settings.Controls.Add(_alignmentButton);
         settings.Controls.Add(_intervalButton);
 
-        _validate = new Button
-        {
-            Text = "Valider",
-            DialogResult = DialogResult.OK,
-            Size = new Size(90, 30),
-        };
-        var cancel = new Button
-        {
-            Text = "Annuler",
-            DialogResult = DialogResult.Cancel,
-            Size = new Size(90, 30),
-        };
-        var reset = new Button { Text = "Réinitialiser", Size = new Size(110, 30) };
+        _validate = DialogButton("Valider", DialogResult.OK, new Size(90, 30));
+        var cancel = DialogButton("Annuler", DialogResult.Cancel, new Size(90, 30));
+        var reset = DialogButton("Réinitialiser", DialogResult.None, new Size(110, 30));
         reset.Click += (_, _) => _editor.Reset();
 
         var buttons = new FlowLayoutPanel
@@ -7260,6 +7250,19 @@ internal sealed class LayoutForm : Form
         BackColor = Color.FromArgb(32, 32, 38),
         Margin = new Padding(0, 3, 12, 3),
         Padding = new Padding(8, 2, 8, 2),
+    };
+
+    // Bouton de dialogue lisible sur fond sombre (en mode sombre de Windows, le rendu
+    // système garde sinon un texte noir sur fond sombre).
+    private static Button DialogButton(string text, DialogResult result, Size size) => new()
+    {
+        Text = text,
+        DialogResult = result,
+        Size = size,
+        FlatStyle = FlatStyle.Flat,
+        UseVisualStyleBackColor = false,
+        BackColor = Color.FromArgb(45, 45, 54),
+        ForeColor = Color.FromArgb(235, 235, 240),
     };
 
     private void UpdateSettingTexts()
