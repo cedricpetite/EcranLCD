@@ -7056,7 +7056,7 @@ internal sealed class LayoutForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.FromArgb(24, 24, 28);
-        ClientSize = new Size(548, 820);
+        ClientSize = new Size(620, 820);
 
         _editor = new LayoutEditor { Dock = DockStyle.Fill };
         _editor.Changed += (_, _) => UpdateValidate();
@@ -7073,7 +7073,7 @@ internal sealed class LayoutForm : Form
         var previewHost = new Panel
         {
             Dock = DockStyle.Right,
-            Width = 180,
+            Width = 300,
             Padding = new Padding(6),
             BackColor = Color.FromArgb(14, 14, 18),
         };
