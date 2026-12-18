@@ -7237,7 +7237,7 @@ internal sealed class LayoutForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.FromArgb(24, 24, 28);
-        ClientSize = new Size(620, 820);
+        ClientSize = new Size(820, 780);
 
         _editor = new LayoutEditor { Dock = DockStyle.Fill };
         _editor.Changed += (_, _) => UpdateValidate();
@@ -7310,12 +7310,13 @@ internal sealed class LayoutForm : Form
     }
 }
 
-// Aperçu interactif de la pile des tableaux : glisser un bloc le réordonne,
-// cliquer sur sa case l'active ou le masque. Les blocs sont empilés sans jamais se
-// superposer, et la disposition est refusée si elle dépasse l'écran.
+// Éditeur de disposition : liste à cocher de tous les tableaux à gauche, aperçu à
+// l'échelle de l'écran à droite (seuls les tableaux cochés y figurent, déplaçables).
 internal sealed class LayoutEditor : Control
 {
     private const int MarginPx = 10;
+    private const int ListWidth = 190;
+    private const int RowHeight = 20;
 
     private readonly List<Program.PanelKind> _order = new();
     private readonly HashSet<Program.PanelKind> _enabled = new();
@@ -7341,6 +7342,13 @@ internal sealed class LayoutEditor : Control
             if ((visible & kind) != 0)
                 _enabled.Add(kind);
         }
+
+        // Les tableaux cochés d'abord, dans leur ordre d'affichage.
+        var sorted = _order.Where(kind => _enabled.Contains(kind))
+            .Concat(_order.Where(kind => !_enabled.Contains(kind)))
+            .ToList();
+        _order.Clear();
+        _order.AddRange(sorted);
     }
 
     public Program.PanelKind[] Order => _order.ToArray();
@@ -7364,10 +7372,7 @@ internal sealed class LayoutEditor : Control
         _order.AddRange(Program.EditablePanelOrder);
         _enabled.Clear();
         foreach (Program.PanelKind kind in _order)
-        {
-            if (kind != Program.PanelKind.Fps)
-                _enabled.Add(kind);
-        }
+            _enabled.Add(kind);
         _dragIndex = -1;
         Changed?.Invoke(this, EventArgs.Empty);
         Invalidate();
@@ -7431,31 +7436,30 @@ internal sealed class LayoutEditor : Control
 
     private void UpdateMetrics()
     {
-        _scale = Math.Max(0.05f, Math.Min((Width - 2f * MarginPx) / Program.PanelWidth,
-            (Height - 2f * MarginPx - 18) / Program.PanelHeight));
+        float areaLeft = ListWidth + MarginPx;
+        float areaWidth = Math.Max(40, Width - areaLeft - MarginPx);
+        float areaHeight = Math.Max(40, Height - 2 * MarginPx - 18);
+        _scale = Math.Max(0.05f, Math.Min(areaWidth / Program.PanelWidth,
+            areaHeight / Program.PanelHeight));
         float w = Program.PanelWidth * _scale;
         float h = Program.PanelHeight * _scale;
-        _screen = new RectangleF((Width - w) / 2f, (Height - 18 - h) / 2f, w, h);
+        _screen = new RectangleF(areaLeft + (areaWidth - w) / 2f,
+            MarginPx + (areaHeight - h) / 2f, w, h);
     }
 
-    // Position et taille de chaque bloc, dans l'ordre de la pile.
-    private List<(int Index, RectangleF Block, bool Enabled)> Blocks(Graphics g)
+    // Blocs des tableaux cochés, dans l'ordre, avec leur index dans la liste.
+    private List<(int Index, RectangleF Block)> Blocks(Graphics g)
     {
         UpdateMetrics();
         float[] heights = Heights(g);
-        var blocks = new List<(int, RectangleF, bool)>(_order.Count);
+        var blocks = new List<(int, RectangleF)>(_order.Count);
         float y = _screen.Top + Program.PanelTop * _scale;
         float x = _screen.Left + Program.PanelLeft * _scale;
         float width = Program.PanelWidthPx * _scale;
-        for (int i = 0; i < _order.Count; i++)
+        for (int i = 0; i < _order.Count && _enabled.Contains(_order[i]); i++)
         {
-            bool enabled = _enabled.Contains(_order[i]);
-            // Un tableau masqué garde sa taille (grisée) pour rester lisible.
-            float lcdHeight = enabled
-                ? heights[i]
-                : Program.NaturalPanelHeight(_order[i], g, Drives);
-            float height = lcdHeight * _scale;
-            blocks.Add((i, new RectangleF(x, y, width, height), enabled));
+            float height = heights[i] * _scale;
+            blocks.Add((i, new RectangleF(x, y, width, height)));
             y += height + Program.PanelGap * _scale;
         }
         return blocks;
@@ -7469,56 +7473,65 @@ internal sealed class LayoutEditor : Control
         UpdateMetrics();
 
         bool fits = FitsWith(g);
+        DrawList(g);
+
         using (var screenBrush = new SolidBrush(Color.Black))
             g.FillRectangle(screenBrush, _screen);
         using (var border = new Pen(fits ? Color.FromArgb(70, 70, 80) : Color.FromArgb(239, 68, 68), 2f))
             g.DrawRectangle(border, _screen.X, _screen.Y, _screen.Width, _screen.Height);
 
-        foreach ((int index, RectangleF block, bool enabled) in Blocks(g))
-            DrawBlock(g, block, _order[index], enabled, index == _dragIndex);
+        foreach ((int index, RectangleF block) in Blocks(g))
+            DrawBlock(g, block, _order[index], index == _dragIndex);
 
         using var note = new SolidBrush(fits
             ? Color.FromArgb(120, 120, 132)
             : Color.FromArgb(239, 68, 68));
         g.DrawString(fits
-                ? "Glissez pour réordonner · cliquez la case pour afficher/masquer"
-                : "Dépassement de l'écran : masquez un tableau pour valider",
+                ? "Cochez dans la liste · glissez dans l'aperçu pour réordonner"
+                : "Dépassement de l'écran : décochez un tableau pour valider",
             Ui.Small, note, new RectangleF(MarginPx, Height - MarginPx - 12, Width - 2 * MarginPx, 14));
     }
 
-    private void DrawBlock(Graphics g, RectangleF block, Program.PanelKind kind,
-        bool enabled, bool dragging)
+    // Liste de tous les tableaux avec leur case à cocher.
+    private void DrawList(Graphics g)
+    {
+        for (int i = 0; i < _order.Count; i++)
+        {
+            bool enabled = _enabled.Contains(_order[i]);
+            float y = MarginPx + i * RowHeight;
+            var box = new RectangleF(8, y + 4, 11, 11);
+            using (var pen = new Pen(enabled ? Theme.Current.Accent1 : Color.FromArgb(90, 90, 100)))
+                g.DrawRectangle(pen, box.X, box.Y, box.Width, box.Height);
+            if (enabled)
+            {
+                using var check = new SolidBrush(Theme.Current.Accent1);
+                g.FillRectangle(check, box.X + 2.5f, box.Y + 2.5f, box.Width - 5, box.Height - 5);
+            }
+
+            using var text = new SolidBrush(enabled
+                ? Color.FromArgb(236, 236, 242)
+                : Color.FromArgb(110, 110, 120));
+            g.DrawString(Label(_order[i]), Ui.Small, text, 26, y + 1);
+        }
+    }
+
+    private void DrawBlock(Graphics g, RectangleF block, Program.PanelKind kind, bool dragging)
     {
         Color accent = Theme.Current.Accent1;
-        using (var brush = new SolidBrush(enabled
-            ? Color.FromArgb(46, accent)
-            : Color.FromArgb(14, Theme.Current.Header)))
+        using (var brush = new SolidBrush(Color.FromArgb(46, accent)))
             g.FillRectangle(brush, block);
-        using (var pen = new Pen(dragging ? Theme.Current.Accent2
-                : enabled ? accent : Color.FromArgb(70, Theme.Current.Header),
-                dragging ? 2.5f : 1f))
+        using (var pen = new Pen(dragging ? Theme.Current.Accent2 : accent, dragging ? 2.5f : 1f))
             g.DrawRectangle(pen, block.X, block.Y, block.Width, block.Height);
 
-        using var text = new SolidBrush(enabled
-            ? Color.FromArgb(236, 236, 242)
-            : Color.FromArgb(110, 110, 120));
+        using var text = new SolidBrush(Color.FromArgb(236, 236, 242));
         g.DrawString(Label(kind), Ui.Small, text, block.X + 6, block.Y + 3);
 
-        if (enabled && block.Height >= 24)
+        if (block.Height >= 24)
         {
             using var dim = new SolidBrush(Color.FromArgb(150, 150, 160));
             string size = Math.Round(block.Height / _scale) + " px";
             SizeF measure = g.MeasureString(size, Ui.Small);
-            g.DrawString(size, Ui.Small, dim, block.Right - 26 - measure.Width, block.Y + 3);
-        }
-
-        var box = new RectangleF(block.Right - 18, block.Y + (block.Height - 11) / 2f, 11, 11);
-        using (var boxPen = new Pen(enabled ? accent : Color.FromArgb(90, 90, 100)))
-            g.DrawRectangle(boxPen, box.X, box.Y, box.Width, box.Height);
-        if (enabled)
-        {
-            using var check = new SolidBrush(accent);
-            g.FillRectangle(check, box.X + 2.5f, box.Y + 2.5f, box.Width - 5, box.Height - 5);
+            g.DrawString(size, Ui.Small, dim, block.Right - 8 - measure.Width, block.Y + 3);
         }
     }
 
@@ -7541,37 +7554,45 @@ internal sealed class LayoutEditor : Control
         if (e.Button != MouseButtons.Left)
             return;
 
+        // Liste à cocher, à gauche.
+        if (e.X < ListWidth)
+        {
+            int row = (e.Y - MarginPx) / RowHeight;
+            if (row >= 0 && row < _order.Count)
+                Toggle(row);
+            return;
+        }
+
         using Graphics g = CreateGraphics();
-        foreach ((int index, RectangleF block, bool _) in Blocks(g))
+        foreach ((int index, RectangleF block) in Blocks(g))
         {
             if (!block.Contains(e.X, e.Y))
                 continue;
-
-            if (e.X >= block.Right - 24)
-            {
-                Program.PanelKind kind = _order[index];
-                if (_enabled.Remove(kind))
-                {
-                    // Tableau masqué : il descend en fin de liste.
-                    _order.RemoveAt(index);
-                    _order.Add(kind);
-                }
-                else
-                {
-                    _enabled.Add(kind);
-                }
-                Changed?.Invoke(this, EventArgs.Empty);
-                Invalidate();
-            }
-            else
-            {
-                _dragIndex = index;
-                Capture = true;
-                Cursor = Cursors.SizeNS;
-                Invalidate();
-            }
+            _dragIndex = index;
+            Capture = true;
+            Cursor = Cursors.SizeNS;
+            Invalidate();
             return;
         }
+    }
+
+    // Coche ou décoche un tableau : les cochés restent groupés en tête de liste.
+    private void Toggle(int index)
+    {
+        Program.PanelKind kind = _order[index];
+        _order.RemoveAt(index);
+        if (_enabled.Remove(kind))
+        {
+            _order.Add(kind); // masqué : en fin de liste
+        }
+        else
+        {
+            _enabled.Add(kind);
+            _order.Insert(_enabled.Count - 1, kind); // coché : fin du groupe affiché
+        }
+        _dragIndex = -1;
+        Changed?.Invoke(this, EventArgs.Empty);
+        Invalidate();
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -7582,13 +7603,13 @@ internal sealed class LayoutEditor : Control
 
         using Graphics g = CreateGraphics();
         int target = -1;
-        foreach ((int index, RectangleF block, bool _) in Blocks(g))
+        foreach ((int index, RectangleF block) in Blocks(g))
         {
             if (e.Y >= block.Top && e.Y <= block.Bottom)
                 target = index;
         }
         if (e.Y > _screen.Bottom)
-            target = _order.Count - 1;
+            target = Math.Max(0, _enabled.Count - 1);
 
         if (target < 0 || target == _dragIndex)
             return;
