@@ -7064,7 +7064,7 @@ internal sealed class LayoutForm : Form
         var previewTitle = new Label
         {
             Text = "Aperçu en direct",
-            Dock = DockStyle.Top,
+            Dock = DockStyle.Bottom,
             Height = 20,
             TextAlign = ContentAlignment.MiddleCenter,
             ForeColor = Color.FromArgb(170, 170, 180),
