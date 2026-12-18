@@ -31,6 +31,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Corrigé
 
+- **Couleurs ARGB intermittentes** : l'application attend désormais que l'appareil soit réellement passé en mode « Direct » avant d'envoyer les couleurs (au lieu de 80 ms fixes) - les couleurs ne se perdent plus et l'effet interne de la carte ne réapparaît plus par hasard. Chaque application est journalisée (appareil, mode, nombre de LED).
 - **Horloge en ordre personnalisé** : elle se place désormais à sa position réelle dans la pile (plus de chevauchement avec le tableau précédent).
 - **Reprise de la capture FPS** : après un arrêt inattendu, le délai de réessai est raccourci (2 min) et il est annulé dès qu'un nouveau jeu est lancé ; PresentMon est relancé jusqu'à trois fois tant qu'aucune donnée n'est arrivée (quel que soit son code de sortie), les captures orphelines d'une session précédente sont nettoyées, et tout le cycle est journalisé.
 - **Débits réseau surestimés** : la même carte réseau était comptée plusieurs fois (une entrée par couche de filtres : WFP, Npcap, QoS…), ce qui multipliait les débits par 5 ou 6. Chaque carte n'est plus comptée qu'une fois, les mesures sont lissées sur 2 secondes et une interface qui apparaît ou disparaît ne fausse plus le total.

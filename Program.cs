@@ -5228,8 +5228,7 @@ internal static class ArgbLighting
         try
         {
             client.SetCustomMode(device.Index);
-            Thread.Sleep(80);
-            fresh = client.GetDevice(device.Index);
+            fresh = WaitDirectMode(client, device);
         }
         catch (OpenRgbException)
         {
@@ -5269,7 +5268,28 @@ internal static class ArgbLighting
             applied = true;
         }
 
+        Program.WriteLog("ARGB : " + device.Name + " · mode " + active.Name
+            + " · " + fresh.Colors.Count + " LED · " + (applied ? "appliqué" : "non appliqué"));
         return applied;
+    }
+
+    // Attend que l'appareil soit réellement passé en mode « Direct » : sinon les
+    // couleurs sont écrites dans l'ancien mode et l'effet interne de la carte revient.
+    private static RgbDevice WaitDirectMode(OpenRgbClient client, RgbDevice device)
+    {
+        RgbDevice fresh = device;
+        for (int attempt = 0; attempt < 10; attempt++)
+        {
+            Thread.Sleep(100);
+            fresh = client.GetDevice(device.Index);
+            if (fresh.Modes.Count == 0)
+                break;
+            RgbMode active = fresh.Modes[Math.Clamp(fresh.ActiveMode, 0, fresh.Modes.Count - 1)];
+            if (active.PerLed
+                || active.Name.Equals("Direct", StringComparison.OrdinalIgnoreCase))
+                break;
+        }
+        return fresh;
     }
 
     // LED à inverser pour cet appareil : celles des zones cochées (« appareil|zone »).
