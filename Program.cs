@@ -3485,6 +3485,7 @@ internal static class FpsSampler
             _frameTotal = 0;
             _frameTimeSum = 0;
         }
+        _retryAfter = DateTime.MinValue; // nouveau jeu : nouvelle tentative immédiate
         _gameActive = true;
         Program.WriteLog("FPS : jeu détecté " + name + " (" + pid + ")");
     }
@@ -3703,9 +3704,12 @@ internal static class FpsSampler
         {
             pipe.Dispose();
             _pipe = null;
+            bool wasConnected = _connected;
             _connected = false;
             _captureStarted = false;
-            _retryAfter = DateTime.Now.AddMinutes(RetryMinutes);
+            // Après une capture qui a fonctionné, on retente vite ; sinon (UAC refusée,
+            // démarrage impossible) on attend davantage pour ne pas harceler.
+            _retryAfter = DateTime.Now.AddMinutes(wasConnected ? 2 : RetryMinutes);
             Program.WriteLog("FPS : capture terminée");
         }
     }
@@ -3792,10 +3796,12 @@ internal static class FpsCapture
         try
         {
             process.Start();
+            Program.WriteLog("FPS : PresentMon démarré");
         }
         catch (Exception ex)
         {
             writer.WriteLine("ERROR " + ex.Message);
+            Program.WriteLog("FPS : PresentMon n'a pas démarré - " + ex.Message);
             return 1;
         }
 
@@ -3845,7 +3851,12 @@ internal static class FpsCapture
         try
         {
             if (!process.HasExited)
+            {
                 process.Kill(entireProcessTree: true);
+                process.WaitForExit(2000);
+            }
+            Program.WriteLog("FPS : PresentMon arrêté (code "
+                + (process.HasExited ? process.ExitCode : -1) + ")");
         }
         catch
         {
