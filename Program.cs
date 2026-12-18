@@ -691,6 +691,8 @@ internal static class Program
             DrawSleepPanel(g, sleep, PanelTopOf(g, driveCount, PanelKind.Sleep));
         if (IsVisible(PanelKind.Hardware))
             DrawHardwarePanel(g, PanelTopOf(g, driveCount, PanelKind.Hardware));
+        if (IsVisible(PanelKind.Processes))
+            DrawProcessPanel(g, PanelTopOf(g, driveCount, PanelKind.Processes));
 
         // Alarme de surchauffe : toujours visible, même si le tableau est masqué.
         if (ThermalInfo.Overheat is { } overheat)
@@ -700,10 +702,10 @@ internal static class Program
     private static readonly Font AlarmTitleFont = new("Segoe UI", 22f, FontStyle.Bold);
     private static readonly Font AlarmValueFont = new("Segoe UI", 16f, FontStyle.Bold);
     private static readonly Font AlarmTextFont = new("Segoe UI", 11.5f, FontStyle.Regular);
+    private static readonly SolidBrush LowSpaceBrush = new(Color.FromArgb(239, 68, 68));
 
     // Bandeau rouge d'alerte quand un composant dépasse le seuil d'alarme pendant 5 s.
-    private static void DrawOverheatBanner(Graphics g, ThermalInfo.OverheatInfo overheat)
-    {
+    private static void DrawOverheatBanner(Graphics g, ThermalInfo.OverheatInfo overheat)    {
         var panel = new RectangleF(12, 360, PanelWidth - 24, 200);
         using (GraphicsPath path = RoundedRect(panel, 16f))
         {
@@ -816,6 +818,7 @@ internal static class Program
     private const float TemperaturePanelHeight = 108f;
     private const float SleepPanelHeight = 64f;
     private const float HardwarePanelHeight = 116f;
+    private const float ProcessesPanelHeight = 104f;
     internal const float DiskPadTop = 10f;
     internal const float DiskHeaderHeight = 20f;
     internal const float DiskRowHeight = 30f;
@@ -840,7 +843,8 @@ internal static class Program
         Hardware = 64,
         Fps = 128,
         Performance = 256,
-        All = Clock | Disks | Network | System | Temperature | Sleep | Hardware | Fps,
+        Processes = 512,
+        All = Clock | Disks | Network | System | Temperature | Sleep | Hardware | Fps | Processes,
     }
 
     [Flags]
@@ -861,8 +865,8 @@ internal static class Program
     private static readonly PanelKind[] DefaultPanelOrder =
     {
         PanelKind.Performance, PanelKind.Clock, PanelKind.Disks, PanelKind.Network,
-        PanelKind.Fps, PanelKind.System, PanelKind.Temperature, PanelKind.Sleep,
-        PanelKind.Hardware,
+        PanelKind.Fps, PanelKind.System, PanelKind.Processes, PanelKind.Temperature,
+        PanelKind.Sleep, PanelKind.Hardware,
     };
 
     private static PanelKind[] _panelOrder = DefaultPanelOrder;
@@ -1029,6 +1033,7 @@ internal static class Program
         PanelKind.Temperature => TemperaturePanelHeight,
         PanelKind.Sleep => SleepPanelHeight,
         PanelKind.Hardware => HardwarePanelHeight,
+        PanelKind.Processes => ProcessesPanelHeight,
         _ => 0f,
     };
 
@@ -1090,7 +1095,7 @@ internal static class Program
 
     private static float SystemTop(Graphics g, int driveCount) => PanelTopOf(g, driveCount, PanelKind.System);
 
-    private static float SystemPanelHeight() => 140f;
+    private static float SystemPanelHeight() => 164f;
 
     private static float TemperatureTop(Graphics g, int driveCount) =>
         PanelTopOf(g, driveCount, PanelKind.Temperature);
@@ -1208,7 +1213,11 @@ internal static class Program
             g.DrawString(drive.Label, labelFont, labelBrush, new RectangleF(40, y, 90, DiskRowHeight), near);
             g.DrawString(FormatSize(drive.Total), valueFont, totalBrush, new RectangleF(130, y, 68, DiskRowHeight), right);
             g.DrawString(FormatSize(drive.Used), valueFont, usedBrush, new RectangleF(198, y, 74, DiskRowHeight), right);
-            g.DrawString(FormatSize(drive.Free), valueFont, freeBrush, new RectangleF(272, y, 68, DiskRowHeight), right);
+            // Espace faible : moins de 10 % libre ou moins de 5 Go.
+            bool low = drive.Total > 0
+                && (drive.Free < 5L * 1024 * 1024 * 1024 || drive.Free < drive.Total / 10);
+            g.DrawString(FormatSize(drive.Free), valueFont, low ? LowSpaceBrush : freeBrush,
+                new RectangleF(272, y, 68, DiskRowHeight), right);
             y += DiskRowHeight;
         }
     }
@@ -1439,7 +1448,7 @@ internal static class Program
         // En mode performance, le panneau s'étire : le graphique grandit et la légende
         // reste collée en bas.
         float height = PanelHeightOf(PanelKind.System, g, driveCount);
-        float graphHeight = height - graphTopOffset - 48f;
+        float graphHeight = height - graphTopOffset - 68f;
 
         var panel = new RectangleF(PanelLeft, top, PanelWidthPx, height);
         DrawPanelBackground(g, panel);
@@ -1489,8 +1498,8 @@ internal static class Program
         g.DrawString("100 %", scaleFont, scaleBrush,
             new RectangleF(graph.Right - 60, graph.Top + 1, 60, 10), right);
 
-        // Légende sous le graphique, en grande police (deux lignes).
-        float legendY = top + height - 44f;
+        // Légende sous le graphique (trois lignes) : pourcentages puis débit disque.
+        float legendY = top + height - 64f;
         g.DrawString("CPU " + FormatPercent(system?.CpuNow ?? 0), valueFont, cpuBrush,
             new RectangleF(20, legendY, 145, 18), near);
         g.DrawString("RAM " + FormatPercent(system?.RamNow ?? 0), valueFont, ramBrush,
@@ -1499,6 +1508,9 @@ internal static class Program
             new RectangleF(20, legendY + 20, 145, 18), near);
         g.DrawString("GPU " + FormatPercent(system?.GpuNow ?? 0), valueFont, gpuBrush,
             new RectangleF(175, legendY + 20, 145, 18), near);
+        g.DrawString("L " + FormatRate(system?.DiskReadNow ?? 0)
+                + " · É " + FormatRate(system?.DiskWriteNow ?? 0),
+            Ui.Regular11, diskBrush, new RectangleF(20, legendY + 40, 320, 18), near);
     }
 
     // Panneau « Températures » : CPU, GPU et SSD, avec une jauge dont la
@@ -1657,6 +1669,50 @@ internal static class Program
             dot.Color = lines[i].Color;
             g.FillEllipse(dot, 20f, y + 6f, 7f, 7f);
             g.DrawString(lines[i].Text, lineFont, textBrush, new RectangleF(32, y, 308, 18), near);
+        }
+    }
+
+    // Panneau « Processus » : les trois applications les plus gourmandes en CPU.
+    private static void DrawProcessPanel(Graphics g, float top)
+    {
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, ProcessesPanelHeight);
+        DrawPanelBackground(g, panel);
+
+        Font titleFont = Ui.Regular;
+        Font rowFont = Ui.Regular11;
+        Font valueFont = Ui.Value11_5;
+
+        SolidBrush headerBrush = Ui.Header;
+        SolidBrush nameBrush = Ui.Primary;
+        SolidBrush cpuBrush = Ui.Cpu;
+        SolidBrush ramBrush = Ui.Ram;
+
+        var right = new StringFormat
+        {
+            Alignment = StringAlignment.Far,
+            LineAlignment = StringAlignment.Center,
+            Trimming = StringTrimming.EllipsisCharacter,
+        };
+        var near = new StringFormat
+        {
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Center,
+            Trimming = StringTrimming.EllipsisCharacter,
+        };
+
+        g.DrawString("Processus", titleFont, headerBrush, new RectangleF(20, top + 6, 150, 18), near);
+        g.DrawString("CPU", titleFont, headerBrush, new RectangleF(204, top + 6, 60, 18), right);
+        g.DrawString("RAM", titleFont, headerBrush, new RectangleF(268, top + 6, 76, 18), right);
+
+        IReadOnlyList<ProcessSampler.Entry> rows = ProcessSampler.Top;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            float y = top + 30 + i * 22;
+            g.DrawString(rows[i].Name, rowFont, nameBrush, new RectangleF(20, y, 176, 18), near);
+            g.DrawString(rows[i].Cpu.ToString("0", CultureInfo.InvariantCulture) + " %",
+                valueFont, cpuBrush, new RectangleF(204, y, 60, 18), right);
+            g.DrawString(rows[i].Ram.ToString("0", CultureInfo.InvariantCulture) + " Mo",
+                valueFont, ramBrush, new RectangleF(268, y, 76, 18), right);
         }
     }
 
@@ -2454,11 +2510,16 @@ internal sealed class SystemSampler : IDisposable
     public double RamNow { get; private set; }
     public double DiskNow { get; private set; }
     public double GpuNow { get; private set; }
+    public double DiskReadNow { get; private set; }
+    public double DiskWriteNow { get; private set; }
     public int Count => _history.Count;
 
     public void Sample()
     {
-        Push(ReadCpu(), ReadMemory(), _diskMeter.TryReadPercent(), ThermalInfo.GpuLoadPercent);
+        double disk = _diskMeter.TryReadPercent();
+        DiskReadNow = _diskMeter.ReadNow;
+        DiskWriteNow = _diskMeter.WriteNow;
+        Push(ReadCpu(), ReadMemory(), disk, ThermalInfo.GpuLoadPercent);
     }
 
     public void Push(double cpu, double ram, double disk, double gpu)
@@ -2525,13 +2586,21 @@ internal sealed class SystemSampler : IDisposable
 internal sealed class DiskActivityMeter : IDisposable
 {
     private const uint IoctlDiskPerformance = 0x00070020;
+    private const int BytesReadOffset = 0;
+    private const int BytesWrittenOffset = 8;
     private const int IdleTimeOffset = 32; // BytesRead, BytesWritten, ReadTime, WriteTime, puis IdleTime
 
     private readonly List<IntPtr> _handles = new();
     private readonly List<long> _lastIdle = new();
+    private readonly List<long> _lastRead = new();
+    private readonly List<long> _lastWritten = new();
     private readonly IntPtr _buffer;
     private long _stamp;
     private bool _primed;
+
+    // Débits cumulés de tous les disques physiques (octets par seconde).
+    public double ReadNow { get; private set; }
+    public double WriteNow { get; private set; }
 
     public DiskActivityMeter()
     {
@@ -2543,7 +2612,7 @@ internal sealed class DiskActivityMeter : IDisposable
                 0, 3 /* FILE_SHARE_READ|WRITE */, IntPtr.Zero, 3 /* OPEN_EXISTING */, 0, IntPtr.Zero);
             if (handle == new IntPtr(-1))
                 continue;
-            if (!TryReadIdle(handle, out long idle))
+            if (!TryRead(handle, out long idle, out long read, out long written))
             {
                 NativeMethods.CloseHandle(handle);
                 continue;
@@ -2551,6 +2620,8 @@ internal sealed class DiskActivityMeter : IDisposable
 
             _handles.Add(handle);
             _lastIdle.Add(idle);
+            _lastRead.Add(read);
+            _lastWritten.Add(written);
         }
     }
 
@@ -2560,22 +2631,36 @@ internal sealed class DiskActivityMeter : IDisposable
         long elapsed = (now - _stamp) * 10_000; // millisecondes -> unités de 100 ns
 
         long idleDelta = 0;
+        long readDelta = 0;
+        long writtenDelta = 0;
         int measured = 0;
         for (int i = 0; i < _handles.Count; i++)
         {
-            if (!TryReadIdle(_handles[i], out long idle))
+            if (!TryRead(_handles[i], out long idle, out long read, out long written))
                 continue;
             if (_primed)
+            {
                 idleDelta += idle - _lastIdle[i];
+                readDelta += Math.Max(0, read - _lastRead[i]);
+                writtenDelta += Math.Max(0, written - _lastWritten[i]);
+            }
             _lastIdle[i] = idle;
+            _lastRead[i] = read;
+            _lastWritten[i] = written;
             measured++;
         }
 
+        double seconds = (now - _stamp) / 1000.0;
         double percent = 0;
         if (_primed && elapsed > 0 && measured > 0)
         {
             double capacity = (double)elapsed * measured;
             percent = (1.0 - idleDelta / capacity) * 100.0;
+            if (seconds > 0)
+            {
+                ReadNow = readDelta / seconds;
+                WriteNow = writtenDelta / seconds;
+            }
         }
 
         _stamp = now;
@@ -2583,13 +2668,17 @@ internal sealed class DiskActivityMeter : IDisposable
         return double.IsFinite(percent) ? Math.Clamp(percent, 0, 100) : 0;
     }
 
-    private bool TryReadIdle(IntPtr handle, out long idle)
+    private bool TryRead(IntPtr handle, out long idle, out long read, out long written)
     {
         idle = 0;
+        read = 0;
+        written = 0;
         if (!NativeMethods.DeviceIoControl(handle, IoctlDiskPerformance, IntPtr.Zero, 0,
                 _buffer, 128, out _, IntPtr.Zero))
             return false;
 
+        read = Marshal.ReadInt64(_buffer, BytesReadOffset);
+        written = Marshal.ReadInt64(_buffer, BytesWrittenOffset);
         idle = Marshal.ReadInt64(_buffer, IdleTimeOffset);
         return true;
     }
@@ -2850,6 +2939,7 @@ internal static class ThermalInfo
     // Vitesse actuelle moyenne des cœurs (MHz), mémoire totale du GPU (octets) et charge GPU (%).
     public static double CpuClockMhz { get; private set; }
     public static double GpuMemoryBytes { get; private set; }
+    public static double GpuMemoryUsedBytes { get; private set; }
     public static double GpuLoadPercent { get; private set; }
 
     // Relève les capteurs au plus toutes les secondes. Les valeurs précédentes
@@ -2872,6 +2962,8 @@ internal static class ThermalInfo
             int clockCount = 0;
             double gpuMemory = 0;
             bool gpuMemoryFound = false;
+            double gpuMemoryUsed = 0;
+            bool gpuMemoryUsedFound = false;
             double gpuLoadCore = 0;
             bool gpuLoadCoreFound = false;
             double gpuLoadMax = 0;
@@ -2922,6 +3014,15 @@ internal static class ThermalInfo
                             {
                                 gpuMemory = raw;
                             }
+                            else if (sensor.Name == "GPU Memory Used")
+                            {
+                                gpuMemoryUsed = raw;
+                                gpuMemoryUsedFound = true;
+                            }
+                            else if (!gpuMemoryUsedFound && sensor.Name == "D3D Dedicated Memory Used")
+                            {
+                                gpuMemoryUsed = raw;
+                            }
                         }
                         else if (sensor.SensorType == SensorType.Load)
                         {
@@ -2961,6 +3062,8 @@ internal static class ThermalInfo
                     default:
                         if (gpuMemoryFound || gpuMemory > 0)
                             GpuMemoryBytes = gpuMemory;
+                        if (gpuMemoryUsedFound || gpuMemoryUsed > 0)
+                            GpuMemoryUsedBytes = gpuMemoryUsed;
                         if (gpuLoadCoreFound)
                             GpuLoadPercent = gpuLoadCore;
                         else if (gpuLoadMax > 0)
@@ -3134,7 +3237,14 @@ internal static class HardwareInfo
             {
                 string gpu = _gpuName;
                 if (ThermalInfo.GpuMemoryBytes > 0)
-                    gpu += " · " + Program.FormatSize((long)ThermalInfo.GpuMemoryBytes);
+                {
+                    string total = (ThermalInfo.GpuMemoryBytes / 1073741824.0)
+                        .ToString("0", CultureInfo.InvariantCulture) + " Go";
+                    gpu += ThermalInfo.GpuMemoryUsedBytes > 0
+                        ? " · " + (ThermalInfo.GpuMemoryUsedBytes / 1073741824.0)
+                            .ToString("0.0", CultureInfo.InvariantCulture).Replace('.', ',') + "/" + total
+                        : " · " + total;
+                }
                 lines.Add(new Line(gpu, Theme.Current.Gpu));
             }
 
@@ -3444,6 +3554,60 @@ internal sealed class TrafficSampler
     {
         int i = _history.Index(index);
         return (_down[i], _up[i]);
+    }
+}
+
+// Processus les plus gourmands (CPU et mémoire), relevés une fois par seconde.
+internal static class ProcessSampler
+{
+    internal readonly record struct Entry(string Name, double Cpu, double Ram);
+
+    private static readonly object Gate = new();
+    private static Entry[] _top = Array.Empty<Entry>();
+    private static Dictionary<int, TimeSpan> _lastCpu = new();
+    private static long _stamp;
+
+    internal static IReadOnlyList<Entry> Top
+    {
+        get { lock (Gate) return _top; }
+    }
+
+    internal static void Sample()
+    {
+        long now = Environment.TickCount64;
+        double seconds = _stamp == 0 ? 0 : (now - _stamp) / 1000.0;
+        _stamp = now;
+
+        int cores = Environment.ProcessorCount;
+        var current = new Dictionary<int, TimeSpan>();
+        var entries = new List<Entry>();
+        foreach (Process process in Process.GetProcesses())
+        {
+            try
+            {
+                TimeSpan cpu = process.TotalProcessorTime;
+                current[process.Id] = cpu;
+                if (seconds > 0 && _lastCpu.TryGetValue(process.Id, out TimeSpan last))
+                {
+                    double percent = (cpu - last).TotalSeconds / seconds / cores * 100.0;
+                    if (percent > 0)
+                        entries.Add(new Entry(process.ProcessName, percent, process.WorkingSet64 / 1048576.0));
+                }
+            }
+            catch
+            {
+                // processus protégé ou terminé entre-temps : on l'ignore
+            }
+            finally
+            {
+                process.Dispose();
+            }
+        }
+        _lastCpu = current;
+
+        Entry[] top = entries.OrderByDescending(entry => entry.Cpu).Take(3).ToArray();
+        lock (Gate)
+            _top = top;
     }
 }
 
@@ -6356,12 +6520,12 @@ internal sealed class TrayContext : ApplicationContext
     }
 
     private static readonly string[] PanelLabels =
-        { "Horloge", "Disques", "Réseau", "Système", "Températures", "Mise en veille", "Matériel" };
+        { "Horloge", "Disques", "Réseau", "Système", "Processus", "Températures", "Mise en veille", "Matériel" };
 
     private static readonly Program.PanelKind[] PanelKinds =
     {
         Program.PanelKind.Clock, Program.PanelKind.Disks, Program.PanelKind.Network,
-        Program.PanelKind.System, Program.PanelKind.Temperature,
+        Program.PanelKind.System, Program.PanelKind.Processes, Program.PanelKind.Temperature,
         Program.PanelKind.Sleep, Program.PanelKind.Hardware,
     };
 
@@ -6845,6 +7009,8 @@ internal sealed class TrayContext : ApplicationContext
         FpsSampler.Sample();
         if (FpsSampler.ConsumeError() is string fpsError)
             ShowBalloon(fpsError, ToolTipIcon.Warning);
+
+        ProcessSampler.Sample();
 
         // Entrée ou sortie du mode performance : ajuste la cadence de rafraîchissement.
         if (Program.PerformanceLayout != _lastPerformance)
