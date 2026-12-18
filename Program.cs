@@ -7344,6 +7344,40 @@ internal sealed class LayoutEditor : Control
                 - Math.Max(0, count - 1) * Program.PanelGap;
             heights[clock] = Math.Clamp(budget, Program.ClockMinHeight, heights[clock]);
         }
+
+        // Même règle que l'application : les tableaux à graphique s'étirent s'il reste
+        // de la place (le FPS n'apparaît pas dans cet éditeur).
+        float total = 0;
+        int visible = 0;
+        for (int i = 0; i < _order.Count; i++)
+        {
+            if (!_enabled.Contains(_order[i]))
+                continue;
+            total += heights[i];
+            visible++;
+        }
+        total += Math.Max(0, visible - 1) * Program.PanelGap;
+
+        if (total < Program.StackAvailableHeight)
+        {
+            Program.PanelKind[] stretch = { Program.PanelKind.Network, Program.PanelKind.System };
+            float stretchable = 0;
+            for (int i = 0; i < _order.Count; i++)
+            {
+                if (_enabled.Contains(_order[i]) && stretch.Contains(_order[i]))
+                    stretchable += heights[i];
+            }
+
+            if (stretchable > 0)
+            {
+                float extra = Program.StackAvailableHeight - total;
+                for (int i = 0; i < _order.Count; i++)
+                {
+                    if (_enabled.Contains(_order[i]) && stretch.Contains(_order[i]))
+                        heights[i] += extra * heights[i] / stretchable;
+                }
+            }
+        }
         return heights;
     }
 
