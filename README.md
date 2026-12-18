@@ -52,7 +52,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 
 - **Mode performance en jeu** : pendant une partie, les tableaux Horloge, Disques, Réseau, Matériel et Mise en veille sont masqués automatiquement et un bandeau « MODE PERFORMANCE ACTIVE » apparaît au-dessus des FPS, du système et des températures - les tableaux FPS et Système s'étirent alors pour remplir tout l'écran. La configuration normale revient à la fermeture du jeu (réglage « Mode performance en jeu » dans le menu, actif par défaut).
 
-- **Mesure automatique** des images par seconde du jeu au premier plan (fenêtre plein écran), avec un graphique sur 60 secondes.
+- **Mesure automatique** des images par seconde du jeu au premier plan (fenêtre plein écran) : FPS glissant sur la dernière seconde, rafraîchi à la cadence de l'écran, avec un graphique sur 60 secondes.
 - **Affichage lié à la partie** : le tableau apparaît quand un jeu plein écran est lancé et disparaît quand il est fermé - le graphique repart de zéro à chaque nouveau jeu.
 - **Courbe colorée selon les FPS** : verte (≥ 60, fluide), ambre (30 à 60), rouge (< 30, saccadé) - segment par segment, et la valeur affichée prend la même couleur.
 - **Statistiques de la partie** sous le graphique : moyenne, 1 % low, 0,1 % low et minimum, calculés sur les temps de frame réels.

@@ -13,6 +13,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Modifié
 
+- **FPS plus réactif** : la valeur affichée est un FPS glissant sur la dernière seconde, mise à jour à la cadence de rafraîchissement (10 fois par seconde en jeu) au lieu d'un comptage une fois par seconde.
 - **Cadence accélérée en jeu** : pendant une partie, l'écran est rafraîchi toutes les 100 ms (graphiques FPS et système fluides) ; la fréquence choisie revient à la sortie du mode performance. Une image inchangée n'est plus renvoyée à l'écran LCD.
 - **Le tableau FPS est réservé au mode performance** : il n'est plus un tableau séparé du menu et ne s'affiche qu'avec le bandeau, le système et les températures pendant une partie.
 - **Remplissage de l'écran** : quand la pile n'occupe pas toute la hauteur, les tableaux à graphique (Réseau, FPS, Système) s'étirent pour l'occuper entièrement ; leurs graphiques grandissent d'autant.

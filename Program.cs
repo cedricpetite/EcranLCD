@@ -3444,6 +3444,7 @@ internal static class FpsSampler
     private static readonly TimeHistory History = new();
     private static readonly double[] Values = new double[TimeHistory.Capacity];
     private static readonly Dictionary<int, int> Frames = new();
+    private static readonly Queue<long> FrameStamps = new();
     private static readonly object Gate = new();
 
     // Applications plein écran qui ne sont pas des jeux.
@@ -3534,9 +3535,30 @@ internal static class FpsSampler
             Program.WriteLog("FPS : 0 image pour le jeu " + _watchPid
                 + (received.Length > 0 ? " · reçues : " + received : " · aucune image reçue"));
         }
+    }
 
-        if (_gameActive)
-            Push(Math.Min(frames, 1000));
+    // Complète la courbe à la cadence du rendu (appelé par le moteur de rendu) :
+    // FPS glissant sur la dernière seconde, donc bien plus réactif qu'un comptage
+    // par seconde.
+    internal static void CurveTick()
+    {
+        if (!_gameActive)
+            return;
+        double fps = SlidingFps();
+        lock (Gate)
+            Push(fps);
+    }
+
+    // Images reçues pour le jeu observé pendant la dernière seconde.
+    private static double SlidingFps()
+    {
+        lock (Gate)
+        {
+            long now = Environment.TickCount64;
+            while (FrameStamps.Count > 0 && now - FrameStamps.Peek() > 1000)
+                FrameStamps.Dequeue();
+            return FrameStamps.Count;
+        }
     }
 
     // Nouveau jeu observé : repart d'un graphique vide sous son nom.
@@ -3560,6 +3582,7 @@ internal static class FpsSampler
             Array.Clear(FrameTimes);
             _frameTotal = 0;
             _frameTimeSum = 0;
+            FrameStamps.Clear();
         }
         _retryAfter = DateTime.MinValue; // nouveau jeu : nouvelle tentative immédiate
         _gameActive = true;
@@ -3821,6 +3844,13 @@ internal static class FpsSampler
         lock (Gate)
         {
             Frames[pid] = Frames.TryGetValue(pid, out int count) ? count + 1 : 1;
+            if (pid == _watchPid)
+            {
+                // Horodatages bornés à la dernière seconde (au pire 1000 images).
+                FrameStamps.Enqueue(Environment.TickCount64);
+                while (FrameStamps.Count > 1000)
+                    FrameStamps.Dequeue();
+            }
             if (pid == _watchPid && ms > 0)
             {
                 int bucket = Math.Clamp((int)Math.Round(ms), 1, MaxFrameTimeMs);
@@ -4123,6 +4153,7 @@ internal sealed class Renderer : IDisposable
         _traffic.Sample();
         ThermalInfo.Sample();
         _system.Sample();
+        FpsSampler.CurveTick();
 
         // Le rythme de la boucle peut être plus rapide que la fréquence
         // d'envoi choisie : on ne compose et n'envoie une trame que quand elle est due.
