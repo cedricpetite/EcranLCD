@@ -47,6 +47,8 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 
 ### 🎮 FPS du jeu
 
+- **Mode performance en jeu** : pendant une partie, les tableaux Horloge, Disques, Réseau, Matériel et Mise en veille sont masqués automatiquement et un bandeau « MODE PERFORMANCE ACTIVE » apparaît au-dessus des FPS, du système et des températures. La configuration normale revient à la fermeture du jeu (réglage « Mode performance en jeu » dans le menu, actif par défaut).
+
 - **Mesure automatique** des images par seconde du jeu au premier plan (fenêtre plein écran), avec un graphique sur 60 secondes.
 - **Affichage lié à la partie** : le tableau apparaît quand un jeu plein écran est lancé et disparaît quand il est fermé - le graphique repart de zéro à chaque nouveau jeu.
 - **Courbe colorée selon les FPS** : verte (≥ 60, fluide), ambre (30 à 60), rouge (< 30, saccadé) - segment par segment, et la valeur affichée prend la même couleur.
@@ -117,6 +119,7 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | `ImagePath`, `CropPath`, `CropRect` | Image choisie et zone affichée |
 | `RefreshInterval` | Fréquence d'envoi (secondes) |
 | `PanelAlignment`, `VisiblePanels` | Alignement et tableaux affichés |
+| `PerformanceMode` | Mode performance automatique pendant les parties |
 | `Theme` | Thème courant |
 | `MonitorSleepMinutes`, `SleepTarget`, `SleepWindow` | Délai, cible et plage de veille |
 | `AlarmEnabled`, `AlarmCpu`, `AlarmGpu`, `AlarmSsd` | Alarme de surchauffe |

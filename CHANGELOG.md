@@ -8,6 +8,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 ### Ajouté
 
 - **Statistiques FPS avancées** : moyenne, 1 % low, 0,1 % low et minimum de la partie en cours, affichés sous le graphique du tableau FPS et calculés sur les temps de frame réels (percentiles), remis à zéro à chaque nouveau jeu.
+- **Mode performance en jeu** : pendant une partie, les tableaux Horloge, Disques, Réseau, Matériel et Mise en veille sont masqués automatiquement et un bandeau « MODE PERFORMANCE ACTIVE » s'affiche au-dessus des FPS, du système et des températures ; la configuration normale revient à la fermeture du jeu (réglage dans le menu, actif par défaut).
 
 ### Modifié
 

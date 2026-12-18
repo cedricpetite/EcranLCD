@@ -324,6 +324,7 @@ internal static class Program
 
         Alignment = LoadPanelAlignment();
         VisiblePanels = LoadVisiblePanels();
+        PerformanceMode = LoadPerformanceMode();
         Theme.Current = Theme.Find(LoadThemeName());
 
         if (install)
@@ -349,7 +350,6 @@ internal static class Program
                 ?? Path.Combine(AppContext.BaseDirectory, "image.jpg");
             using Bitmap panel = LoadPanelImage(previewPath, LoadImageCrop(previewPath));
             DriveSnapshot[] drives = ReadDrives();
-            using Bitmap baseFrame = ComposeBase(panel, drives);
 
             var traffic = new TrafficSampler();
             var system = new SystemSampler();
@@ -374,6 +374,9 @@ internal static class Program
                 traffic.Sample();
                 system.Sample();
             }
+
+            // Le fond est composé après la simulation : le mode performance y est déjà actif.
+            using Bitmap baseFrame = ComposeBase(panel, drives);
 
             ThermalInfo.Sample(force: true);
             using Bitmap frame = ComposeFrameBitmap(baseFrame, drives.Length, traffic, system,
@@ -672,6 +675,8 @@ internal static class Program
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
         // Le panneau des disques est déjà dessiné : on ajoute les tableaux visibles.
+        if (IsVisible(PanelKind.Performance))
+            DrawPerformancePanel(g, PanelTopOf(g, driveCount, PanelKind.Performance));
         if (IsVisible(PanelKind.Clock))
             DrawClockPanel(g, DateTime.Now, StackTop(g, driveCount), driveCount);
         if (IsVisible(PanelKind.Network))
@@ -832,6 +837,7 @@ internal static class Program
         Sleep = 32,
         Hardware = 64,
         Fps = 128,
+        Performance = 256,
         All = Clock | Disks | Network | System | Temperature | Sleep | Hardware | Fps,
     }
 
@@ -852,8 +858,9 @@ internal static class Program
 
     private static readonly PanelKind[] PanelOrder =
     {
-        PanelKind.Clock, PanelKind.Disks, PanelKind.Network, PanelKind.Fps, PanelKind.System,
-        PanelKind.Temperature, PanelKind.Sleep, PanelKind.Hardware,
+        PanelKind.Performance, PanelKind.Clock, PanelKind.Disks, PanelKind.Network,
+        PanelKind.Fps, PanelKind.System, PanelKind.Temperature, PanelKind.Sleep,
+        PanelKind.Hardware,
     };
 
     // État de la mise en veille, transmis au rendu du 6e tableau.
@@ -875,10 +882,29 @@ internal static class Program
         set => _visiblePanels = value;
     }
 
-    // Tableau effectivement affiché : coché dans le menu et, pour les FPS,
-    // uniquement pendant une partie.
-    private static bool IsVisible(PanelKind kind) =>
-        (_visiblePanels & kind) != 0 && (kind != PanelKind.Fps || FpsSampler.GameActive);
+    private static bool _performanceMode = true;
+
+    // Mode performance : pendant une partie, seuls le bandeau, les FPS, le système et
+    // les températures restent affichés ; les autres tableaux reviennent en fin de partie.
+    internal static bool PerformanceMode
+    {
+        get => _performanceMode;
+        set => _performanceMode = value;
+    }
+
+    // Tableaux retenus à l'instant présent (mode performance pendant un jeu compris).
+    internal static PanelKind EffectivePanels =>
+        _performanceMode && FpsSampler.GameActive
+            ? PanelKind.Performance | PanelKind.Fps | PanelKind.System | PanelKind.Temperature
+            : _visiblePanels;
+
+    // Tableau effectivement affiché : retenu dans la configuration courante et,
+    // pour les FPS, uniquement pendant une partie.
+    private static bool IsVisible(PanelKind kind)
+    {
+        PanelKind panels = EffectivePanels;
+        return (panels & kind) != 0 && (kind != PanelKind.Fps || FpsSampler.GameActive);
+    }
 
     private static float DiskPanelHeight(int driveCount) =>
         DiskPadTop + DiskHeaderHeight + driveCount * DiskRowHeight + DiskPadBottom;
@@ -953,6 +979,7 @@ internal static class Program
     // Hauteur d'un tableau donné.
     private static float PanelHeightOf(PanelKind kind, Graphics g, int driveCount) => kind switch
     {
+        PanelKind.Performance => PerformancePanelHeight,
         PanelKind.Clock => ClockPanelHeight(g, driveCount),
         PanelKind.Disks => DiskPanelHeight(driveCount),
         PanelKind.Network => TrafficPanelHeight,
@@ -1012,6 +1039,7 @@ internal static class Program
 
     internal const float TrafficPanelHeight = 108f;
     internal const float FpsPanelHeight = 128f;
+    internal const float PerformancePanelHeight = 56f;
 
     private static float FpsTop(Graphics g, int driveCount) => PanelTopOf(g, driveCount, PanelKind.Fps);
 
@@ -1021,6 +1049,31 @@ internal static class Program
 
     private static float TemperatureTop(Graphics g, int driveCount) =>
         PanelTopOf(g, driveCount, PanelKind.Temperature);
+
+    // Bandeau affiché pendant une partie quand le mode performance est actif.
+    private static void DrawPerformancePanel(Graphics g, float top)
+    {
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, PerformancePanelHeight);
+        DrawPanelBackground(g, panel);
+
+        Font titleFont = Ui.Value12_5;
+        Font smallFont = Ui.Small;
+
+        SolidBrush titleBrush = Ui.Mutable;
+        titleBrush.Color = Theme.Current.Accent2;
+        SolidBrush smallBrush = Ui.ScaleBrush;
+
+        var center = new StringFormat
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center,
+        };
+
+        g.DrawString("MODE PERFORMANCE ACTIVE", titleFont, titleBrush,
+            new RectangleF(PanelLeft, top + 5, PanelWidthPx, 24), center);
+        g.DrawString("FPS · Système · Températures", smallFont, smallBrush,
+            new RectangleF(PanelLeft, top + 31, PanelWidthPx, 16), center);
+    }
 
     private static void DrawClockPanel(Graphics g, DateTime time, float top, int driveCount)
     {
@@ -1944,6 +1997,19 @@ internal static class Program
 
         using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
         key.SetValue("VisiblePanels", string.Join(",", names), RegistryValueKind.String);
+    }
+
+    // Mode performance pendant les parties (actif par défaut).
+    internal static bool LoadPerformanceMode()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return key?.GetValue("PerformanceMode") is not int value || value != 0;
+    }
+
+    internal static void SavePerformanceMode(bool enabled)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("PerformanceMode", enabled ? 1 : 0, RegistryValueKind.DWord);
     }
 
     // Délai de mise en veille en minutes (0 = désactivé, 1 h par défaut).
@@ -3339,7 +3405,7 @@ internal static class FpsSampler
             _gameActive = false;
         }
 
-        bool enabled = (Program.VisiblePanels & Program.PanelKind.Fps) != 0;
+        bool enabled = (Program.EffectivePanels & Program.PanelKind.Fps) != 0;
         if (enabled && !_captureStarted && pid != 0 && DateTime.Now >= _retryAfter)
             StartCapture();
 
@@ -5404,6 +5470,25 @@ internal sealed class TrayContext : ApplicationContext
         AddIntervalSubMenu(menu);
         AddAlignmentSubMenu(menu);
         AddPanelsSubMenu(menu);
+
+        // Mode performance : pendant une partie, seuls le bandeau, les FPS, le système
+        // et les températures restent affichés.
+        var performanceItem = new ToolStripMenuItem("Mode performance en jeu")
+        {
+            CheckOnClick = true,
+            Checked = Program.PerformanceMode,
+        };
+        performanceItem.Click += (_, _) =>
+        {
+            Program.PerformanceMode = performanceItem.Checked;
+            Program.SavePerformanceMode(performanceItem.Checked);
+            _renderer.RemakeBase();
+            ShowBalloon(performanceItem.Checked
+                ? "Mode performance activé pendant les parties."
+                : "Mode performance désactivé.", ToolTipIcon.Info);
+        };
+        menu.Items.Add(performanceItem);
+
         AddSleepSubMenu(menu);
         AddAlarmSubMenu(menu);
         AddThemeSubMenu(menu);
@@ -6299,6 +6384,7 @@ internal sealed class TrayContext : ApplicationContext
                 : "désactivée"),
             Row("Thème", Theme.Current.Name),
             Row("RGB", rgb),
+            Row("Mode jeu", Program.PerformanceMode ? "performance" : "normal"),
             Row("Démarrage", Program.IsStartupInstalled() ? "avec Windows" : "manuel"),
         };
         return string.Join(Environment.NewLine, lines);
