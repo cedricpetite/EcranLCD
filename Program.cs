@@ -7365,8 +7365,17 @@ internal sealed class LayoutEditor : Control
 
             if (e.X >= block.Right - 24)
             {
-                if (!_enabled.Remove(_order[index]))
-                    _enabled.Add(_order[index]);
+                Program.PanelKind kind = _order[index];
+                if (_enabled.Remove(kind))
+                {
+                    // Tableau masqué : il descend en fin de liste.
+                    _order.RemoveAt(index);
+                    _order.Add(kind);
+                }
+                else
+                {
+                    _enabled.Add(kind);
+                }
                 Changed?.Invoke(this, EventArgs.Empty);
                 Invalidate();
             }
