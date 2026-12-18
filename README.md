@@ -16,7 +16,7 @@
 
 ## Présentation
 
-EcranLCD remplace l'application d'origine du boîtier (MARS GAMING) par un pilote léger et sans fenêtre : il envoie en continu l'image choisie sur l'écran LCD USB du boîtier et y superpose des tableaux d'informations en temps réel.
+EcranLCD est prévu pour le boîtier PC **MARS GAMING MC-3TCORELCD** : il remplace l'application d'origine du boîtier par un pilote léger et sans fenêtre, qui envoie en continu l'image choisie sur l'écran LCD USB du boîtier et y superpose des tableaux d'informations en temps réel.
 
 C'est une application **tray uniquement** : aucune fenêtre, aucun écran de démarrage. On la configure par le clic droit sur son icône, et le survol de celle-ci affiche un récapitulatif de tous les réglages actifs.
 
