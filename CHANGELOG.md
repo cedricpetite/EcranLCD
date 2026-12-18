@@ -8,6 +8,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 ### Ajouté
 
 - **Statistiques FPS avancées** : moyenne, 1 % low, 0,1 % low et minimum de la partie en cours, affichés sous le graphique du tableau FPS et calculés sur les temps de frame réels (percentiles), remis à zéro à chaque nouveau jeu.
+- **Fenêtre de disposition des tableaux** : aperçu à l'échelle de l'écran LCD, réorganisation par glisser-déposer, activation/désactivation d'un clic ; l'horloge élastique est représentée et la validation est bloquée si la pile dépasse l'écran. L'ordre est mémorisé (`PanelOrder`).
 - **Mode performance en jeu** : pendant une partie, les tableaux Horloge, Disques, Réseau, Matériel et Mise en veille sont masqués automatiquement et un bandeau « MODE PERFORMANCE ACTIVE » s'affiche au-dessus des FPS, du système et des températures ; la configuration normale revient à la fermeture du jeu (réglage dans le menu, actif par défaut).
 
 ### Modifié
@@ -17,6 +18,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Corrigé
 
+- **Horloge en ordre personnalisé** : elle se place désormais à sa position réelle dans la pile (plus de chevauchement avec le tableau précédent).
 - **Reprise de la capture FPS** : après un arrêt inattendu, le délai de réessai est raccourci (2 min) et il est annulé dès qu'un nouveau jeu est lancé, au lieu de laisser le tableau « capture inactive » pendant 10 minutes.
 - **Débits réseau surestimés** : la même carte réseau était comptée plusieurs fois (une entrée par couche de filtres : WFP, Npcap, QoS…), ce qui multipliait les débits par 5 ou 6. Chaque carte n'est plus comptée qu'une fois, les mesures sont lissées sur 2 secondes et une interface qui apparaît ou disparaît ne fausse plus le total.
 

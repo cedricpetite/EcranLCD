@@ -31,6 +31,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Fréquence réglable** : 0,25 s, 0,5 s ou 1 s.
 - **Alignement des tableaux** en haut ou en bas de l'écran.
 - **Tableaux activables individuellement** : chacun peut être masqué sans toucher aux autres.
+- **Disposition visuelle** : une fenêtre montre l'écran LCD à l'échelle - glissez les tableaux pour changer leur ordre, cliquez leur case pour les afficher ou les masquer, et la validation est refusée si la pile dépasse l'écran.
 - **Horloge élastique** : elle se réduit automatiquement (police comprise) pour que tous les autres tableaux visibles tiennent entièrement dans l'écran.
 - **Extinction de l'écran** d'un clic (l'image noire remplace l'affichage).
 
@@ -119,6 +120,7 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | `ImagePath`, `CropPath`, `CropRect` | Image choisie et zone affichée |
 | `RefreshInterval` | Fréquence d'envoi (secondes) |
 | `PanelAlignment`, `VisiblePanels` | Alignement et tableaux affichés |
+| `PanelOrder` | Ordre des tableaux |
 | `PerformanceMode` | Mode performance automatique pendant les parties |
 | `Theme` | Thème courant |
 | `MonitorSleepMinutes`, `SleepTarget`, `SleepWindow` | Délai, cible et plage de veille |

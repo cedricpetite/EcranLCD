@@ -324,6 +324,7 @@ internal static class Program
 
         Alignment = LoadPanelAlignment();
         VisiblePanels = LoadVisiblePanels();
+        PanelOrder = LoadPanelOrder();
         PerformanceMode = LoadPerformanceMode();
         Theme.Current = Theme.Find(LoadThemeName());
 
@@ -340,8 +341,7 @@ internal static class Program
         }
 
         // Aperçu hors écran : enregistre la composition en PNG (mise au point).
-        if (args.Contains("--preview"))
-        {
+        if (args.Contains("--preview"))        {
             string target = Environment.GetEnvironmentVariable("ECRANLCD_PREVIEW_PATH")
                 is { Length: > 0 } custom
                 ? custom
@@ -678,7 +678,7 @@ internal static class Program
         if (IsVisible(PanelKind.Performance))
             DrawPerformancePanel(g, PanelTopOf(g, driveCount, PanelKind.Performance));
         if (IsVisible(PanelKind.Clock))
-            DrawClockPanel(g, DateTime.Now, StackTop(g, driveCount), driveCount);
+            DrawClockPanel(g, DateTime.Now, PanelTopOf(g, driveCount, PanelKind.Clock), driveCount);
         if (IsVisible(PanelKind.Network))
             DrawTrafficPanel(g, traffic, TrafficTop(g, driveCount));
         if (IsVisible(PanelKind.Fps))
@@ -809,8 +809,10 @@ internal static class Program
     internal const float PanelLeft = 8f;
     internal const float PanelWidthPx = 344f;
     internal const float PanelTop = 6f;
-    private const float PanelGap = 8f;
+    internal const float PanelGap = 8f;
     private const float PanelBottom = 6f;
+    // Hauteur utile de l'écran pour la pile des tableaux.
+    internal const float StackAvailableHeight = PanelHeight - PanelTop - PanelBottom;
     private const float TemperaturePanelHeight = 108f;
     private const float SleepPanelHeight = 64f;
     private const float HardwarePanelHeight = 116f;
@@ -856,12 +858,25 @@ internal static class Program
         Night,
     }
 
-    private static readonly PanelKind[] PanelOrder =
+    private static readonly PanelKind[] DefaultPanelOrder =
     {
         PanelKind.Performance, PanelKind.Clock, PanelKind.Disks, PanelKind.Network,
         PanelKind.Fps, PanelKind.System, PanelKind.Temperature, PanelKind.Sleep,
         PanelKind.Hardware,
     };
+
+    private static PanelKind[] _panelOrder = DefaultPanelOrder;
+
+    // Ordre d'affichage des tableaux (modifiable dans la fenêtre de disposition).
+    internal static PanelKind[] PanelOrder
+    {
+        get => _panelOrder;
+        set => _panelOrder = value;
+    }
+
+    // Ordre par défaut, sans le bandeau du mode performance (réglé séparément).
+    internal static IEnumerable<PanelKind> EditablePanelOrder =>
+        DefaultPanelOrder.Where(kind => kind != PanelKind.Performance);
 
     // État de la mise en veille, transmis au rendu du 6e tableau.
     internal readonly record struct SleepStatus(bool Enabled, bool InWindow, bool Sleeping,
@@ -912,7 +927,7 @@ internal static class Program
     // --- Horloge -------------------------------------------------------------
 
     private const float ClockTargetWidth = 180f;
-    private const float ClockMinHeight = 44f;
+    internal const float ClockMinHeight = 44f;
     private static Font? _clockFont;
     private static Font? _clockFontFit;
     private static float _clockFitHeight = -1;
@@ -979,12 +994,22 @@ internal static class Program
     // Hauteur d'un tableau donné.
     private static float PanelHeightOf(PanelKind kind, Graphics g, int driveCount) => kind switch
     {
-        PanelKind.Performance => PerformancePanelHeight,
         PanelKind.Clock => ClockPanelHeight(g, driveCount),
-        PanelKind.Disks => DiskPanelHeight(driveCount),
-        PanelKind.Network => TrafficPanelHeight,
         PanelKind.Fps => FpsPanelHeightNow,
         PanelKind.System => SystemPanelHeightNow,
+        _ => NaturalPanelHeight(kind, g, driveCount),
+    };
+
+    // Hauteur naturelle d'un tableau, indépendante de l'état d'affichage courant
+    // (l'horloge n'est pas encore réduite : la fenêtre de disposition s'en charge).
+    internal static float NaturalPanelHeight(PanelKind kind, Graphics g, int driveCount) => kind switch
+    {
+        PanelKind.Performance => PerformancePanelHeight,
+        PanelKind.Clock => ClockFont().GetHeight(g) + 16f,
+        PanelKind.Disks => DiskPanelHeight(driveCount),
+        PanelKind.Network => TrafficPanelHeight,
+        PanelKind.Fps => FpsPanelHeight,
+        PanelKind.System => SystemPanelHeight(),
         PanelKind.Temperature => TemperaturePanelHeight,
         PanelKind.Sleep => SleepPanelHeight,
         PanelKind.Hardware => HardwarePanelHeight,
@@ -2014,6 +2039,43 @@ internal static class Program
                 panels |= kind;
         }
         return panels;
+    }
+
+    // Ordre des tableaux, mémorisé dans le registre ; le bandeau du mode performance
+    // reste toujours en tête.
+    internal static PanelKind[] LoadPanelOrder()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        var order = new List<PanelKind>();
+        if (key?.GetValue("PanelOrder") is string text)
+        {
+            foreach (string name in text.Split(',',
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (Enum.TryParse(name, true, out PanelKind kind) && kind != PanelKind.None
+                    && !order.Contains(kind))
+                    order.Add(kind);
+            }
+        }
+
+        foreach (PanelKind kind in DefaultPanelOrder)
+        {
+            if (!order.Contains(kind))
+                order.Add(kind);
+        }
+
+        order.Remove(PanelKind.Performance);
+        order.Insert(0, PanelKind.Performance);
+        return order.ToArray();
+    }
+
+    internal static void SavePanelOrder(IEnumerable<PanelKind> order)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("PanelOrder",
+            string.Join(",", order.Where(kind => kind != PanelKind.Performance)
+                .Select(kind => kind.ToString())),
+            RegistryValueKind.String);
     }
 
     internal static void SaveVisiblePanels(PanelKind panels)
@@ -5393,6 +5455,7 @@ internal sealed class TrayContext : ApplicationContext
     private int _sleepMinutes;
     private Program.SleepTarget _sleepTarget;
     private Program.SleepWindow _sleepWindow;
+    private ToolStripMenuItem[]? _panelItems;
     private ToolStripMenuItem[]? _sleepWindowItems;
     private bool _inSleepWindow = true;
     private ToolStripMenuItem[]? _alarmThresholdItems;
@@ -5511,6 +5574,7 @@ internal sealed class TrayContext : ApplicationContext
         AddIntervalSubMenu(menu);
         AddAlignmentSubMenu(menu);
         AddPanelsSubMenu(menu);
+        menu.Items.Add(new ToolStripMenuItem("Disposition des tableaux…", null, (_, _) => EditLayout()));
 
         // Mode performance : pendant une partie, seuls le bandeau, les FPS, le système
         // et les températures restent affichés.
@@ -6083,6 +6147,7 @@ internal sealed class TrayContext : ApplicationContext
     private void AddPanelsSubMenu(ContextMenuStrip menu)
     {
         var parent = new ToolStripMenuItem("Tableaux affichés");
+        var items = new ToolStripMenuItem[PanelLabels.Length];
         for (int i = 0; i < PanelLabels.Length; i++)
         {
             int index = i;
@@ -6093,9 +6158,37 @@ internal sealed class TrayContext : ApplicationContext
             };
             item.CheckedChanged += (_, _) => ApplyPanelChoice(index, item.Checked);
             parent.DropDownItems.Add(item);
+            items[i] = item;
         }
 
+        _panelItems = items;
         menu.Items.Add(parent);
+    }
+
+    // Ouvre la fenêtre de disposition : ordre des tableaux et affichage, à la souris.
+    private void EditLayout()
+    {
+        using var form = new LayoutForm();
+        if (form.ShowDialog() != DialogResult.OK)
+            return;
+
+        Program.SavePanelOrder(form.Order);
+        Program.PanelOrder = Program.LoadPanelOrder();
+        Program.VisiblePanels = form.VisiblePanels;
+        Program.SaveVisiblePanels(form.VisiblePanels);
+
+        if (_panelItems is not null)
+        {
+            for (int i = 0; i < _panelItems.Length; i++)
+                _panelItems[i].Checked = (Program.VisiblePanels & PanelKinds[i]) != 0;
+        }
+
+        if ((Program.VisiblePanels & Program.PanelKind.Fps) != 0)
+            FpsSampler.RequestCapture();
+        else
+            FpsSampler.StopCapture();
+
+        _renderer.RemakeBase();
     }
 
     private void ApplyPanelChoice(int index, bool visible)
@@ -6743,5 +6836,365 @@ internal sealed class TrayContext : ApplicationContext
         _iconOn.Dispose();
         _iconOff.Dispose();
         base.ExitThreadCore();
+    }
+}
+
+// Fenêtre de disposition : aperçu à l'échelle de l'écran LCD, tableaux déplaçables
+// par glisser et activables d'un clic, avec refus des dispositions qui débordent.
+internal sealed class LayoutForm : Form
+{
+    private readonly LayoutEditor _editor;
+    private readonly Button _validate;
+
+    public LayoutForm()
+    {
+        Text = "Disposition des tableaux";
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        AutoScaleMode = AutoScaleMode.None;
+        BackColor = Color.FromArgb(24, 24, 28);
+        ClientSize = new Size(360, 820);
+
+        _editor = new LayoutEditor { Dock = DockStyle.Fill };
+        _editor.Changed += (_, _) => UpdateValidate();
+
+        _validate = new Button
+        {
+            Text = "Valider",
+            DialogResult = DialogResult.OK,
+            Size = new Size(90, 30),
+        };
+        var cancel = new Button
+        {
+            Text = "Annuler",
+            DialogResult = DialogResult.Cancel,
+            Size = new Size(90, 30),
+        };
+        var reset = new Button { Text = "Réinitialiser", Size = new Size(110, 30) };
+        reset.Click += (_, _) => _editor.Reset();
+
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 44,
+            FlowDirection = FlowDirection.RightToLeft,
+            Padding = new Padding(8, 7, 8, 7),
+            BackColor = Color.FromArgb(32, 32, 38),
+        };
+        buttons.Controls.Add(_validate);
+        buttons.Controls.Add(cancel);
+        buttons.Controls.Add(reset);
+
+        AcceptButton = _validate;
+        CancelButton = cancel;
+        Controls.Add(_editor);
+        Controls.Add(buttons);
+
+        UpdateValidate();
+    }
+
+    public Program.PanelKind[] Order => _editor.Order;
+
+    public Program.PanelKind VisiblePanels => _editor.VisiblePanels;
+
+    private void UpdateValidate() => _validate.Enabled = _editor.Fits;
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        Activate();
+    }
+}
+
+// Aperçu interactif de la pile des tableaux : glisser un bloc le réordonne,
+// cliquer sur sa case l'active ou le masque. Les blocs sont empilés sans jamais se
+// superposer, et la disposition est refusée si elle dépasse l'écran.
+internal sealed class LayoutEditor : Control
+{
+    private const int MarginPx = 10;
+    private const float DisabledHeight = 18f;
+
+    private readonly List<Program.PanelKind> _order = new();
+    private readonly HashSet<Program.PanelKind> _enabled = new();
+    private int _dragIndex = -1;
+    private int _driveCount = -1;
+    private float _scale = 1f;
+    private RectangleF _screen;
+
+    public event EventHandler? Changed;
+
+    public LayoutEditor()
+    {
+        DoubleBuffered = true;
+        BackColor = Color.FromArgb(18, 18, 22);
+        Cursor = Cursors.Hand;
+
+        Program.PanelKind visible = Program.VisiblePanels;
+        foreach (Program.PanelKind kind in Program.PanelOrder)
+        {
+            if (kind == Program.PanelKind.Performance)
+                continue;
+            _order.Add(kind);
+            if ((visible & kind) != 0)
+                _enabled.Add(kind);
+        }
+    }
+
+    public Program.PanelKind[] Order => _order.ToArray();
+
+    public Program.PanelKind VisiblePanels =>
+        _enabled.Aggregate(Program.PanelKind.None, (set, kind) => set | kind);
+
+    // Vrai si la disposition tient dans l'écran (horloge élastique comprise).
+    public bool Fits
+    {
+        get
+        {
+            using Graphics g = CreateGraphics();
+            return FitsWith(g);
+        }
+    }
+
+    public void Reset()
+    {
+        _order.Clear();
+        _order.AddRange(Program.EditablePanelOrder);
+        _enabled.Clear();
+        foreach (Program.PanelKind kind in _order)
+        {
+            if (kind != Program.PanelKind.Fps)
+                _enabled.Add(kind);
+        }
+        _dragIndex = -1;
+        Changed?.Invoke(this, EventArgs.Empty);
+        Invalidate();
+    }
+
+    private int Drives
+    {
+        get
+        {
+            if (_driveCount < 0)
+                _driveCount = Program.ReadDrives().Length;
+            return _driveCount;
+        }
+    }
+
+    // Hauteurs effectives de chaque entrée (0 pour les tableaux masqués), horloge
+    // élastique comprise - même règle que l'application.
+    private float[] Heights(Graphics g)
+    {
+        var heights = new float[_order.Count];
+        float others = 0;
+        int count = 0;
+        int clock = -1;
+        for (int i = 0; i < _order.Count; i++)
+        {
+            Program.PanelKind kind = _order[i];
+            if (!_enabled.Contains(kind))
+                continue;
+            heights[i] = Program.NaturalPanelHeight(kind, g, Drives);
+            count++;
+            if (kind == Program.PanelKind.Clock)
+                clock = i;
+            else
+                others += heights[i];
+        }
+
+        if (clock >= 0)
+        {
+            float budget = Program.StackAvailableHeight - others
+                - Math.Max(0, count - 1) * Program.PanelGap;
+            heights[clock] = Math.Clamp(budget, Program.ClockMinHeight, heights[clock]);
+        }
+        return heights;
+    }
+
+    private bool FitsWith(Graphics g)
+    {
+        float[] heights = Heights(g);
+        float total = 0;
+        int count = 0;
+        for (int i = 0; i < _order.Count; i++)
+        {
+            if (!_enabled.Contains(_order[i]))
+                continue;
+            total += heights[i];
+            count++;
+        }
+        total += Math.Max(0, count - 1) * Program.PanelGap;
+        return total <= Program.StackAvailableHeight + 0.5f;
+    }
+
+    private void UpdateMetrics()
+    {
+        _scale = Math.Max(0.05f, Math.Min((Width - 2f * MarginPx) / Program.PanelWidth,
+            (Height - 2f * MarginPx - 18) / Program.PanelHeight));
+        float w = Program.PanelWidth * _scale;
+        float h = Program.PanelHeight * _scale;
+        _screen = new RectangleF((Width - w) / 2f, (Height - 18 - h) / 2f, w, h);
+    }
+
+    // Position et taille de chaque bloc, dans l'ordre de la pile.
+    private List<(int Index, RectangleF Block, bool Enabled)> Blocks(Graphics g)
+    {
+        UpdateMetrics();
+        float[] heights = Heights(g);
+        var blocks = new List<(int, RectangleF, bool)>(_order.Count);
+        float y = _screen.Top + Program.PanelTop * _scale;
+        float x = _screen.Left + Program.PanelLeft * _scale;
+        float width = Program.PanelWidthPx * _scale;
+        for (int i = 0; i < _order.Count; i++)
+        {
+            bool enabled = _enabled.Contains(_order[i]);
+            float height = (enabled ? heights[i] : DisabledHeight) * _scale;
+            blocks.Add((i, new RectangleF(x, y, width, height), enabled));
+            y += height + (enabled ? Program.PanelGap * _scale : 2f);
+        }
+        return blocks;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(BackColor);
+        UpdateMetrics();
+
+        bool fits = FitsWith(g);
+        using (var screenBrush = new SolidBrush(Color.Black))
+            g.FillRectangle(screenBrush, _screen);
+        using (var border = new Pen(fits ? Color.FromArgb(70, 70, 80) : Color.FromArgb(239, 68, 68), 2f))
+            g.DrawRectangle(border, _screen.X, _screen.Y, _screen.Width, _screen.Height);
+
+        foreach ((int index, RectangleF block, bool enabled) in Blocks(g))
+            DrawBlock(g, block, _order[index], enabled, index == _dragIndex);
+
+        using var note = new SolidBrush(fits
+            ? Color.FromArgb(120, 120, 132)
+            : Color.FromArgb(239, 68, 68));
+        g.DrawString(fits
+                ? "Glissez pour réordonner · cliquez la case pour afficher/masquer"
+                : "Dépassement de l'écran : masquez un tableau pour valider",
+            Ui.Small, note, new RectangleF(MarginPx, Height - MarginPx - 12, Width - 2 * MarginPx, 14));
+    }
+
+    private void DrawBlock(Graphics g, RectangleF block, Program.PanelKind kind,
+        bool enabled, bool dragging)
+    {
+        Color accent = Theme.Current.Accent1;
+        using (var brush = new SolidBrush(enabled
+            ? Color.FromArgb(46, accent)
+            : Color.FromArgb(14, Theme.Current.Header)))
+            g.FillRectangle(brush, block);
+        using (var pen = new Pen(dragging ? Theme.Current.Accent2
+                : enabled ? accent : Color.FromArgb(70, Theme.Current.Header),
+                dragging ? 2.5f : 1f))
+            g.DrawRectangle(pen, block.X, block.Y, block.Width, block.Height);
+
+        using var text = new SolidBrush(enabled
+            ? Color.FromArgb(236, 236, 242)
+            : Color.FromArgb(110, 110, 120));
+        g.DrawString(Label(kind), Ui.Small, text, block.X + 6, block.Y + 3);
+
+        if (enabled && block.Height >= 24)
+        {
+            using var dim = new SolidBrush(Color.FromArgb(150, 150, 160));
+            string size = Math.Round(block.Height / _scale) + " px";
+            SizeF measure = g.MeasureString(size, Ui.Small);
+            g.DrawString(size, Ui.Small, dim, block.Right - 26 - measure.Width, block.Y + 3);
+        }
+
+        var box = new RectangleF(block.Right - 18, block.Y + (block.Height - 11) / 2f, 11, 11);
+        using (var boxPen = new Pen(enabled ? accent : Color.FromArgb(90, 90, 100)))
+            g.DrawRectangle(boxPen, box.X, box.Y, box.Width, box.Height);
+        if (enabled)
+        {
+            using var check = new SolidBrush(accent);
+            g.FillRectangle(check, box.X + 2.5f, box.Y + 2.5f, box.Width - 5, box.Height - 5);
+        }
+    }
+
+    private static string Label(Program.PanelKind kind) => kind switch
+    {
+        Program.PanelKind.Clock => "Horloge",
+        Program.PanelKind.Disks => "Disques",
+        Program.PanelKind.Network => "Réseau",
+        Program.PanelKind.Fps => "FPS du jeu",
+        Program.PanelKind.System => "Système",
+        Program.PanelKind.Temperature => "Températures",
+        Program.PanelKind.Sleep => "Mise en veille",
+        Program.PanelKind.Hardware => "Matériel",
+        _ => kind.ToString(),
+    };
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left)
+            return;
+
+        using Graphics g = CreateGraphics();
+        foreach ((int index, RectangleF block, bool _) in Blocks(g))
+        {
+            if (!block.Contains(e.X, e.Y))
+                continue;
+
+            if (e.X >= block.Right - 24)
+            {
+                if (!_enabled.Remove(_order[index]))
+                    _enabled.Add(_order[index]);
+                Changed?.Invoke(this, EventArgs.Empty);
+                Invalidate();
+            }
+            else
+            {
+                _dragIndex = index;
+                Capture = true;
+                Cursor = Cursors.SizeNS;
+                Invalidate();
+            }
+            return;
+        }
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (_dragIndex < 0)
+            return;
+
+        using Graphics g = CreateGraphics();
+        int target = -1;
+        foreach ((int index, RectangleF block, bool _) in Blocks(g))
+        {
+            if (e.Y >= block.Top && e.Y <= block.Bottom)
+                target = index;
+        }
+        if (e.Y > _screen.Bottom)
+            target = _order.Count - 1;
+
+        if (target < 0 || target == _dragIndex)
+            return;
+
+        Program.PanelKind item = _order[_dragIndex];
+        _order.RemoveAt(_dragIndex);
+        _order.Insert(target, item);
+        _dragIndex = target;
+        Invalidate();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (_dragIndex < 0)
+            return;
+        _dragIndex = -1;
+        Capture = false;
+        Cursor = Cursors.Hand;
+        Invalidate();
     }
 }
