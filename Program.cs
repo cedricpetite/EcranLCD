@@ -4370,13 +4370,12 @@ internal sealed class Renderer : IDisposable
         {
             incoming = _pendingSource;
             _pendingSource = null;
-        }
-
-        if (incoming is not null)
-        {
-            _source?.Dispose();
-            _source = incoming;
-            _rebuildBase = true;
+            if (incoming is not null)
+            {
+                _source?.Dispose();
+                _source = incoming;
+                _rebuildBase = true;
+            }
         }
 
         // Écran éteint : aucune trame à produire, mais l'alarme de surchauffe
@@ -4418,18 +4417,59 @@ internal sealed class Renderer : IDisposable
             return;
 
         Bitmap updated = Program.ComposeBase(_source, _drives);
-        _base?.Dispose();
-        _base = updated;
-    }
-
-    // Copie de la dernière trame rendue (pour l'aperçu en direct des réglages).
-    public Bitmap? Snapshot()
-    {
         lock (_frameGate)
         {
-            return _frame is null ? null : new Bitmap(_frame);
+            _base?.Dispose();
+            _base = updated;
         }
     }
+
+    // Aperçu d'une disposition provisoire (fenêtre de réglages) : dessine une trame
+    // avec l'ordre, les tableaux et l'alignement en cours d'édition, sans toucher à
+    // celle envoyée à l'écran LCD.
+    public Bitmap? PreviewLayout(Program.PanelKind visible, Program.PanelKind[] order,
+        Program.PanelAlignment alignment)
+    {
+        Bitmap? source;
+        lock (_gate)
+        {
+            source = _source is null ? null : new Bitmap(_source);
+        }
+        if (source is null)
+            return null;
+
+        using (source)
+        {
+            lock (_frameGate)
+            {
+                Program.PanelKind savedVisible = Program.VisiblePanels;
+                Program.PanelKind[] savedOrder = Program.PanelOrder;
+                Program.PanelAlignment savedAlignment = Program.Alignment;
+                try
+                {
+                    Program.VisiblePanels = visible;
+                    Program.PanelOrder = order;
+                    Program.Alignment = alignment;
+
+                    // Le fond est recomposé : les disques suivent aussi la disposition éditée.
+                    using Bitmap baseFrame = Program.ComposeBase(source, _drives);
+                    _previewFrame ??= new Bitmap(Program.PanelWidth, Program.PanelHeight,
+                        PixelFormat.Format24bppRgb);
+                    using (Graphics graphics = Graphics.FromImage(_previewFrame))
+                        Program.DrawFrame(graphics, baseFrame, _drives.Length, _traffic, _system, _status());
+                    return new Bitmap(_previewFrame);
+                }
+                finally
+                {
+                    Program.VisiblePanels = savedVisible;
+                    Program.PanelOrder = savedOrder;
+                    Program.Alignment = savedAlignment;
+                }
+            }
+        }
+    }
+
+    private Bitmap? _previewFrame;
 
     private byte[] RenderFrame()
     {
@@ -4464,8 +4504,11 @@ internal sealed class Renderer : IDisposable
         {
             _frame?.Dispose();
             _frame = null;
+            _previewFrame?.Dispose();
+            _previewFrame = null;
+            _base?.Dispose();
+            _base = null;
         }
-        _base?.Dispose();
         _source?.Dispose();
         lock (_gate)
         {
@@ -6433,7 +6476,7 @@ internal sealed class TrayContext : ApplicationContext
     // Ouvre la fenêtre de disposition : ordre, tableaux affichés, alignement et fréquence.
     private void EditLayout()
     {
-        using var form = new LayoutForm(_renderer.Snapshot, _intervalSeconds);
+        using var form = new LayoutForm(_renderer, _intervalSeconds);
         if (form.ShowDialog() != DialogResult.OK)
             return;
 
@@ -7094,7 +7137,7 @@ internal sealed class LayoutForm : Form
     private Program.PanelAlignment _alignment;
     private double _interval;
 
-    public LayoutForm(Func<Bitmap?> snapshot, double interval)
+    public LayoutForm(Renderer renderer, double interval)
     {
         Text = "Disposition des tableaux";
         FormBorderStyle = FormBorderStyle.FixedSingle;
@@ -7128,7 +7171,9 @@ internal sealed class LayoutForm : Form
             Padding = new Padding(6),
             BackColor = Color.FromArgb(14, 14, 18),
         };
-        previewHost.Controls.Add(new LivePreview(snapshot) { Dock = DockStyle.Fill });
+        previewHost.Controls.Add(new LivePreview(
+            () => renderer.PreviewLayout(_editor.VisiblePanels, _editor.Order, _alignment))
+        { Dock = DockStyle.Fill });
         previewHost.Controls.Add(previewTitle);
 
         _alignmentButton = SettingButton();
