@@ -3859,10 +3859,44 @@ internal static class FpsCapture
             return 1;
         }
 
+        // Un échec immédiat de PresentMon (conflit de session ETW passager…) est
+        // retenté tant que l'application appelante tourne.
+        for (int attempt = 1; attempt <= 3; attempt++)
+        {
+            if (parentPid > 0 && !IsAlive(parentPid))
+                return 0;
+
+            int code = CaptureOnce(writer, presentMon, parentPid);
+            if (code <= 0 || attempt == 3)
+                return code > 0 ? 1 : 0;
+
+            Program.WriteLog("FPS : PresentMon a échoué (code " + code + "), nouvelle tentative");
+            Thread.Sleep(3000);
+        }
+        return 0;
+    }
+
+    private static bool IsAlive(int pid)
+    {
+        try
+        {
+            using Process process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    // Une session de capture ; renvoie -1 si elle s'est arrêtée avec l'application
+    // appelante, sinon le code de sortie de PresentMon.
+    private static int CaptureOnce(StreamWriter writer, string presentMon, int parentPid)
+    {
         using var process = new Process
         {
             StartInfo = new ProcessStartInfo(presentMon,
-                "--session_name EcranLCD --stop_existing_session --output_stdout --no_console_stats --no_csv")
+                "--session_name EcranLCD --stop_existing_session --output_stdout --no_console_stats")
             {
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
@@ -3878,7 +3912,7 @@ internal static class FpsCapture
         {
             writer.WriteLine("ERROR " + ex.Message);
             Program.WriteLog("FPS : PresentMon n'a pas démarré - " + ex.Message);
-            return 1;
+            return -1;
         }
 
         var reader = new Thread(() =>
@@ -3913,10 +3947,17 @@ internal static class FpsCapture
                 while (!parent.WaitForExit(500) && !process.HasExited)
                 {
                 }
+                if (parent.HasExited)
+                {
+                    Kill(process);
+                    return -1;
+                }
             }
             catch
             {
                 // processus appelant déjà terminé
+                Kill(process);
+                return -1;
             }
         }
         else
@@ -3924,6 +3965,18 @@ internal static class FpsCapture
             process.WaitForExit();
         }
 
+        if (!process.HasExited)
+        {
+            Kill(process);
+            return -1;
+        }
+
+        Program.WriteLog("FPS : PresentMon arrêté (code " + process.ExitCode + ")");
+        return process.ExitCode;
+    }
+
+    private static void Kill(Process process)
+    {
         try
         {
             if (!process.HasExited)
@@ -3938,7 +3991,6 @@ internal static class FpsCapture
         {
             // déjà terminé
         }
-        return 0;
     }
 }
 
