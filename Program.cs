@@ -4270,8 +4270,10 @@ internal sealed class Renderer : IDisposable
         lock (_frameGate)
         {
             Program.DrawFrame(_graphics, _base, _drives.Length, _traffic, _system, _status());
+            // L'encodage lit la trame : il doit rester dans la section verrouillée,
+            // sinon l'aperçu en direct ne peut pas la cloner en même temps.
+            return Program.EncodeJpeg(_frame, _quality);
         }
-        return Program.EncodeJpeg(_frame, _quality);
     }
 
     public void Dispose()
@@ -7437,12 +7439,19 @@ internal sealed class LivePreview : Control
 
     private void RefreshFrame()
     {
-        Bitmap? frame = _snapshot();
-        if (frame is null)
-            return;
-        _frame?.Dispose();
-        _frame = frame;
-        Invalidate();
+        try
+        {
+            Bitmap? frame = _snapshot();
+            if (frame is null)
+                return;
+            _frame?.Dispose();
+            _frame = frame;
+            Invalidate();
+        }
+        catch
+        {
+            // un aperçu ne doit jamais faire tomber l'application
+        }
     }
 
     protected override void OnPaint(PaintEventArgs e)
