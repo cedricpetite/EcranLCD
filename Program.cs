@@ -1399,34 +1399,7 @@ internal static class Program
 
         for (int i = 1; i < count; i++)
             g.DrawLine(FpsPenFor((values[i - 1] + values[i]) / 2), points[i - 1], points[i]);
-
-        DrawAverageLine(g, count, graph, max);
     }
-
-    // Moyenne glissante sur 5 s, superposée aux FPS instantanés (ligne lissée).
-    private static void DrawAverageLine(Graphics g, int count, RectangleF graph, double max)
-    {
-        var points = new PointF[count];
-        float step = (graph.Width - 1f) / (count - 1);
-        double sum = 0;
-        int start = 0;
-        for (int i = 0; i < count; i++)
-        {
-            sum += FpsSampler.At(i);
-            while (start < i && FpsSampler.Stamp(i) - FpsSampler.Stamp(start) > 5000)
-                sum -= FpsSampler.At(start++);
-
-            double average = sum / (i - start + 1);
-            float x = graph.Left + i * step;
-            float y = graph.Bottom - (float)(average / max * (graph.Height - 2));
-            points[i] = new PointF(x, Math.Min(y, graph.Bottom - 1f));
-        }
-
-        g.DrawLines(AveragePen, points);
-    }
-
-    private static readonly Pen AveragePen =
-        new(Color.FromArgb(210, 236, 236, 242), 1.6f) { LineJoin = LineJoin.Round };
 
     // Couleur d'un niveau de FPS : rouge (0) → ambre (60) → vert (200), en continu.
     private static Color FpsColor(double fps)
@@ -3358,9 +3331,6 @@ internal sealed class TimeHistory
         return (start + index) % Capacity;
     }
 
-    // Horodatage de l'échantillon (pour les moyennes glissantes dans le temps).
-    public long Stamp(int index) => _stamps[Index(index)];
-
     // Vide l'historique (nouveau jeu, nouvelle mesure…).
     public void Clear()
     {
@@ -3535,8 +3505,6 @@ internal static class FpsSampler
     internal static bool Capturing => _connected;
 
     internal static double At(int index) => Values[History.Index(index)];
-
-    internal static long Stamp(int index) => History.Stamp(index);
 
     // Erreur à signaler une seule fois à l'utilisateur (null si rien à dire).
     internal static string? ConsumeError()
