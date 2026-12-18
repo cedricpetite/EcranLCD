@@ -3920,6 +3920,8 @@ internal static class FpsSampler
 // nommé fourni par l'instance principale, jusqu'à ce que celle-ci se termine.
 internal static class FpsCapture
 {
+    private readonly record struct CaptureResult(bool StoppedByParent, int ExitCode, int Lines, long ElapsedMs);
+
     internal static int Run(string pipeName, int parentPid)
     {
         if (pipeName.Length == 0)
@@ -3943,18 +3945,23 @@ internal static class FpsCapture
             return 1;
         }
 
-        // Un échec immédiat de PresentMon (conflit de session ETW passager…) est
-        // retenté tant que l'application appelante tourne.
+        KillStaleCaptures();
+
+        // Une tentative qui n'a livré aucune donnée est retentée tant que
+        // l'application appelante tourne (conflit de session ETW passager…).
         for (int attempt = 1; attempt <= 3; attempt++)
         {
             if (parentPid > 0 && !IsAlive(parentPid))
                 return 0;
 
-            int code = CaptureOnce(writer, presentMon, parentPid);
-            if (code <= 0 || attempt == 3)
-                return code > 0 ? 1 : 0;
+            CaptureResult result = CaptureOnce(writer, presentMon, parentPid);
+            if (result.StoppedByParent)
+                return 0;
+            if (attempt == 3 || result.Lines > 0 || result.ElapsedMs >= 10_000)
+                return result.ExitCode == 0 ? 0 : 1;
 
-            Program.WriteLog("FPS : PresentMon a échoué (code " + code + "), nouvelle tentative");
+            Program.WriteLog("FPS : PresentMon a échoué (code " + result.ExitCode
+                + "), nouvelle tentative");
             Thread.Sleep(3000);
         }
         return 0;
@@ -3973,10 +3980,45 @@ internal static class FpsCapture
         }
     }
 
-    // Une session de capture ; renvoie -1 si elle s'est arrêtée avec l'application
-    // appelante, sinon le code de sortie de PresentMon.
-    private static int CaptureOnce(StreamWriter writer, string presentMon, int parentPid)
+    // Termine une éventuelle capture PresentMon laissée par une session précédente :
+    // quand l'application est arrêtée brutalement, son enfant peut survivre et
+    // gêner la nouvelle session.
+    private static void KillStaleCaptures()
     {
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(
+                "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = 'PresentMon.exe'");
+            foreach (ManagementObject process in searcher.Get())
+            {
+                if (process["CommandLine"] is not string command
+                    || !command.Contains("--session_name EcranLCD", StringComparison.Ordinal))
+                    continue;
+                try
+                {
+                    int pid = Convert.ToInt32(process["ProcessId"], CultureInfo.InvariantCulture);
+                    using Process stale = Process.GetProcessById(pid);
+                    stale.Kill();
+                    Program.WriteLog("FPS : PresentMon orphelin arrêté (" + pid + ")");
+                }
+                catch
+                {
+                    // déjà terminé
+                }
+            }
+        }
+        catch
+        {
+            // sans conséquence pour la capture
+        }
+    }
+
+    // Une session de capture ; StoppedByParent si elle s'est arrêtée avec
+    // l'application appelante.
+    private static CaptureResult CaptureOnce(StreamWriter writer, string presentMon, int parentPid)
+    {
+        long started = Environment.TickCount64;
+        int lines = 0;
         using var process = new Process
         {
             StartInfo = new ProcessStartInfo(presentMon,
@@ -3996,7 +4038,7 @@ internal static class FpsCapture
         {
             writer.WriteLine("ERROR " + ex.Message);
             Program.WriteLog("FPS : PresentMon n'a pas démarré - " + ex.Message);
-            return -1;
+            return new CaptureResult(false, -1, 0, 0);
         }
 
         var reader = new Thread(() =>
@@ -4005,7 +4047,10 @@ internal static class FpsCapture
             {
                 string? line;
                 while ((line = process.StandardOutput.ReadLine()) is not null)
+                {
                     writer.WriteLine(line);
+                    Interlocked.Increment(ref lines);
+                }
             }
             catch
             {
@@ -4034,14 +4079,14 @@ internal static class FpsCapture
                 if (parent.HasExited)
                 {
                     Kill(process);
-                    return -1;
+                    return new CaptureResult(true, -1, lines, Environment.TickCount64 - started);
                 }
             }
             catch
             {
                 // processus appelant déjà terminé
                 Kill(process);
-                return -1;
+                return new CaptureResult(true, -1, lines, Environment.TickCount64 - started);
             }
         }
         else
@@ -4052,11 +4097,11 @@ internal static class FpsCapture
         if (!process.HasExited)
         {
             Kill(process);
-            return -1;
+            return new CaptureResult(true, -1, lines, Environment.TickCount64 - started);
         }
 
         Program.WriteLog("FPS : PresentMon arrêté (code " + process.ExitCode + ")");
-        return process.ExitCode;
+        return new CaptureResult(false, process.ExitCode, lines, Environment.TickCount64 - started);
     }
 
     private static void Kill(Process process)
