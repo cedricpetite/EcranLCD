@@ -77,13 +77,15 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 
 ### 💡 Éclairage ARGB
 
-- **RGB ON / RGB OFF / RGB AUTO** depuis le menu.
-- **Couleur** : palette prête à l'emploi (rouge, orange, ambre, vert, cyan, bleu, violet, rose, blanc) ou sélecteur complet, appliquée à tous les appareils. La dernière couleur choisie est réappliquée au démarrage et au rallumage (l'option « Ne plus imposer de couleur » rend la main à OpenRGB).
+Tous les réglages sont réunis dans la fenêtre **Éclairage ARGB…** (clic droit sur l'icône) :
+
+- **Mode** : allumé, éteint, ou automatique (**AUTO** : extinction de 21 h à 7 h, rallumage le reste du temps).
+- **Couleur** : palette de neuf teintes pures (rouge, orange, ambre, vert, cyan, bleu, violet, rose, blanc) ou sélecteur complet, appliquée à tous les appareils. La dernière couleur choisie est réappliquée au démarrage et au rallumage (« Ne plus imposer de couleur » rend la main à OpenRGB).
 - **Inverser rouge et vert (carte mère)** : compense les cartes mères dont deux canaux sont permutés (constaté sur certaines ASRock), sans toucher aux autres appareils.
-- **Zones ARGB…** : fenêtre de calibration listant les zones de chaque appareil (PCH, PCB, en-têtes adressables…) - cochez celles qui affichent rouge et vert inversés, « Tester en rouge » applique le résultat immédiatement pour vérifier sur le boîtier, puis Valider l'enregistre. Chaque zone est ensuite inversée individuellement à chaque application de couleur.
-- L'état d'origine est sauvegardé avant extinction et restauré au rallumage.
-- **AUTO** : extinction de 21 h à 7 h, rallumage le reste du temps.
-- Pilotage via le serveur SDK d'OpenRGB (port 6742), démarré au besoin.
+- **Zones ARGB…** : calibration zone par zone (voir ci-dessous).
+- **Ouvrir OpenRGB** en un clic.
+
+L'état d'origine est sauvegardé avant extinction et restauré au rallumage, et l'éclairage est piloté via le serveur SDK d'OpenRGB (port 6742), démarré au besoin.
 
 ### ⏰ Mise en veille
 

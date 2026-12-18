@@ -5959,13 +5959,6 @@ internal sealed class TrayContext : ApplicationContext
     private bool _caseOff;
     private readonly Renderer _renderer;
     private readonly Control _marshal;
-    private ToolStripMenuItem _argbOnItem = null!;
-    private ToolStripMenuItem _argbOffItem = null!;
-    private ToolStripMenuItem _argbAutoItem = null!;
-    private ToolStripMenuItem _argbColorMenu = null!;
-    private ToolStripMenuItem[]? _argbColorItems;
-    private ToolStripMenuItem _argbCustomItem = null!;
-    private ToolStripMenuItem _argbNoColorItem = null!;
     private string _argbMode;
     private bool _argbOff;
     private bool _argbBusy;
@@ -6085,22 +6078,7 @@ internal sealed class TrayContext : ApplicationContext
         AddAlarmSubMenu(menu);
         AddThemeSubMenu(menu);
 
-        var argbMenu = new ToolStripMenuItem("Éclairage ARGB");
-        _argbOnItem = new ToolStripMenuItem("RGB ON");
-        _argbOffItem = new ToolStripMenuItem("RGB OFF");
-        _argbAutoItem = new ToolStripMenuItem("RGB AUTO");
-        _argbOnItem.Click += (_, _) => SetArgbMode("On");
-        _argbOffItem.Click += (_, _) => SetArgbMode("Off");
-        _argbAutoItem.Click += (_, _) => SetArgbMode("Auto");
-        argbMenu.DropDownItems.Add(_argbOnItem);
-        argbMenu.DropDownItems.Add(_argbOffItem);
-        argbMenu.DropDownItems.Add(_argbAutoItem);
-        argbMenu.DropDownItems.Add(new ToolStripSeparator());
-        AddArgbColorSubMenu(argbMenu);
-        argbMenu.DropDownItems.Add(new ToolStripMenuItem("Zones ARGB…", null, (_, _) => ConfigureArgbZones()));
-        argbMenu.DropDownItems.Add(new ToolStripMenuItem("Ouvrir OpenRGB", null, (_, _) => OpenOpenRgb()));
-        menu.Items.Add(argbMenu);
-        UpdateArgbChecks();
+        menu.Items.Add(new ToolStripMenuItem("Éclairage ARGB…", null, (_, _) => OpenArgbForm()));
 
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("Quitter", null, (_, _) => ExitThread()));
@@ -6196,18 +6174,18 @@ internal sealed class TrayContext : ApplicationContext
         action();
     }
 
-    // Choix du menu : Allumé, Éteint ou Automatique.
-    private void SetArgbMode(string mode)
+    // Choix de la fenêtre ARGB : Allumé, Éteint ou Automatique.
+    internal void SetArgbMode(string mode)
     {
         if (_argbBusy)
         {
-            UpdateArgbChecks();
+            NotifyArgbState();
             return;
         }
 
         _argbMode = mode;
         Program.SaveArgbMode(mode);
-        UpdateArgbChecks();
+        NotifyArgbState();
 
         bool shouldOff = mode == "Off" || (mode == "Auto" && Program.IsWithinArgbAutoWindow());
         if (shouldOff != _argbOff)
@@ -6216,12 +6194,14 @@ internal sealed class TrayContext : ApplicationContext
             ShowBalloon("Éclairage RGB automatique : extinction de 21 h à 7 h.", ToolTipIcon.Info);
     }
 
-    private void UpdateArgbChecks()
-    {
-        _argbOnItem.Checked = _argbMode == "On";
-        _argbOffItem.Checked = _argbMode == "Off";
-        _argbAutoItem.Checked = _argbMode == "Auto";
-    }
+    // Prévient la fenêtre ARGB (si ouverte) que l'état a changé.
+    internal event Action? ArgbStateChanged;
+
+    internal string ArgbMode => _argbMode;
+
+    internal bool ArgbBusy => _argbBusy;
+
+    internal void NotifyArgbState() => ArgbStateChanged?.Invoke();
 
     // Vérification périodique du mode automatique (plage 21 h → 7 h).
     private void CheckArgbAuto()
@@ -6262,7 +6242,7 @@ internal sealed class TrayContext : ApplicationContext
     }
 
     // Applique une couleur unie à tous les appareils ARGB.
-    private void ApplyArgbColor(Color color)
+    internal void ApplyArgbColor(Color color)
     {
         RunArgbOperation(
             "Changement de la couleur ARGB…",
@@ -6273,7 +6253,6 @@ internal sealed class TrayContext : ApplicationContext
                 Program.SaveArgbOff(false);
                 int packed = (color.R << 16) | (color.G << 8) | color.B;
                 Program.SaveArgbColor(packed);
-                UpdateArgbColorChecks(packed);
             });
     }
 
@@ -6284,7 +6263,7 @@ internal sealed class TrayContext : ApplicationContext
             return;
 
         _argbBusy = true;
-        SetArgbItemsEnabled(false);
+        NotifyArgbState();
         ShowBalloon(pending, ToolTipIcon.Info);
 
         ThreadPool.QueueUserWorkItem(_ =>
@@ -6304,7 +6283,6 @@ internal sealed class TrayContext : ApplicationContext
             Post(() =>
             {
                 _argbBusy = false;
-                SetArgbItemsEnabled(true);
                 if (ok)
                 {
                     onSuccess();
@@ -6316,21 +6294,13 @@ internal sealed class TrayContext : ApplicationContext
                     _argbRetryAfter = DateTime.Now.AddMinutes(5);
                 }
 
-                UpdateArgbChecks();
+                NotifyArgbState();
                 ShowBalloon(message, ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
             });
         });
     }
 
-    private void SetArgbItemsEnabled(bool enabled)
-    {
-        _argbOnItem.Enabled = enabled;
-        _argbOffItem.Enabled = enabled;
-        _argbAutoItem.Enabled = enabled;
-        _argbColorMenu.Enabled = enabled;
-    }
-
-    private static readonly (string Name, Color Value)[] ArgbColorPresets =
+    internal static readonly (string Name, Color Value)[] ArgbColorPresets =
     {
         ("Rouge", Color.FromArgb(255, 0, 0)),
         ("Orange", Color.FromArgb(255, 128, 0)),
@@ -6343,96 +6313,31 @@ internal sealed class TrayContext : ApplicationContext
         ("Blanc", Color.FromArgb(255, 255, 255)),
     };
 
-    // Sous-menu « Couleur » : teintes prêtes à l'emploi + sélecteur complet.
-    // Une coche indique la couleur actuellement choisie.
-    private void AddArgbColorSubMenu(ToolStripMenuItem argbMenu)
+    // Ne plus réappliquer de couleur au démarrage : OpenRGB reprend la main.
+    internal void ClearArgbColor()
     {
-        var parent = new ToolStripMenuItem("Couleur");
-        int? current = Program.LoadArgbColor();
-        var items = new ToolStripMenuItem[ArgbColorPresets.Length];
-        for (int i = 0; i < ArgbColorPresets.Length; i++)
-        {
-            (string name, Color value) = ArgbColorPresets[i];
-            Color color = value;
-            var item = new ToolStripMenuItem(name) { Image = ColorSwatch(color) };
-            item.Click += (_, _) => ApplyArgbColor(color);
-            parent.DropDownItems.Add(item);
-            items[i] = item;
-        }
-        _argbColorItems = items;
-
-        parent.DropDownItems.Add(new ToolStripSeparator());
-        var swap = new ToolStripMenuItem("Inverser rouge et vert (carte mère)")
-        {
-            CheckOnClick = true,
-            Checked = Program.LoadArgbSwapRedGreen(),
-        };
-        swap.Click += (_, _) =>
-        {
-            Program.SaveArgbSwapRedGreen(swap.Checked);
-            ShowBalloon(swap.Checked
-                ? "Correction rouge/vert activée pour la carte mère."
-                : "Correction rouge/vert désactivée.", ToolTipIcon.Info);
-        };
-        parent.DropDownItems.Add(swap);
-
-        _argbCustomItem = new ToolStripMenuItem("Choisir une couleur…", null,
-            (_, _) => ChooseArgbColor());
-        parent.DropDownItems.Add(_argbCustomItem);
-        _argbNoColorItem = new ToolStripMenuItem("Ne plus imposer de couleur", null, (_, _) =>
-        {
-            Program.SaveArgbColor(null);
-            UpdateArgbColorChecks(null);
-            ShowBalloon("La couleur choisie ne sera plus réappliquée au démarrage.", ToolTipIcon.Info);
-        });
-        parent.DropDownItems.Add(_argbNoColorItem);
-
-        UpdateArgbColorChecks(current);
-        _argbColorMenu = parent;
-        argbMenu.DropDownItems.Add(parent);
+        Program.SaveArgbColor(null);
+        NotifyArgbState();
+        ShowBalloon("La couleur choisie ne sera plus réappliquée au démarrage.", ToolTipIcon.Info);
     }
 
-    // Coche la teinte choisie (ou l'entrée personnalisée si elle ne figure pas dans la palette).
-    private void UpdateArgbColorChecks(int? packed)
+    // Correction rouge/vert pour la carte mère (canaux permutés).
+    internal void SetArgbSwap(bool swap)
     {
-        bool preset = false;
-        if (_argbColorItems is not null)
-        {
-            for (int i = 0; i < _argbColorItems.Length; i++)
-            {
-                Color color = ArgbColorPresets[i].Value;
-                bool match = packed == ((color.R << 16) | (color.G << 8) | color.B);
-                _argbColorItems[i].Checked = match;
-                preset |= match;
-            }
-        }
-
-        if (_argbCustomItem is null)
-            return;
-
-        _argbCustomItem.Checked = packed is not null && !preset;
-        if (packed is int value && !preset)
-        {
-            Bitmap swatch = ColorSwatch(Color.FromArgb((value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF));
-            _argbCustomItem.Image?.Dispose();
-            _argbCustomItem.Image = swatch;
-        }
-
-        _argbNoColorItem.Checked = packed is null;
+        Program.SaveArgbSwapRedGreen(swap);
+        ShowBalloon(swap
+            ? "Correction rouge/vert activée pour la carte mère."
+            : "Correction rouge/vert désactivée.", ToolTipIcon.Info);
     }
 
-    private static Bitmap ColorSwatch(Color color)
+    // Ouvre la fenêtre de réglages de l'éclairage ARGB.
+    internal void OpenArgbForm()
     {
-        var bitmap = new Bitmap(16, 16);
-        using var g = Graphics.FromImage(bitmap);
-        using var brush = new SolidBrush(color);
-        g.FillRectangle(brush, 0, 0, 16, 16);
-        using var pen = new Pen(Color.FromArgb(90, 90, 100));
-        g.DrawRectangle(pen, 0, 0, 15, 15);
-        return bitmap;
+        using var form = new ArgbForm(this);
+        form.ShowDialog();
     }
 
-    private void ChooseArgbColor()
+    internal void ChooseArgbColor()
     {
         using var dialog = new ColorDialog { FullOpen = true, AnyColor = true };
         if (dialog.ShowDialog() == DialogResult.OK)
@@ -6476,7 +6381,7 @@ internal sealed class TrayContext : ApplicationContext
                         _argbMode = mode;
                         _argbOff = shouldOff;
                         Program.SaveArgbOff(shouldOff);
-                        UpdateArgbChecks();
+                        NotifyArgbState();
                     });
                     return;
                 }
@@ -6491,7 +6396,7 @@ internal sealed class TrayContext : ApplicationContext
     }
 
     // Calibration des zones dont les canaux rouge et vert sont inversés.
-    private void ConfigureArgbZones()
+    internal void ConfigureArgbZones()
     {
         using var form = new ArgbZonesForm();
         if (form.ShowDialog() != DialogResult.OK)
@@ -6506,7 +6411,7 @@ internal sealed class TrayContext : ApplicationContext
         ShowBalloon("Zones ARGB enregistrées.", ToolTipIcon.Info);
     }
 
-    private void OpenOpenRgb()
+    internal void OpenOpenRgb()
     {
         string? executable = Program.FindOpenRgb();
         if (executable is null)
@@ -7983,5 +7888,189 @@ internal sealed class ArgbZonesForm : Form
         {
             Cursor = Cursors.Default;
         }
+    }
+}
+
+// Fenêtre de réglages de l'éclairage ARGB (remplace les sous-menus de la zone de
+// notification) : mode, couleur, inversion et zones, appliqués immédiatement.
+internal sealed class ArgbForm : Form
+{
+    private readonly TrayContext _owner;
+    private readonly RadioButton _on;
+    private readonly RadioButton _off;
+    private readonly RadioButton _auto;
+    private readonly CheckBox _noColor;
+    private readonly CheckBox _swap;
+    private readonly List<(Button Button, Color Color)> _swatches = new();
+
+    public ArgbForm(TrayContext owner)
+    {
+        _owner = owner;
+        Text = "Éclairage ARGB";
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        AutoScaleMode = AutoScaleMode.None;
+        BackColor = Color.FromArgb(24, 24, 28);
+        ForeColor = Color.FromArgb(220, 220, 228);
+        ClientSize = new Size(420, 224);
+
+        Controls.Add(Section("Mode", 12));
+        var modeRow = new FlowLayoutPanel
+        {
+            Location = new Point(16, 32),
+            Size = new Size(388, 30),
+            BackColor = Color.Transparent,
+            WrapContents = false,
+        };
+        _on = ModeRadio("Allumé");
+        _off = ModeRadio("Éteint");
+        _auto = ModeRadio("Automatique (21 h - 7 h)");
+        _on.Click += (_, _) => _owner.SetArgbMode("On");
+        _off.Click += (_, _) => _owner.SetArgbMode("Off");
+        _auto.Click += (_, _) => _owner.SetArgbMode("Auto");
+        modeRow.Controls.AddRange(new Control[] { _on, _off, _auto });
+        Controls.Add(modeRow);
+
+        Controls.Add(Section("Couleur", 70));
+        var colorRow = new FlowLayoutPanel
+        {
+            Location = new Point(16, 90),
+            Size = new Size(388, 30),
+            BackColor = Color.Transparent,
+            WrapContents = false,
+        };
+        var tip = new ToolTip();
+        foreach ((string name, Color value) in TrayContext.ArgbColorPresets)
+        {
+            Color color = value;
+            var button = new Button
+            {
+                Size = new Size(34, 24),
+                Margin = new Padding(2),
+                BackColor = color,
+                FlatStyle = FlatStyle.Flat,
+                UseVisualStyleBackColor = false,
+            };
+            button.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 80);
+            button.Click += (_, _) => _owner.ApplyArgbColor(color);
+            tip.SetToolTip(button, name);
+            colorRow.Controls.Add(button);
+            _swatches.Add((button, color));
+        }
+
+        var custom = new Button
+        {
+            Text = "…",
+            Size = new Size(34, 24),
+            Margin = new Padding(2),
+            FlatStyle = FlatStyle.Flat,
+            UseVisualStyleBackColor = false,
+            BackColor = Color.FromArgb(45, 45, 54),
+            ForeColor = Color.FromArgb(220, 220, 228),
+        };
+        custom.Click += (_, _) => _owner.ChooseArgbColor();
+        colorRow.Controls.Add(custom);
+        Controls.Add(colorRow);
+
+        _noColor = new CheckBox
+        {
+            Text = "Ne plus imposer de couleur (rendre la main à OpenRGB)",
+            Location = new Point(16, 128),
+            AutoSize = true,
+            ForeColor = Color.FromArgb(220, 220, 228),
+        };
+        _noColor.Click += (_, _) =>
+        {
+            if (_noColor.Checked)
+                _owner.ClearArgbColor();
+            else
+                RefreshState();
+        };
+        Controls.Add(_noColor);
+
+        _swap = new CheckBox
+        {
+            Text = "Inverser rouge et vert (carte mère)",
+            Location = new Point(16, 154),
+            AutoSize = true,
+            ForeColor = Color.FromArgb(220, 220, 228),
+        };
+        _swap.Click += (_, _) => _owner.SetArgbSwap(_swap.Checked);
+        Controls.Add(_swap);
+
+        var zones = Ui.DialogButton("Zones ARGB…", DialogResult.None, new Size(110, 30));
+        zones.Location = new Point(16, 184);
+        zones.Click += (_, _) => _owner.ConfigureArgbZones();
+        Controls.Add(zones);
+
+        var openRgb = Ui.DialogButton("Ouvrir OpenRGB", DialogResult.None, new Size(120, 30));
+        openRgb.Location = new Point(136, 184);
+        openRgb.Click += (_, _) => _owner.OpenOpenRgb();
+        Controls.Add(openRgb);
+
+        var close = Ui.DialogButton("Fermer", DialogResult.OK, new Size(90, 30));
+        close.Location = new Point(314, 184);
+        Controls.Add(close);
+        AcceptButton = close;
+        CancelButton = close;
+    }
+
+    private static Label Section(string text, int y) => new()
+    {
+        Text = text,
+        Location = new Point(16, y),
+        AutoSize = true,
+        ForeColor = Color.FromArgb(251, 191, 36),
+        Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+    };
+
+    private static RadioButton ModeRadio(string text) => new()
+    {
+        Text = text,
+        AutoSize = true,
+        ForeColor = Color.FromArgb(220, 220, 228),
+        Margin = new Padding(0, 3, 16, 3),
+    };
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        _owner.ArgbStateChanged += RefreshState;
+        RefreshState();
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _owner.ArgbStateChanged -= RefreshState;
+        base.OnFormClosed(e);
+    }
+
+    // Reflète l'état courant : mode, couleur choisie, inversion, opération en cours.
+    private void RefreshState()
+    {
+        _on.Checked = _owner.ArgbMode == "On";
+        _off.Checked = _owner.ArgbMode == "Off";
+        _auto.Checked = _owner.ArgbMode == "Auto";
+
+        int? current = Program.LoadArgbColor();
+        _noColor.Checked = current is null;
+        _swap.Checked = Program.LoadArgbSwapRedGreen();
+
+        foreach ((Button button, Color color) in _swatches)
+        {
+            int packed = (color.R << 16) | (color.G << 8) | color.B;
+            bool selected = current == packed;
+            button.FlatAppearance.BorderSize = selected ? 3 : 1;
+            button.FlatAppearance.BorderColor = selected ? Color.White : Color.FromArgb(70, 70, 80);
+        }
+
+        bool enabled = !_owner.ArgbBusy;
+        _on.Enabled = _off.Enabled = _auto.Enabled = enabled;
+        _noColor.Enabled = enabled;
+        foreach ((Button button, _) in _swatches)
+            button.Enabled = enabled;
     }
 }
