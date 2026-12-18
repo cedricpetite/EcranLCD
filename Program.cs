@@ -7135,7 +7135,6 @@ internal sealed class LayoutForm : Form
 internal sealed class LayoutEditor : Control
 {
     private const int MarginPx = 10;
-    private const float DisabledHeight = 18f;
 
     private readonly List<Program.PanelKind> _order = new();
     private readonly HashSet<Program.PanelKind> _enabled = new();
@@ -7270,9 +7269,13 @@ internal sealed class LayoutEditor : Control
         for (int i = 0; i < _order.Count; i++)
         {
             bool enabled = _enabled.Contains(_order[i]);
-            float height = (enabled ? heights[i] : DisabledHeight) * _scale;
+            // Un tableau masqué garde sa taille (grisée) pour rester lisible.
+            float lcdHeight = enabled
+                ? heights[i]
+                : Program.NaturalPanelHeight(_order[i], g, Drives);
+            float height = lcdHeight * _scale;
             blocks.Add((i, new RectangleF(x, y, width, height), enabled));
-            y += height + (enabled ? Program.PanelGap * _scale : 2f);
+            y += height + Program.PanelGap * _scale;
         }
         return blocks;
     }
