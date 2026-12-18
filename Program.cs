@@ -3892,6 +3892,21 @@ internal static class FpsCapture
 
     internal static int Run(string pipeName, int parentPid)
     {
+        try
+        {
+            return RunCore(pipeName, parentPid);
+        }
+        catch (Exception ex)
+        {
+            // La fermeture du canal avec l'application peut lever « Pipe is broken » :
+            // une fin de capture n'est pas une erreur à montrer à l'utilisateur.
+            Program.WriteLog("FPS : fin de capture (" + ex.Message + ")");
+            return 1;
+        }
+    }
+
+    private static int RunCore(string pipeName, int parentPid)
+    {
         if (pipeName.Length == 0)
             return 1;
 
