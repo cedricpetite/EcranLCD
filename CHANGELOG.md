@@ -12,6 +12,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Modifié
 
+- **Mode performance** : les tableaux FPS et Système s'étirent pour remplir l'écran pendant une partie (le bandeau et les températures gardent leur taille) ; leurs graphiques grandissent d'autant.
 - **Courbe réseau colorée** selon le débit : la teinte évolue progressivement jusqu'à 100 Mo/s en réception et 150 Mo/s en émission.
 
 ### Corrigé

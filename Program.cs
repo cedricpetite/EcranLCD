@@ -983,13 +983,35 @@ internal static class Program
         PanelKind.Clock => ClockPanelHeight(g, driveCount),
         PanelKind.Disks => DiskPanelHeight(driveCount),
         PanelKind.Network => TrafficPanelHeight,
-        PanelKind.Fps => FpsPanelHeight,
-        PanelKind.System => SystemPanelHeight(),
+        PanelKind.Fps => FpsPanelHeightNow,
+        PanelKind.System => SystemPanelHeightNow,
         PanelKind.Temperature => TemperaturePanelHeight,
         PanelKind.Sleep => SleepPanelHeight,
         PanelKind.Hardware => HardwarePanelHeight,
         _ => 0f,
     };
+
+    // Mode performance pendant une partie : seuls le bandeau, les FPS, le système
+    // et les températures sont affichés.
+    private static bool PerformanceLayout => _performanceMode && FpsSampler.GameActive;
+
+    // En mode performance, les tableaux FPS et Système se partagent tout l'espace restant
+    // (au prorata de leur hauteur naturelle) pour remplir l'écran ; le bandeau et les
+    // températures gardent leur taille.
+    private static (float Fps, float System) PerformanceHeights()
+    {
+        float fixedHeight = PerformancePanelHeight + TemperaturePanelHeight + 3 * PanelGap;
+        float remaining = Math.Max(0, PanelHeight - PanelTop - PanelBottom - fixedHeight);
+        float naturalTotal = FpsPanelHeight + SystemPanelHeight();
+        return (remaining * FpsPanelHeight / naturalTotal,
+            remaining * SystemPanelHeight() / naturalTotal);
+    }
+
+    private static float FpsPanelHeightNow =>
+        PerformanceLayout ? PerformanceHeights().Fps : FpsPanelHeight;
+
+    private static float SystemPanelHeightNow =>
+        PerformanceLayout ? PerformanceHeights().System : SystemPanelHeight();
 
     // Hauteur totale de la pile des tableaux visibles.
     private static float StackHeight(Graphics g, int driveCount)
@@ -1247,9 +1269,13 @@ internal static class Program
         const float graphLeft = 20f;
         const float graphTopOffset = 36f;
         const float graphWidth = 320f;
-        const float graphHeight = 62f;
 
-        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, FpsPanelHeight);
+        // En mode performance, le panneau s'étire : le graphique occupe toute la place
+        // laissée entre l'en-tête et la ligne de statistiques.
+        float height = FpsPanelHeightNow;
+        float graphHeight = height - graphTopOffset - 30f;
+
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, height);
         DrawPanelBackground(g, panel);
 
         Font titleFont = Ui.Regular;
@@ -1314,7 +1340,7 @@ internal static class Program
                 + " · min " + stats.Min.ToString("0", CultureInfo.InvariantCulture)
             : "aucune image mesurée";
         g.DrawString(statsText, statsFont, scaleBrush,
-            new RectangleF(20, top + 102, 320, 14), near);
+            new RectangleF(20, top + height - 26, 320, 14), near);
     }
 
     // Remplit l'aire sous la courbe des FPS puis trace la courbe, colorée selon le
@@ -1370,9 +1396,13 @@ internal static class Program
         const float graphLeft = 20f;
         const float graphTopOffset = 34f;
         const float graphWidth = 320f;
-        const float graphHeight = 58f;
 
-        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, SystemPanelHeight());
+        // En mode performance, le panneau s'étire : le graphique grandit et la légende
+        // reste collée en bas.
+        float height = SystemPanelHeightNow;
+        float graphHeight = height - graphTopOffset - 48f;
+
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, height);
         DrawPanelBackground(g, panel);
 
         Font titleFont = Ui.Regular;
@@ -1421,7 +1451,7 @@ internal static class Program
             new RectangleF(graph.Right - 60, graph.Top + 1, 60, 10), right);
 
         // Légende sous le graphique, en grande police (deux lignes).
-        float legendY = top + 96;
+        float legendY = top + height - 44f;
         g.DrawString("CPU " + FormatPercent(system?.CpuNow ?? 0), valueFont, cpuBrush,
             new RectangleF(20, legendY, 145, 18), near);
         g.DrawString("RAM " + FormatPercent(system?.RamNow ?? 0), valueFont, ramBrush,
