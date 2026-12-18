@@ -31,6 +31,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Fréquence réglable** : 0,25 s, 0,5 s ou 1 s.
 - **Alignement des tableaux** en haut ou en bas de l'écran.
 - **Tableaux activables individuellement** : chacun peut être masqué sans toucher aux autres.
+- **Remplissage automatique** : si la pile n'occupe pas toute la hauteur, les tableaux à graphique (Réseau, FPS, Système) s'étirent pour occuper 100 % de l'écran ; l'horloge se réduit au contraire si tout ne tient pas.
 - **Disposition visuelle** : une fenêtre montre l'écran LCD à l'échelle - glissez les tableaux pour changer leur ordre, cliquez leur case pour les afficher ou les masquer, et la validation est refusée si la pile dépasse l'écran.
 - **Horloge élastique** : elle se réduit automatiquement (police comprise) pour que tous les autres tableaux visibles tiennent entièrement dans l'écran.
 - **Extinction de l'écran** d'un clic (l'image noire remplace l'affichage).
@@ -40,7 +41,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Horloge** : heure courante, en grand.
 - **Disques** : lettre, nom, espace total / utilisé / libre pour chaque disque fixe ou amovible.
 - **Réseau** : débits montant et descendant lissés sur 2 secondes, avec les courbes des 60 dernières secondes dont la couleur évolue avec le débit (jusqu'à 100 Mo/s en réception et 150 Mo/s en émission).
-- **FPS du jeu** : images par seconde du jeu au premier plan, avec la courbe des 60 dernières secondes (masqué par défaut).
+- **FPS du jeu** : images par seconde du jeu au premier plan, avec la courbe des 60 dernières secondes - affiché uniquement en mode performance.
 - **Système** : quatre courbes (CPU, RAM, disque, GPU) et les valeurs courantes.
 - **Températures** : CPU, GPU et SSD avec jauges colorées.
 - **Mise en veille** : délai restant avant extinction, cible et plage horaire.
@@ -55,7 +56,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Courbe colorée selon les FPS** : verte (≥ 60, fluide), ambre (30 à 60), rouge (< 30, saccadé) - segment par segment, et la valeur affichée prend la même couleur.
 - **Statistiques de la partie** sous le graphique : moyenne, 1 % low, 0,1 % low et minimum, calculés sur les temps de frame réels.
 - Capture par **PresentMon** (ETW, aucune injection dans le jeu, compatible avec tous les GPU et anti-triches).
-- Le tableau est **masqué par défaut** ; une fois affiché, la première capture demande l'**élévation** (une demande UAC par session), ensuite silencieuse.
+- Le tableau FPS est **réservé au mode performance** : il apparaît pendant une partie avec le bandeau, le système et les températures, et la première capture demande l'**élévation** (une demande UAC par session), ensuite silencieuse.
 - La capture tourne dans une copie élevée de l'application et transmet ses données par un canal local ; **rien n'est écrit sur le disque** et elle s'arrête avec l'application.
 
 ### 🎨 Thèmes

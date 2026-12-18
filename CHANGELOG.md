@@ -13,6 +13,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Modifié
 
+- **Le tableau FPS est réservé au mode performance** : il n'est plus un tableau séparé du menu et ne s'affiche qu'avec le bandeau, le système et les températures pendant une partie.
+- **Remplissage de l'écran** : quand la pile n'occupe pas toute la hauteur, les tableaux à graphique (Réseau, FPS, Système) s'étirent pour l'occuper entièrement ; leurs graphiques grandissent d'autant.
 - **Mode performance** : les tableaux FPS et Système s'étirent pour remplir l'écran pendant une partie (le bandeau et les températures gardent leur taille) ; leurs graphiques grandissent d'autant.
 - **Courbe réseau colorée** selon le débit : la teinte évolue progressivement jusqu'à 100 Mo/s en réception et 150 Mo/s en émission.
 

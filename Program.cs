@@ -680,11 +680,11 @@ internal static class Program
         if (IsVisible(PanelKind.Clock))
             DrawClockPanel(g, DateTime.Now, PanelTopOf(g, driveCount, PanelKind.Clock), driveCount);
         if (IsVisible(PanelKind.Network))
-            DrawTrafficPanel(g, traffic, TrafficTop(g, driveCount));
+            DrawTrafficPanel(g, traffic, TrafficTop(g, driveCount), driveCount);
         if (IsVisible(PanelKind.Fps))
-            DrawFpsPanel(g, FpsTop(g, driveCount));
+            DrawFpsPanel(g, FpsTop(g, driveCount), driveCount);
         if (IsVisible(PanelKind.System))
-            DrawSystemPanel(g, system, SystemTop(g, driveCount));
+            DrawSystemPanel(g, system, SystemTop(g, driveCount), driveCount);
         if (IsVisible(PanelKind.Temperature))
             DrawTemperaturePanel(g, TemperatureTop(g, driveCount));
         if (IsVisible(PanelKind.Sleep))
@@ -874,9 +874,10 @@ internal static class Program
         set => _panelOrder = value;
     }
 
-    // Ordre par défaut, sans le bandeau du mode performance (réglé séparément).
+    // Ordre par défaut, sans les tableaux automatiques (bandeau performance, FPS).
     internal static IEnumerable<PanelKind> EditablePanelOrder =>
-        DefaultPanelOrder.Where(kind => kind != PanelKind.Performance);
+        DefaultPanelOrder.Where(kind =>
+            kind != PanelKind.Performance && kind != PanelKind.Fps);
 
     // État de la mise en veille, transmis au rendu du 6e tableau.
     internal readonly record struct SleepStatus(bool Enabled, bool InWindow, bool Sleeping,
@@ -914,11 +915,12 @@ internal static class Program
             : _visiblePanels;
 
     // Tableau effectivement affiché : retenu dans la configuration courante et,
-    // pour les FPS, uniquement pendant une partie.
+    // pour les FPS, uniquement pendant une partie en mode performance.
     private static bool IsVisible(PanelKind kind)
     {
-        PanelKind panels = EffectivePanels;
-        return (panels & kind) != 0 && (kind != PanelKind.Fps || FpsSampler.GameActive);
+        if (kind == PanelKind.Fps)
+            return PerformanceLayout;
+        return (EffectivePanels & kind) != 0;
     }
 
     private static float DiskPanelHeight(int driveCount) =>
@@ -967,38 +969,52 @@ internal static class Program
         return _clockFontFit;
     }
 
-    // Hauteur de l'horloge : naturelle, sauf si la pile des tableaux visibles
-    // dépasse l'écran - elle se réduit alors juste assez pour que tout tienne.
-    private static float ClockPanelHeight(Graphics g, int driveCount)
-    {
-        float natural = ClockFont().GetHeight(g) + 16f;
-        if (!IsVisible(PanelKind.Clock))
-            return natural;
+    // Hauteur d'un tableau donné.
+    private static float PanelHeightOf(PanelKind kind, Graphics g, int driveCount) =>
+        ComputeHeights(g, driveCount).TryGetValue(kind, out float height) ? height : 0f;
 
-        float available = PanelHeight - PanelTop - PanelBottom;
-        float others = 0;
-        int count = 0;
+    // Hauteurs effectives des tableaux visibles : l'horloge se réduit si la pile déborde
+    // de l'écran, et les tableaux à graphique s'étirent s'il reste de la place, pour
+    // occuper toute la hauteur disponible.
+    private static Dictionary<PanelKind, float> ComputeHeights(Graphics g, int driveCount)
+    {
+        var heights = new Dictionary<PanelKind, float>();
         foreach (PanelKind kind in PanelOrder)
         {
-            if (!IsVisible(kind))
-                continue;
-            count++;
-            if (kind != PanelKind.Clock)
-                others += PanelHeightOf(kind, g, driveCount);
+            if (IsVisible(kind))
+                heights[kind] = NaturalPanelHeight(kind, g, driveCount);
         }
 
-        float budget = available - others - Math.Max(0, count - 1) * PanelGap;
-        return Math.Clamp(budget, ClockMinHeight, natural);
-    }
+        if (heights.Count == 0)
+            return heights;
 
-    // Hauteur d'un tableau donné.
-    private static float PanelHeightOf(PanelKind kind, Graphics g, int driveCount) => kind switch
-    {
-        PanelKind.Clock => ClockPanelHeight(g, driveCount),
-        PanelKind.Fps => FpsPanelHeightNow,
-        PanelKind.System => SystemPanelHeightNow,
-        _ => NaturalPanelHeight(kind, g, driveCount),
-    };
+        float gaps = (heights.Count - 1) * PanelGap;
+        float total = heights.Values.Sum() + gaps;
+        float available = StackAvailableHeight;
+
+        if (total > available && heights.ContainsKey(PanelKind.Clock))
+        {
+            heights[PanelKind.Clock] = Math.Max(ClockMinHeight,
+                heights[PanelKind.Clock] - (total - available));
+            total = heights.Values.Sum() + gaps;
+        }
+
+        if (total < available)
+        {
+            PanelKind[] stretch = { PanelKind.Network, PanelKind.Fps, PanelKind.System };
+            float stretchable = stretch.Where(heights.ContainsKey).Sum(kind => heights[kind]);
+            if (stretchable > 0)
+            {
+                float extra = available - total;
+                foreach (PanelKind kind in stretch)
+                {
+                    if (heights.TryGetValue(kind, out float height))
+                        heights[kind] = height + extra * height / stretchable;
+                }
+            }
+        }
+        return heights;
+    }
 
     // Hauteur naturelle d'un tableau, indépendante de l'état d'affichage courant
     // (l'horloge n'est pas encore réduite : la fenêtre de disposition s'en charge).
@@ -1019,24 +1035,6 @@ internal static class Program
     // Mode performance pendant une partie : seuls le bandeau, les FPS, le système
     // et les températures sont affichés.
     private static bool PerformanceLayout => _performanceMode && FpsSampler.GameActive;
-
-    // En mode performance, les tableaux FPS et Système se partagent tout l'espace restant
-    // (au prorata de leur hauteur naturelle) pour remplir l'écran ; le bandeau et les
-    // températures gardent leur taille.
-    private static (float Fps, float System) PerformanceHeights()
-    {
-        float fixedHeight = PerformancePanelHeight + TemperaturePanelHeight + 3 * PanelGap;
-        float remaining = Math.Max(0, PanelHeight - PanelTop - PanelBottom - fixedHeight);
-        float naturalTotal = FpsPanelHeight + SystemPanelHeight();
-        return (remaining * FpsPanelHeight / naturalTotal,
-            remaining * SystemPanelHeight() / naturalTotal);
-    }
-
-    private static float FpsPanelHeightNow =>
-        PerformanceLayout ? PerformanceHeights().Fps : FpsPanelHeight;
-
-    private static float SystemPanelHeightNow =>
-        PerformanceLayout ? PerformanceHeights().System : SystemPanelHeight();
 
     // Hauteur totale de la pile des tableaux visibles.
     private static float StackHeight(Graphics g, int driveCount)
@@ -1122,9 +1120,10 @@ internal static class Program
             new RectangleF(PanelLeft, top + 31, PanelWidthPx, 16), center);
     }
 
+    // Hauteur de l'horloge : celle du layout (réduite si la pile déborde de l'écran).
     private static void DrawClockPanel(Graphics g, DateTime time, float top, int driveCount)
     {
-        float height = ClockPanelHeight(g, driveCount);
+        float height = PanelHeightOf(PanelKind.Clock, g, driveCount);
         var panel = new RectangleF(PanelLeft, top, PanelWidthPx, height);
 
         DrawPanelBackground(g, panel);
@@ -1215,14 +1214,16 @@ internal static class Program
     }
 
     // Panneau « Réseau » : débits instantanés + courbes des 60 dernières secondes.
-    private static void DrawTrafficPanel(Graphics g, TrafficSampler? traffic, float top)
+    private static void DrawTrafficPanel(Graphics g, TrafficSampler? traffic, float top, int driveCount)
     {
         const float graphLeft = 20f;
         const float graphTopOffset = 36f;
         const float graphWidth = 320f;
-        const float graphHeight = 62f;
 
-        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, TrafficPanelHeight);
+        float height = PanelHeightOf(PanelKind.Network, g, driveCount);
+        float graphHeight = height - graphTopOffset - 10f;
+
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, height);
         DrawPanelBackground(g, panel);
 
         Font titleFont = Ui.Regular;
@@ -1289,7 +1290,7 @@ internal static class Program
     }
 
     // Panneau « FPS du jeu » : images par seconde du jeu au premier plan + courbe sur 60 s.
-    private static void DrawFpsPanel(Graphics g, float top)
+    private static void DrawFpsPanel(Graphics g, float top, int driveCount)
     {
         const float graphLeft = 20f;
         const float graphTopOffset = 36f;
@@ -1297,7 +1298,7 @@ internal static class Program
 
         // En mode performance, le panneau s'étire : le graphique occupe toute la place
         // laissée entre l'en-tête et la ligne de statistiques.
-        float height = FpsPanelHeightNow;
+        float height = PanelHeightOf(PanelKind.Fps, g, driveCount);
         float graphHeight = height - graphTopOffset - 30f;
 
         var panel = new RectangleF(PanelLeft, top, PanelWidthPx, height);
@@ -1416,7 +1417,7 @@ internal static class Program
     private static Pen FpsPenFor(double fps) => fps >= 60 ? FpsHighPen : fps >= 30 ? FpsMidPen : FpsLowPen;
 
     // Panneau « Système » : CPU, mémoire et activité disque sur un même graphique 0-100 %.
-    private static void DrawSystemPanel(Graphics g, SystemSampler? system, float top)
+    private static void DrawSystemPanel(Graphics g, SystemSampler? system, float top, int driveCount)
     {
         const float graphLeft = 20f;
         const float graphTopOffset = 34f;
@@ -1424,7 +1425,7 @@ internal static class Program
 
         // En mode performance, le panneau s'étire : le graphique grandit et la légende
         // reste collée en bas.
-        float height = SystemPanelHeightNow;
+        float height = PanelHeightOf(PanelKind.System, g, driveCount);
         float graphHeight = height - graphTopOffset - 48f;
 
         var panel = new RectangleF(PanelLeft, top, PanelWidthPx, height);
@@ -2038,7 +2039,8 @@ internal static class Program
             if (Enum.TryParse(name, true, out PanelKind kind))
                 panels |= kind;
         }
-        return panels;
+        // Le FPS est réservé au mode performance : il n'est plus un tableau à part.
+        return panels & ~PanelKind.Fps;
     }
 
     // Ordre des tableaux, mémorisé dans le registre ; le bandeau du mode performance
@@ -2060,8 +2062,20 @@ internal static class Program
 
         foreach (PanelKind kind in DefaultPanelOrder)
         {
-            if (!order.Contains(kind))
-                order.Add(kind);
+            if (order.Contains(kind))
+                continue;
+            // Insère le tableau manquant après son prédécesseur par défaut le plus proche.
+            int insert = 0;
+            for (int i = Array.IndexOf(DefaultPanelOrder, kind) - 1; i >= 0; i--)
+            {
+                int position = order.IndexOf(DefaultPanelOrder[i]);
+                if (position >= 0)
+                {
+                    insert = position + 1;
+                    break;
+                }
+            }
+            order.Insert(insert, kind);
         }
 
         order.Remove(PanelKind.Performance);
@@ -5587,6 +5601,8 @@ internal sealed class TrayContext : ApplicationContext
         {
             Program.PerformanceMode = performanceItem.Checked;
             Program.SavePerformanceMode(performanceItem.Checked);
+            if (!performanceItem.Checked)
+                FpsSampler.StopCapture();
             _renderer.RemakeBase();
             ShowBalloon(performanceItem.Checked
                 ? "Mode performance activé pendant les parties."
@@ -6135,12 +6151,12 @@ internal sealed class TrayContext : ApplicationContext
     }
 
     private static readonly string[] PanelLabels =
-        { "Horloge", "Disques", "Réseau", "FPS du jeu", "Système", "Températures", "Mise en veille", "Matériel" };
+        { "Horloge", "Disques", "Réseau", "Système", "Températures", "Mise en veille", "Matériel" };
 
     private static readonly Program.PanelKind[] PanelKinds =
     {
         Program.PanelKind.Clock, Program.PanelKind.Disks, Program.PanelKind.Network,
-        Program.PanelKind.Fps, Program.PanelKind.System, Program.PanelKind.Temperature,
+        Program.PanelKind.System, Program.PanelKind.Temperature,
         Program.PanelKind.Sleep, Program.PanelKind.Hardware,
     };
 
@@ -6201,16 +6217,6 @@ internal sealed class TrayContext : ApplicationContext
 
         Program.VisiblePanels = panels;
         Program.SaveVisiblePanels(panels);
-
-        // Le tableau FPS : démarre la capture (et son autorisation) quand on l'active,
-        // l'arrête quand on le désactive.
-        if (flag == Program.PanelKind.Fps)
-        {
-            if (visible)
-                FpsSampler.RequestCapture();
-            else
-                FpsSampler.StopCapture();
-        }
 
         // Recalcule la pile (positions) et renvoie la trame.
         _renderer.RemakeBase();
@@ -6935,7 +6941,7 @@ internal sealed class LayoutEditor : Control
         Program.PanelKind visible = Program.VisiblePanels;
         foreach (Program.PanelKind kind in Program.PanelOrder)
         {
-            if (kind == Program.PanelKind.Performance)
+            if (kind == Program.PanelKind.Performance || kind == Program.PanelKind.Fps)
                 continue;
             _order.Add(kind);
             if ((visible & kind) != 0)
