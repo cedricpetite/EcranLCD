@@ -5970,8 +5970,6 @@ internal sealed class TrayContext : ApplicationContext
         };
         _startupItem.Click += (_, _) => ToggleStartup(_startupItem.Checked);
         menu.Items.Add(_startupItem);
-        menu.Items.Add(new ToolStripMenuItem("Choisir une image…", null, (_, _) => ChooseImage()));
-        menu.Items.Add(new ToolStripMenuItem("Recharger l'image", null, (_, _) => ReloadImage()));
         menu.Items.Add(new ToolStripMenuItem("Disposition des tableaux…", null, (_, _) => EditLayout()));
 
         // Mode performance : pendant une partie, seuls le bandeau, les FPS, le système
@@ -6476,7 +6474,8 @@ internal sealed class TrayContext : ApplicationContext
     // Ouvre la fenêtre de disposition : ordre, tableaux affichés, alignement et fréquence.
     private void EditLayout()
     {
-        using var form = new LayoutForm(_renderer, _intervalSeconds);
+        using var form = new LayoutForm(_renderer.PreviewLayout, _intervalSeconds,
+            ChooseImage, ReloadImage);
         if (form.ShowDialog() != DialogResult.OK)
             return;
 
@@ -7137,7 +7136,8 @@ internal sealed class LayoutForm : Form
     private Program.PanelAlignment _alignment;
     private double _interval;
 
-    public LayoutForm(Renderer renderer, double interval)
+    public LayoutForm(Func<Program.PanelKind, Program.PanelKind[], Program.PanelAlignment, Bitmap?> preview,
+        double interval, Action chooseImage, Action reloadImage)
     {
         Text = "Disposition des tableaux";
         FormBorderStyle = FormBorderStyle.FixedSingle;
@@ -7154,6 +7154,8 @@ internal sealed class LayoutForm : Form
 
         _editor = new LayoutEditor { Dock = DockStyle.Fill };
         _editor.Changed += (_, _) => UpdateValidate();
+        _editor.ChooseImageRequested += (_, _) => chooseImage();
+        _editor.ReloadImageRequested += (_, _) => reloadImage();
 
         var previewTitle = new Label
         {
@@ -7172,7 +7174,7 @@ internal sealed class LayoutForm : Form
             BackColor = Color.FromArgb(14, 14, 18),
         };
         var livePreview = new LivePreview(
-            () => renderer.PreviewLayout(_editor.VisiblePanels, _editor.Order, _alignment))
+            () => preview(_editor.VisiblePanels, _editor.Order, _alignment))
         { Dock = DockStyle.Fill };
         livePreview.SetUpdateInterval((int)Math.Round(_interval * 1000));
         previewHost.Controls.Add(livePreview);
@@ -7301,6 +7303,10 @@ internal sealed class LayoutEditor : Control
     private RectangleF _screen;
 
     public event EventHandler? Changed;
+
+    // Actions du menu de l'image, proposées sous la liste.
+    public event EventHandler? ChooseImageRequested;
+    public event EventHandler? ReloadImageRequested;
 
     public LayoutEditor()
     {
@@ -7542,6 +7548,25 @@ internal sealed class LayoutEditor : Control
                 : Color.FromArgb(110, 110, 120));
             g.DrawString(Label(_order[i]), Ui.Small, text, 26, y + 1);
         }
+
+        // Actions de l'image, sous la liste.
+        for (int i = 0; i < 2; i++)
+        {
+            RectangleF button = ButtonRect(i);
+            using (var fill = new SolidBrush(Color.FromArgb(32, 32, 38)))
+                g.FillRectangle(fill, button);
+            using (var border = new Pen(Color.FromArgb(80, 80, 92)))
+                g.DrawRectangle(border, button.X, button.Y, button.Width, button.Height);
+            using var text = new SolidBrush(Color.FromArgb(220, 220, 228));
+            g.DrawString(i == 0 ? "Choisir une image…" : "Recharger l'image", Ui.Small, text,
+                button.X + 8, button.Y + 5);
+        }
+    }
+
+    private RectangleF ButtonRect(int index)
+    {
+        float y = MarginPx + _order.Count * RowHeight + 12 + index * 34;
+        return new RectangleF(8, y, ListWidth - 24, 26);
     }
 
     private void DrawBlock(Graphics g, RectangleF block, Program.PanelKind kind, bool dragging)
@@ -7588,7 +7613,21 @@ internal sealed class LayoutEditor : Control
         {
             int row = (e.Y - MarginPx) / RowHeight;
             if (row >= 0 && row < _order.Count)
+            {
                 Toggle(row);
+                return;
+            }
+
+            for (int i = 0; i < 2; i++)
+            {
+                if (!ButtonRect(i).Contains(e.X, e.Y))
+                    continue;
+                if (i == 0)
+                    ChooseImageRequested?.Invoke(this, EventArgs.Empty);
+                else
+                    ReloadImageRequested?.Invoke(this, EventArgs.Empty);
+                return;
+            }
             return;
         }
 
