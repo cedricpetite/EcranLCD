@@ -7137,6 +7137,8 @@ internal sealed class LayoutForm : Form
             _alignment = _alignment == Program.PanelAlignment.Top
                 ? Program.PanelAlignment.Bottom
                 : Program.PanelAlignment.Top;
+            _editor.Alignment = _alignment;
+            _editor.Invalidate();
             UpdateSettingTexts();
         };
         _intervalButton = SettingButton();
@@ -7278,6 +7280,9 @@ internal sealed class LayoutEditor : Control
     public Program.PanelKind VisiblePanels =>
         _enabled.Aggregate(Program.PanelKind.None, (set, kind) => set | kind);
 
+    // Alignement de la pile dans l'aperçu (mis à jour par la fenêtre).
+    public Program.PanelAlignment Alignment { get; set; } = Program.Alignment;
+
     // Vrai si la disposition tient dans l'écran (horloge élastique comprise).
     public bool Fits
     {
@@ -7374,8 +7379,23 @@ internal sealed class LayoutEditor : Control
     {
         UpdateMetrics();
         float[] heights = Heights(g);
+
+        float total = 0;
+        int enabled = 0;
+        for (int i = 0; i < _order.Count && _enabled.Contains(_order[i]); i++)
+        {
+            total += heights[i];
+            enabled++;
+        }
+        total += Math.Max(0, enabled - 1) * Program.PanelGap;
+
+        // Même règle que l'application : collé en haut ou en bas de l'écran.
+        float offset = Alignment == Program.PanelAlignment.Top
+            ? Program.PanelTop
+            : Program.PanelTop + Math.Max(0, Program.StackAvailableHeight - total);
+
         var blocks = new List<(int, RectangleF)>(_order.Count);
-        float y = _screen.Top + Program.PanelTop * _scale;
+        float y = _screen.Top + offset * _scale;
         float x = _screen.Left + Program.PanelLeft * _scale;
         float width = Program.PanelWidthPx * _scale;
         for (int i = 0; i < _order.Count && _enabled.Contains(_order[i]); i++)
