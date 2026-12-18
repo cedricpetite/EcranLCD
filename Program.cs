@@ -1011,7 +1011,7 @@ internal static class Program
     private static float TrafficTop(Graphics g, int driveCount) => PanelTopOf(g, driveCount, PanelKind.Network);
 
     internal const float TrafficPanelHeight = 108f;
-    internal const float FpsPanelHeight = 108f;
+    internal const float FpsPanelHeight = 128f;
 
     private static float FpsTop(Graphics g, int driveCount) => PanelTopOf(g, driveCount, PanelKind.Fps);
 
@@ -1250,6 +1250,18 @@ internal static class Program
 
         g.DrawString(max.ToString("0", CultureInfo.InvariantCulture) + " FPS", scaleFont, scaleBrush,
             new RectangleF(rightEdge - 90, graph.Top + 1, 90, 10), right);
+
+        // Statistiques de la partie : moyenne, 1 % low, 0,1 % low et minimum.
+        FpsSampler.SessionStats stats = FpsSampler.Stats();
+        Font statsFont = Ui.Small;
+        string statsText = stats.Average > 0
+            ? "moy " + stats.Average.ToString("0", CultureInfo.InvariantCulture)
+                + " · 1 % " + stats.Low1.ToString("0", CultureInfo.InvariantCulture)
+                + " · 0,1 % " + stats.Low01.ToString("0", CultureInfo.InvariantCulture)
+                + " · min " + stats.Min.ToString("0", CultureInfo.InvariantCulture)
+            : "aucune image mesurée";
+        g.DrawString(statsText, statsFont, scaleBrush,
+            new RectangleF(20, top + 102, 320, 14), near);
     }
 
     // Remplit l'aire sous la courbe des FPS puis trace la courbe, colorée selon le
@@ -3279,9 +3291,19 @@ internal static class FpsSampler
     private static volatile bool _connected;
     private static NamedPipeServerStream? _pipe;
     private static long _lastDiag;
+
+    // Histogramme des temps de frame (ms) de la partie en cours, pour les percentiles.
+    private const int MaxFrameTimeMs = 1000;
+    private static readonly int[] FrameTimes = new int[MaxFrameTimeMs + 1];
+    private static long _frameTotal;
+    private static double _frameTimeSum;
+
     private static DateTime _retryAfter = DateTime.MinValue;
     private static string? _error;
     private static int _pidIndex = -1;
+    private static int _msIndex = -1;
+
+    internal readonly record struct SessionStats(double Average, double Low1, double Low01, double Min);
 
     internal static double Now => _now;
     internal static string GameName => _gameName;
@@ -3361,6 +3383,12 @@ internal static class FpsSampler
             // heure de démarrage indisponible : le suivi se fait alors par PID
         }
         History.Clear();
+        lock (Gate)
+        {
+            Array.Clear(FrameTimes);
+            _frameTotal = 0;
+            _frameTimeSum = 0;
+        }
         _gameActive = true;
         Program.WriteLog("FPS : jeu détecté " + name + " (" + pid + ")");
     }
@@ -3382,12 +3410,49 @@ internal static class FpsSampler
         }
     }
 
-    // Alimente l'historique sans capture réelle (aperçu de l'écran).
+    // Alimente l'historique sans capture réelle (aperçu de l'écran), statistiques comprises.
     internal static void Simulate(double value)
     {
         _gameName = "Jeu (aperçu)";
         _gameActive = true;
+        int ms = Math.Clamp((int)Math.Round(1000.0 / Math.Max(value, 1)), 1, MaxFrameTimeMs);
+        lock (Gate)
+        {
+            FrameTimes[ms]++;
+            _frameTotal++;
+            _frameTimeSum += ms;
+        }
         Push(value);
+    }
+
+    // Statistiques de la partie en cours (percentiles sur les temps de frame).
+    internal static SessionStats Stats()
+    {
+        lock (Gate)
+        {
+            if (_frameTotal == 0)
+                return new SessionStats(0, 0, 0, 0);
+            return new SessionStats(
+                1000.0 * _frameTotal / _frameTimeSum,
+                1000.0 / PercentileMs(0.99),
+                1000.0 / PercentileMs(0.999),
+                1000.0 / PercentileMs(1.0));
+        }
+    }
+
+    // Temps de frame tel que la proportion demandée des frames soit plus rapide
+    // (0.99 = 1 % des frames sont plus lentes : le « 1 % low »).
+    private static double PercentileMs(double percentile)
+    {
+        long target = Math.Max(1, (long)Math.Ceiling(_frameTotal * percentile));
+        long seen = 0;
+        for (int ms = 1; ms <= MaxFrameTimeMs; ms++)
+        {
+            seen += FrameTimes[ms];
+            if (seen >= target)
+                return ms;
+        }
+        return MaxFrameTimeMs;
     }
 
     internal static void Push(double value)
@@ -3549,7 +3614,8 @@ internal static class FpsSampler
         }
     }
 
-    // Une ligne CSV = une image présentée ; on compte les images par processus.
+    // Une ligne CSV = une image présentée ; on compte les images par processus et
+    // on alimente l'histogramme des temps de frame du jeu observé.
     private static void CountFrame(string line)
     {
         if (_pidIndex < 0)
@@ -3557,15 +3623,11 @@ internal static class FpsSampler
             if (!line.StartsWith("Application,", StringComparison.Ordinal))
                 return;
             string[] header = line.Split(',');
-            for (int i = 0; i < header.Length; i++)
-            {
-                if (header[i] == "ProcessID")
-                {
-                    _pidIndex = i;
-                    Program.WriteLog("FPS : flux CSV reçu (ProcessID colonne " + i + ")");
-                    return;
-                }
-            }
+            _pidIndex = Array.IndexOf(header, "ProcessID");
+            _msIndex = Array.IndexOf(header, "MsBetweenPresents");
+            if (_pidIndex >= 0)
+                Program.WriteLog("FPS : flux CSV reçu (ProcessID colonne " + _pidIndex
+                    + ", temps de frame " + (_msIndex >= 0 ? "disponibles" : "absents") + ")");
             return;
         }
 
@@ -3575,8 +3637,22 @@ internal static class FpsSampler
                 out int pid))
             return;
 
+        double ms = 0;
+        if (_msIndex >= 0 && fields.Length > _msIndex)
+            double.TryParse(fields[_msIndex], NumberStyles.Float, CultureInfo.InvariantCulture,
+                out ms);
+
         lock (Gate)
+        {
             Frames[pid] = Frames.TryGetValue(pid, out int count) ? count + 1 : 1;
+            if (pid == _watchPid && ms > 0)
+            {
+                int bucket = Math.Clamp((int)Math.Round(ms), 1, MaxFrameTimeMs);
+                FrameTimes[bucket]++;
+                _frameTotal++;
+                _frameTimeSum += ms;
+            }
+        }
     }
 }
 

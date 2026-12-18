@@ -5,6 +5,10 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ## [Non publié]
 
+### Ajouté
+
+- **Statistiques FPS avancées** : moyenne, 1 % low, 0,1 % low et minimum de la partie en cours, affichés sous le graphique du tableau FPS et calculés sur les temps de frame réels (percentiles), remis à zéro à chaque nouveau jeu.
+
 ### Modifié
 
 - **Courbe réseau colorée** selon le débit : la teinte évolue progressivement jusqu'à 100 Mo/s en réception et 150 Mo/s en émission.
