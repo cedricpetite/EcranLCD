@@ -10,7 +10,9 @@
 
 ---
 
-![Aperçu de l'écran LCD](docs/apercu.png)
+| Écran LCD (normal) | Mode performance en jeu | Fenêtre « Disposition des tableaux » |
+|:---:|:---:|:---:|
+| <img src="docs/apercu.png" width="230" alt="Aperçu de l'écran LCD"> | <img src="docs/performance.png" width="230" alt="Mode performance en jeu"> | <img src="docs/disposition.png" width="380" alt="Fenêtre Disposition des tableaux"> |
 
 ---
 
@@ -43,7 +45,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Horloge** : heure courante, en grand.
 - **Disques** : lettre, nom, espace total / utilisé / libre pour chaque disque fixe ou amovible - l'espace libre passe en rouge quand il devient critique (moins de 10 % ou moins de 5 Go).
 - **Réseau** : débits montant et descendant lissés sur 2 secondes, avec les courbes des 60 dernières secondes dont la couleur évolue avec le débit (jusqu'à 100 Mo/s en réception et 150 Mo/s en émission).
-- **FPS du jeu** : images par seconde du jeu au premier plan, avec la courbe des 60 dernières secondes - affiché uniquement en mode performance.
+- **FPS du jeu** : images par seconde du jeu au premier plan, avec la courbe des 60 dernières secondes et le nombre d'images affiché en grand, en jaune translucide, au centre du graphique - affiché uniquement en mode performance.
 - **Système** : quatre courbes (CPU, RAM, disque, GPU), les valeurs courantes et le débit disque en lecture/écriture.
 - **Processus** : les trois applications les plus gourmandes en CPU, avec leur consommation CPU et leur mémoire.
 - **Températures** : CPU, GPU et SSD avec jauges colorées.
@@ -54,9 +56,9 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 
 - **Mode performance en jeu** : pendant une partie, les tableaux Horloge, Disques, Réseau, Matériel et Mise en veille sont masqués automatiquement et un bandeau « MODE PERFORMANCE ACTIVE » apparaît au-dessus des FPS, du système et des températures - les tableaux FPS et Système s'étirent alors pour remplir tout l'écran. La configuration normale revient à la fermeture du jeu (réglage « Mode performance en jeu » dans le menu, actif par défaut).
 
-- **Mesure automatique** des images par seconde du jeu au premier plan (fenêtre plein écran) : FPS glissant sur la dernière seconde, rafraîchi à la cadence de l'écran, avec un graphique sur 60 secondes.
+- **Mesure automatique** des images par seconde du jeu au premier plan (fenêtre plein écran) : FPS glissant sur la dernière seconde, rafraîchi à la cadence de l'écran, avec un graphique sur 60 secondes dont l'échelle part de 0-200 FPS et s'agrandit automatiquement par pas de 50 FPS si le jeu dépasse (la courbe reste bornée au panneau).
 - **Affichage lié à la partie** : le tableau apparaît quand un jeu plein écran est lancé et disparaît quand il est fermé - le graphique repart de zéro à chaque nouveau jeu.
-- **Courbe colorée selon les FPS** : verte (≥ 60, fluide), ambre (30 à 60), rouge (< 30, saccadé) - segment par segment, et la valeur affichée prend la même couleur.
+- **Courbe colorée selon les FPS** : verte (≥ 60, fluide), ambre (30 à 60), rouge (< 30, saccadé) - segment par segment - et le nombre d'images par seconde est affiché en grand, en jaune translucide, au centre du graphique.
 - **Statistiques de la partie** sous le graphique : moyenne, 1 % low, 0,1 % low et minimum, calculés sur les temps de frame réels.
 - Capture par **PresentMon** (ETW, aucune injection dans le jeu, compatible avec tous les GPU et anti-triches).
 - Le tableau FPS est **réservé au mode performance** : il apparaît pendant une partie avec le bandeau, le système et les températures, et la première capture demande l'**élévation** (une demande UAC par session), ensuite silencieuse.
@@ -182,7 +184,9 @@ EcranLCD/
 │   └── PresentMon.LICENSE.txt
 ├── Tests/                  # tests automatisés (xUnit)
 ├── docs/
-│   └── apercu.png          # capture pour ce README
+│   ├── apercu.png          # capture de l'écran (mode normal)
+│   ├── performance.png     # capture du mode performance en jeu
+│   └── disposition.png     # capture de la fenêtre de disposition
 ├── CHANGELOG.md            # journal des versions
 └── README.md
 ```
