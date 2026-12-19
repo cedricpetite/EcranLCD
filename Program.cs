@@ -5640,11 +5640,9 @@ internal static class ArgbLighting
         var names = new List<string>();
         foreach (RgbDevice device in devices)
         {
-            // Certaines cartes mères affichent rouge et vert inversés : l'option
-            // du menu compense ce défaut, appareil par appareil (type carte mère).
-            RgbColor deviceColor = swap && device.Type == 0
-                ? new RgbColor(color.G, color.R, color.B)
-                : wanted;
+            // L'ASRock Polychrome USB applique déjà son RGSwap dans OpenRGB : ne pas
+            // ajouter une seconde inversion, globale ou par zone, dans EcranLCD.
+            RgbColor deviceColor = DeviceColor(device, wanted, swap);
             if (!ApplyColor(client, device, deviceColor, swapZones))
                 continue;
             controlled++;
@@ -5668,6 +5666,49 @@ internal static class ArgbLighting
         return WaitDevices(client);
     }
 
+    // Les contrôleurs ASRock Polychrome USB ne supportent pas réellement le mode
+    // Direct : OpenRGB le signale dans sa liste de compatibilité. Leur mode Static
+    // pilote chaque zone avec une couleur et gère lui-même le RGSwap par zone.
+    internal static bool IsAsrockPolychromeUsb(RgbDevice device)
+    {
+        if (device.Type != 0 || !device.Vendor.Equals("ASRock", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        bool pch = device.Zones.Any(z => z.Name.Equals("PCH", StringComparison.OrdinalIgnoreCase));
+        bool pcb = device.Zones.Any(z => z.Name.Equals("PCB", StringComparison.OrdinalIgnoreCase));
+        bool headers = device.Zones.Any(z => z.Name.StartsWith("Addressable Header",
+            StringComparison.OrdinalIgnoreCase));
+        return pch && pcb && headers && FindMode(device, "Static") is not null;
+    }
+
+    // Correction globale encore utile aux autres cartes mères, mais jamais en plus
+    // du RGSwap déjà appliqué par OpenRGB sur l'ASRock Polychrome USB.
+    internal static RgbColor DeviceColor(RgbDevice device, RgbColor wanted, bool swap)
+    {
+        return swap && device.Type == 0 && !IsAsrockPolychromeUsb(device)
+            ? new RgbColor(wanted.G, wanted.R, wanted.B)
+            : wanted;
+    }
+
+    private static RgbMode? FindMode(RgbDevice device, string name) =>
+        device.Modes.FirstOrDefault(m => m.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+
+    private static RgbMode? ActiveMode(RgbDevice device) => device.Modes.Count > 0
+        ? device.Modes[Math.Clamp(device.ActiveMode, 0, device.Modes.Count - 1)]
+        : null;
+
+    private static bool IsOffMode(RgbMode mode) =>
+        mode.Name.Equals("Off", StringComparison.OrdinalIgnoreCase)
+        || mode.Name.Equals("Disabled", StringComparison.OrdinalIgnoreCase)
+        || mode.Name.Equals("Désactivé", StringComparison.OrdinalIgnoreCase)
+        || mode.Name.Equals("Eteint", StringComparison.OrdinalIgnoreCase);
+
+    private static void SetModeColor(RgbMode mode, RgbColor color)
+    {
+        for (int i = 0; i < mode.Colors.Count; i++)
+            mode.Colors[i] = new RgbColor(color.R, color.G, color.B);
+    }
+
     // Supprime l'état mémorisé avant extinction (la couleur actuelle le remplace).
     public static void DiscardSnapshot()
     {
@@ -5684,6 +5725,9 @@ internal static class ArgbLighting
     private static bool ApplyColor(OpenRgbClient client, RgbDevice device, RgbColor color,
         ISet<string> swapZones)
     {
+        if (IsAsrockPolychromeUsb(device))
+            return ApplyPolychromeColor(client, device, color);
+
         RgbDevice fresh;
         try
         {
@@ -5695,9 +5739,7 @@ internal static class ArgbLighting
             fresh = device;
         }
 
-        RgbMode? active = fresh.Modes.Count > 0
-            ? fresh.Modes[Math.Clamp(fresh.ActiveMode, 0, fresh.Modes.Count - 1)]
-            : null;
+        RgbMode? active = ActiveMode(fresh);
         if (active is null)
             return false;
 
@@ -5714,8 +5756,7 @@ internal static class ArgbLighting
         }
         else if (active.ModeSpecific && active.Colors.Count > 0)
         {
-            for (int i = 0; i < active.Colors.Count; i++)
-                active.Colors[i] = color;
+            SetModeColor(active, color);
             client.UpdateMode(device.Index, active);
             applied = true;
         }
@@ -5731,6 +5772,63 @@ internal static class ArgbLighting
         Program.WriteLog("ARGB : " + device.Name + " · mode " + active.Name
             + " · " + fresh.Colors.Count + " LED · " + (applied ? "appliqué" : "non appliqué"));
         return applied;
+    }
+
+    // Sur l'ASRock Polychrome USB, il faut activer Static AVANT d'envoyer les
+    // couleurs. Surtout ne pas utiliser SetCustomMode : le Direct de ce contrôleur
+    // mélange les zones et donne des couleurs incorrectes même dans OpenRGB.
+    private static bool ApplyPolychromeColor(OpenRgbClient client, RgbDevice device, RgbColor color)
+    {
+        RgbMode? staticMode = FindMode(device, "Static");
+        if (staticMode is null)
+            return false;
+
+        try
+        {
+            SetModeColor(staticMode, color);
+            client.UpdateMode(device.Index, staticMode);
+            RgbDevice fresh = WaitForMode(client, device, "Static");
+            RgbMode? active = ActiveMode(fresh);
+            if (active is null || !active.Name.Equals("Static", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            // Couleur identique sur toutes les LED : en Static, OpenRGB utilise la
+            // première couleur de chaque zone et applique son propre RGSwap.
+            if (fresh.Colors.Count > 0)
+            {
+                var colors = new RgbColor[fresh.Colors.Count];
+                for (int i = 0; i < colors.Length; i++)
+                    colors[i] = new RgbColor(color.R, color.G, color.B);
+                client.UpdateLeds(device.Index, colors);
+            }
+            else if (active.Colors.Count == 0)
+            {
+                return false;
+            }
+
+            Program.WriteLog("ARGB : " + device.Name + " · mode Static · "
+                + fresh.Colors.Count + " LED · appliqué (RGSwap OpenRGB)");
+            return true;
+        }
+        catch (OpenRgbException ex)
+        {
+            Program.WriteLog("ARGB : " + device.Name + " · mode Static · échec · " + ex.Message);
+            return false;
+        }
+    }
+
+    private static RgbDevice WaitForMode(OpenRgbClient client, RgbDevice device, string name)
+    {
+        RgbDevice fresh = device;
+        for (int attempt = 0; attempt < 10; attempt++)
+        {
+            Thread.Sleep(100);
+            fresh = client.GetDevice(device.Index);
+            RgbMode? active = ActiveMode(fresh);
+            if (active is not null && active.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+                break;
+        }
+        return fresh;
     }
 
     // Attend que l'appareil soit réellement passé en mode « Direct » : sinon les
@@ -5783,9 +5881,14 @@ internal static class ArgbLighting
     }
 
     // Vrai si l'appareil est toujours dans l'état « éteint » posé par l'application
-    // (toutes les LED en noir). Sinon, quelqu'un a modifié l'éclairage entre-temps.
-    private static bool LooksOff(RgbDevice device) =>
-        device.Colors.Count > 0 && device.Colors.All(c => c.R == 0 && c.G == 0 && c.B == 0);
+    // (mode Off ou toutes les LED en noir). Sinon, quelqu'un a modifié l'éclairage.
+    internal static bool LooksOff(RgbDevice device)
+    {
+        RgbMode? active = ActiveMode(device);
+        if (active is not null && IsOffMode(active))
+            return true;
+        return device.Colors.Count > 0 && device.Colors.All(c => c.R == 0 && c.G == 0 && c.B == 0);
+    }
 
     // Mémorise modes et couleurs de chaque appareil dans un fichier local.
     private static void SaveSnapshot(List<RgbDevice> devices)
@@ -5810,6 +5913,19 @@ internal static class ArgbLighting
 
     private static bool ApplyOff(OpenRgbClient client, RgbDevice device)
     {
+        // L'extinction ASRock utilise son mode Off natif : aucun passage par Direct.
+        if (IsAsrockPolychromeUsb(device))
+        {
+            RgbMode? offMode = device.Modes.FirstOrDefault(IsOffMode);
+            if (offMode is not null)
+            {
+                client.UpdateMode(device.Index, offMode);
+                Program.WriteLog("ARGB : " + device.Name + " · mode " + offMode.Name + " · appliqué");
+                return true;
+            }
+            return ApplyPolychromeColor(client, device, RgbColor.Black);
+        }
+
         // 1) Basculer en pilotage direct, puis envoyer du noir.
         RgbDevice fresh;
         try
@@ -5869,6 +5985,38 @@ internal static class ArgbLighting
         return off;
     }
 
+    // Restaure un instantané ASRock sans jamais réactiver son mode Direct non fiable.
+    // Un ancien instantané Direct est restauré en Static ; les effets natifs sont
+    // en revanche réactivés avec leur mode d'origine.
+    private static void RestorePolychrome(OpenRgbClient client, RgbDevice device, ArgbDeviceState state)
+    {
+        ArgbModeState? saved = state.Modes.FirstOrDefault(m => m.Index == state.ActiveMode);
+        if (saved is null)
+            return;
+
+        bool direct = saved.Name.Equals("Direct", StringComparison.OrdinalIgnoreCase);
+        bool perLed = direct || saved.Name.Equals("Static", StringComparison.OrdinalIgnoreCase);
+        RgbMode? target = direct ? FindMode(device, "Static") : saved.ToMode();
+        if (target is null)
+            return;
+
+        try
+        {
+            client.UpdateMode(device.Index, target);
+            if (!perLed || state.Colors.Count == 0)
+                return;
+
+            RgbDevice fresh = WaitForMode(client, device, target.Name);
+            RgbMode? active = ActiveMode(fresh);
+            if (active is not null && active.Name.Equals(target.Name, StringComparison.OrdinalIgnoreCase))
+                client.UpdateLeds(device.Index, state.Colors.Select(FromPacked).ToArray());
+        }
+        catch (OpenRgbException ex)
+        {
+            Program.WriteLog("ARGB (restauration) : " + device.Name + " · " + ex.Message);
+        }
+    }
+
     public static void TurnOn()
     {
         EnsureRunning();
@@ -5903,6 +6051,13 @@ internal static class ArgbLighting
             if (!LooksOff(device))
             {
                 kept++;
+                continue;
+            }
+
+            if (IsAsrockPolychromeUsb(device))
+            {
+                RestorePolychrome(client, device, state);
+                restored++;
                 continue;
             }
 
@@ -6817,7 +6972,7 @@ internal sealed class TrayContext : ApplicationContext
     {
         Program.SaveArgbSwapRedGreen(swap);
         ShowBalloon(swap
-            ? "Correction rouge/vert activée pour la carte mère."
+            ? "Correction rouge/vert activée pour les cartes mères compatibles (hors ASRock Polychrome USB)."
             : "Correction rouge/vert désactivée.", ToolTipIcon.Info);
     }
 
@@ -8429,6 +8584,7 @@ internal sealed class ArgbZonesForm : Form
             {
                 if (device.Zones.Count == 0)
                     continue;
+                bool polychrome = ArgbLighting.IsAsrockPolychromeUsb(device);
                 list.Controls.Add(new Label
                 {
                     Text = device.Name,
@@ -8437,6 +8593,18 @@ internal sealed class ArgbZonesForm : Form
                     Font = new Font("Segoe UI", 9f, FontStyle.Bold),
                     Margin = new Padding(0, 6, 0, 2),
                 });
+                if (polychrome)
+                {
+                    list.Controls.Add(new Label
+                    {
+                        Text = "Mode Static : RGSwap géré par OpenRGB, sans double inversion EcranLCD.",
+                        AutoSize = true,
+                        MaximumSize = new Size(380, 0),
+                        ForeColor = Color.FromArgb(170, 170, 180),
+                        Font = new Font("Segoe UI", 8f),
+                        Margin = new Padding(12, 1, 0, 3),
+                    });
+                }
                 foreach (RgbZone zone in device.Zones)
                 {
                     string key = device.Name + "|" + zone.Name;
@@ -8444,6 +8612,7 @@ internal sealed class ArgbZonesForm : Form
                     {
                         Text = zone.Name + " (" + zone.LedCount + " LED)",
                         Checked = saved.Contains(key),
+                        Enabled = !polychrome,
                         AutoSize = true,
                         ForeColor = Color.FromArgb(220, 220, 228),
                         Margin = new Padding(12, 1, 0, 1),
@@ -8613,11 +8782,12 @@ internal sealed class ArgbForm : Form
 
         _swap = new CheckBox
         {
-            Text = "Inverser rouge et vert (carte mère)",
+            Text = "Inverser rouge et vert (autres cartes mères)",
             Location = new Point(16, 154),
             AutoSize = true,
             ForeColor = Color.FromArgb(220, 220, 228),
         };
+        tip.SetToolTip(_swap, "Non appliqué à l'ASRock Polychrome USB : OpenRGB gère déjà RGSwap en mode Static.");
         _swap.Click += (_, _) => _owner.SetArgbSwap(_swap.Checked);
         Controls.Add(_swap);
 
