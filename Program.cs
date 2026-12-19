@@ -1377,8 +1377,20 @@ internal static class Program
             g.DrawString("capture inactive", scaleFont, scaleBrush,
                 new RectangleF(graphLeft, graph.Top + 1, 120, 10), near);
 
-        g.DrawString(max.ToString("0", CultureInfo.InvariantCulture) + " FPS", scaleFont, scaleBrush,
-            new RectangleF(rightEdge - 90, graph.Top + 1, 90, 10), right);
+        // Nombre de FPS en filigrane jaune au centre du graphique.
+        if (FpsSampler.Now > 0)
+        {
+            SolidBrush watermarkBrush = Ui.Mutable;
+            watermarkBrush.Color = Color.FromArgb(130, 251, 191, 36);
+            var center = new StringFormat
+            {
+                Alignment = StringAlignment.Center,
+                LineAlignment = StringAlignment.Center,
+            };
+            g.DrawString(FpsSampler.Now.ToString("0", CultureInfo.InvariantCulture),
+                FpsWatermarkFont(graphHeight * 0.45f), watermarkBrush,
+                new RectangleF(graph.Left, graph.Top, graph.Width, graph.Height), center);
+        }
 
         // Statistiques de la partie : moyenne, 1 % low, 0,1 % low et minimum.
         FpsSampler.SessionStats stats = FpsSampler.Stats();
@@ -1454,6 +1466,21 @@ internal static class Program
         pen = new Pen(FpsColor(level * FpsGraphMax / 40), 2f) { LineJoin = LineJoin.Round };
         FpsPens[level] = pen;
         return pen;
+    }
+
+    private static Font? _fpsWatermarkFont;
+    private static int _fpsWatermarkSize = -1;
+
+    // Police du filigrane FPS, recréée seulement quand sa taille change.
+    private static Font FpsWatermarkFont(float pixels)
+    {
+        int size = Math.Max(16, (int)Math.Round(pixels));
+        if (_fpsWatermarkFont is not null && _fpsWatermarkSize == size)
+            return _fpsWatermarkFont;
+        _fpsWatermarkFont?.Dispose();
+        _fpsWatermarkFont = new Font("Segoe UI", size, FontStyle.Bold, GraphicsUnit.Pixel);
+        _fpsWatermarkSize = size;
+        return _fpsWatermarkFont;
     }
 
     // Panneau « Système » : CPU, mémoire et activité disque sur un même graphique 0-100 %.

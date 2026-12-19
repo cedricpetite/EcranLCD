@@ -5,6 +5,10 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ## [Non publié]
 
+### Modifié
+
+- **Tableau FPS** : le nombre d'images par seconde s'affiche en grand, en jaune translucide, au centre du graphique - l'échelle chiffrée en haut à droite est retirée.
+
 ### Corrigé
 
 - **Tableau FPS au-delà de 200** : l'échelle du graphique s'agrandit automatiquement par pas de 50 FPS (au lieu de rester fixe à 200) et la courbe est bornée au panneau - plus de graphique qui déborde du tableau.
