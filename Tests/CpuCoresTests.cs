@@ -76,6 +76,38 @@ public class CpuCoresTests
         Assert.Equal(Program.PanelKind.None, Program.PanelKind.All & Program.PanelKind.CpuCores);
     }
 
+    [Theory]
+    [InlineData(null, 1)]
+    [InlineData("", 1)]
+    [InlineData("1", 1)]
+    [InlineData("2", 2)]
+    [InlineData("0", 1)]
+    [InlineData("9", 2)]
+    [InlineData("deux", 1)]
+    public void ParseCpuCoresColumns_AccepteUneOuDeuxColonnes(string? value, int expected)
+    {
+        Assert.Equal(expected, Program.ParseCpuCoresColumns(value));
+    }
+
+    [Fact]
+    public void CpuCoresColumns_BorneEntre1Et2()
+    {
+        int saved = Program.CpuCoresColumns;
+        try
+        {
+            Program.CpuCoresColumns = 2;
+            Assert.Equal(2, Program.CpuCoresColumns);
+            Program.CpuCoresColumns = 0;
+            Assert.Equal(1, Program.CpuCoresColumns);
+            Program.CpuCoresColumns = 5;
+            Assert.Equal(2, Program.CpuCoresColumns);
+        }
+        finally
+        {
+            Program.CpuCoresColumns = saved;
+        }
+    }
+
     [Fact]
     public void LayoutEditor_LeTableauCpuEstExclusif()
     {

@@ -36,7 +36,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Alignement des tableaux** en haut ou en bas de l'écran.
 - **Tableaux activables individuellement** : chacun peut être masqué sans toucher aux autres. Le tableau **Processeurs logiques** est exclusif : le sélectionner décoche tous les autres tableaux et remplit toute la hauteur de l'écran ; cocher un autre tableau le décoche automatiquement.
 - **Remplissage automatique réglable** : si la pile n'occupe pas toute la hauteur, les tableaux à graphique (Réseau, FPS, Système) s'étirent pour occuper 100 % de l'écran ; dans la fenêtre de disposition, une case **Auto** à côté de Réseau et de Système permet de désactiver cet étirement pour chacun (le tableau garde alors sa taille naturelle). L'horloge se réduit au contraire si tout ne tient pas.
-- **Disposition visuelle** : une fenêtre réunit la liste de tous les tableaux (cases à cocher, plus une case « Auto » pour Réseau et Système, et le tableau exclusif « Processeurs logiques »), les actions « Choisir une image… » et « Recharger l'image », un aperçu de l'écran LCD à l'échelle - qui ne montre que les tableaux cochés, déplaçables par glisser -, un aperçu en direct de la trame réellement affichée avec la disposition en cours d'édition, ainsi que l'alignement des tableaux et la fréquence de rafraîchissement. La validation est refusée si la pile dépasse l'écran.
+- **Disposition visuelle** : une fenêtre réunit la liste de tous les tableaux (cases à cocher, plus une case « Auto » pour Réseau et Système, et le tableau exclusif « Processeurs logiques »), les actions « Choisir une image… » et « Recharger l'image », un aperçu de l'écran LCD à l'échelle - qui ne montre que les tableaux cochés, déplaçables par glisser -, un aperçu en direct de la trame réellement affichée avec la disposition en cours d'édition, l'alignement des tableaux, la fréquence de rafraîchissement et une liste déroulante « Processeurs logiques » pour choisir entre 1 colonne × 20 lignes et 2 colonnes × 10 lignes. La validation est refusée si la pile dépasse l'écran.
 - **Horloge élastique** : elle se réduit automatiquement (police comprise) pour que tous les autres tableaux visibles tiennent entièrement dans l'écran.
 - **Extinction de l'écran** d'un clic (l'image noire remplace l'affichage).
 
@@ -51,7 +51,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Températures** : CPU, GPU et SSD avec jauges colorées.
 - **Mise en veille** : délai restant avant extinction, cible et plage horaire.
 - **Matériel** : version de Windows, processeur (vitesse réelle), carte graphique (VRAM utilisée/totale), mémoire.
-- **Processeurs logiques** : tableau **plein écran exclusif** affichant une courbe 0-100 % sur les 60 dernières secondes pour chaque processeur logique (20 processeurs logiques sur ce PC), avec le taux courant de chacun et la moyenne globale. Le sélectionner décoche tous les autres tableaux ; il reste affiché pendant les parties même si le mode performance en jeu est actif.
+- **Processeurs logiques** : tableau **plein écran exclusif** affichant une courbe 0-100 % sur les 60 dernières secondes pour chaque processeur logique (20 processeurs logiques sur ce PC), avec le taux courant de chacun et la moyenne globale. L'affichage se choisit dans une liste déroulante de la fenêtre de disposition : **1 colonne × 20 lignes** (par défaut) ou **2 colonnes × 10 lignes**. Le sélectionner décoche tous les autres tableaux ; il reste affiché pendant les parties même si le mode performance en jeu est actif.
 
 ### 🎮 FPS du jeu
 
@@ -130,6 +130,7 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | `ImagePath`, `CropPath`, `CropRect` | Image choisie et zone affichée |
 | `RefreshInterval` | Fréquence d'envoi (secondes) |
 | `PanelAlignment`, `VisiblePanels` | Alignement et tableaux affichés (dont `CpuCores`, exclusif) |
+| `CpuCoresColumns` | Disposition du tableau Processeurs logiques : 1 ou 2 colonnes |
 | `AutoHeightPanels` | Tableaux à hauteur automatique (Réseau, Système par défaut) |
 | `PanelOrder` | Ordre des tableaux |
 | `PerformanceMode` | Mode performance automatique pendant les parties |

@@ -343,6 +343,7 @@ internal static class Program
         Alignment = LoadPanelAlignment();
         VisiblePanels = LoadVisiblePanels();
         AutoHeightPanels = LoadAutoHeightPanels();
+        CpuCoresColumns = LoadCpuCoresColumns();
         PanelOrder = LoadPanelOrder();
         PerformanceMode = LoadPerformanceMode();
         Theme.Current = Theme.Find(LoadThemeName());
@@ -960,6 +961,18 @@ internal static class Program
     {
         get => _autoHeightPanels;
         set => _autoHeightPanels = value & DefaultAutoHeightPanels;
+    }
+
+    // Disposition du tableau « Processeurs logiques » : 1 colonne (20 lignes)
+    // ou 2 colonnes (10 lignes).
+    internal const int MinCpuCoresColumns = 1;
+    internal const int MaxCpuCoresColumns = 2;
+    private static int _cpuCoresColumns = MinCpuCoresColumns;
+
+    internal static int CpuCoresColumns
+    {
+        get => _cpuCoresColumns;
+        set => _cpuCoresColumns = Math.Clamp(value, MinCpuCoresColumns, MaxCpuCoresColumns);
     }
 
     private static bool _performanceMode = true;
@@ -1849,6 +1862,9 @@ internal static class Program
         var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
 
         int coreCount = Math.Max(1, cores?.CoreCount ?? Environment.ProcessorCount);
+        int columns = Math.Clamp(Program.CpuCoresColumns, Program.MinCpuCoresColumns,
+            Program.MaxCpuCoresColumns);
+        int rowCount = (coreCount + columns - 1) / columns;
         g.DrawString("Processeurs logiques", titleFont, headerBrush,
             new RectangleF(20, top + 8, 210, 18), near);
         g.DrawString("moy. " + FormatPercent(cores?.AverageNow ?? 0), valueFont, valueBrush,
@@ -1856,20 +1872,29 @@ internal static class Program
 
         float rowsTop = top + headerHeight;
         float rowsHeight = height - headerHeight - bottomPad;
-        float rowHeight = rowsHeight / coreCount;
+        float rowHeight = rowsHeight / rowCount;
         int history = cores?.Count ?? 0;
+
+        const float innerLeft = 20f;
+        const float innerWidth = 320f;
+        float columnGap = columns > 1 ? 12f : 0f;
+        float cellWidth = (innerWidth - columnGap * (columns - 1)) / columns;
 
         Pen curvePen = Ui.CpuPen;
         Pen grid = Ui.GridPen;
         for (int core = 0; core < coreCount; core++)
         {
-            float rowTop = rowsTop + core * rowHeight;
+            // Remplissage ligne par ligne : CPU 0 | CPU 1, puis CPU 2 | CPU 3…
+            int column = core % columns;
+            int row = core / columns;
+            float cellLeft = innerLeft + column * (cellWidth + columnGap);
+            float rowTop = rowsTop + row * rowHeight;
             g.DrawString("CPU " + core.ToString(CultureInfo.InvariantCulture), labelFont, labelBrush,
-                new RectangleF(20, rowTop, 120, textHeight), near);
+                new RectangleF(cellLeft, rowTop, cellWidth - 52f, textHeight), near);
             g.DrawString(FormatPercent(cores?.Now(core) ?? 0), valueFont, valueBrush,
-                new RectangleF(280, rowTop, 60, textHeight), right);
+                new RectangleF(cellLeft + cellWidth - 52f, rowTop, 52f, textHeight), right);
 
-            var graph = new RectangleF(20, rowTop + textHeight + 1, 320,
+            var graph = new RectangleF(cellLeft, rowTop + textHeight + 1, cellWidth,
                 Math.Max(8f, rowHeight - textHeight - 4f));
             float mid = graph.Top + graph.Height / 2f;
             g.DrawLine(grid, graph.Left, mid, graph.Right, mid);
@@ -2392,6 +2417,28 @@ internal static class Program
 
         using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
         key.SetValue("AutoHeightPanels", string.Join(",", names), RegistryValueKind.String);
+    }
+
+    // Lecture de CpuCoresColumns : 1 par défaut, 2 accepté, le reste est borné.
+    internal static int ParseCpuCoresColumns(string? value)
+    {
+        return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int columns)
+            ? Math.Clamp(columns, MinCpuCoresColumns, MaxCpuCoresColumns)
+            : MinCpuCoresColumns;
+    }
+
+    internal static int LoadCpuCoresColumns()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return ParseCpuCoresColumns(key?.GetValue("CpuCoresColumns")?.ToString());
+    }
+
+    internal static void SaveCpuCoresColumns(int columns)
+    {
+        columns = Math.Clamp(columns, MinCpuCoresColumns, MaxCpuCoresColumns);
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("CpuCoresColumns", columns.ToString(CultureInfo.InvariantCulture),
+            RegistryValueKind.String);
     }
 
     internal static void SaveVisiblePanels(PanelKind panels)
@@ -4864,7 +4911,7 @@ internal sealed class Renderer : IDisposable
     // avec l'ordre, les tableaux et l'alignement en cours d'édition, sans toucher à
     // celle envoyée à l'écran LCD.
     public Bitmap? PreviewLayout(Program.PanelKind visible, Program.PanelKind[] order,
-        Program.PanelAlignment alignment, Program.PanelKind autoHeight)
+        Program.PanelAlignment alignment, Program.PanelKind autoHeight, int cpuCoresColumns)
     {
         Bitmap? source;
         lock (_gate)
@@ -4884,12 +4931,14 @@ internal sealed class Renderer : IDisposable
                     Program.PanelKind[] savedOrder = Program.PanelOrder;
                     Program.PanelAlignment savedAlignment = Program.Alignment;
                     Program.PanelKind savedAutoHeight = Program.AutoHeightPanels;
+                    int savedCpuCoresColumns = Program.CpuCoresColumns;
                     try
                     {
                         Program.VisiblePanels = visible;
                         Program.PanelOrder = order;
                         Program.Alignment = alignment;
                         Program.AutoHeightPanels = autoHeight;
+                        Program.CpuCoresColumns = cpuCoresColumns;
 
                         // Le fond est recomposé : les disques suivent aussi la disposition éditée.
                         using Bitmap baseFrame = Program.ComposeBase(source, _drives);
@@ -4906,6 +4955,7 @@ internal sealed class Renderer : IDisposable
                         Program.PanelOrder = savedOrder;
                         Program.Alignment = savedAlignment;
                         Program.AutoHeightPanels = savedAutoHeight;
+                        Program.CpuCoresColumns = savedCpuCoresColumns;
                     }
                 }
             }
@@ -6946,6 +6996,8 @@ internal sealed class TrayContext : ApplicationContext
         Program.SaveVisiblePanels(form.VisiblePanels);
         Program.AutoHeightPanels = form.AutoHeightPanels;
         Program.SaveAutoHeightPanels(form.AutoHeightPanels);
+        Program.CpuCoresColumns = form.CpuCoresColumns;
+        Program.SaveCpuCoresColumns(Program.CpuCoresColumns);
 
         Program.Alignment = form.Alignment;
         Program.SavePanelAlignment(form.Alignment);
@@ -7600,9 +7652,10 @@ internal sealed class LayoutForm : Form
     private readonly Button _intervalButton;
     private Program.PanelAlignment _alignment;
     private double _interval;
+    private int _cpuCoresColumns;
 
     public LayoutForm(Func<Program.PanelKind, Program.PanelKind[], Program.PanelAlignment,
-        Program.PanelKind, Bitmap?> preview,
+        Program.PanelKind, int, Bitmap?> preview,
         double interval, Action chooseImage, Action reloadImage)
     {
         Text = "Disposition des tableaux";
@@ -7617,6 +7670,7 @@ internal sealed class LayoutForm : Form
 
         _alignment = Program.Alignment;
         _interval = interval;
+        _cpuCoresColumns = Program.CpuCoresColumns;
 
         _editor = new LayoutEditor { Dock = DockStyle.Fill };
         _editor.Changed += (_, _) => UpdateValidate();
@@ -7640,7 +7694,8 @@ internal sealed class LayoutForm : Form
             BackColor = Color.FromArgb(14, 14, 18),
         };
         var livePreview = new LivePreview(
-            () => preview(_editor.VisiblePanels, _editor.Order, _alignment, _editor.AutoHeightPanels))
+            () => preview(_editor.VisiblePanels, _editor.Order, _alignment, _editor.AutoHeightPanels,
+                _cpuCoresColumns))
         { Dock = DockStyle.Fill };
         livePreview.SetUpdateInterval((int)Math.Round(_interval * 1000));
         previewHost.Controls.Add(livePreview);
@@ -7676,6 +7731,39 @@ internal sealed class LayoutForm : Form
         };
         settings.Controls.Add(_alignmentButton);
         settings.Controls.Add(_intervalButton);
+
+        // Choix de la disposition du tableau « Processeurs logiques ».
+        int coreCount = Math.Max(1, Environment.ProcessorCount);
+        var cpuCoresLabel = new Label
+        {
+            Text = "Processeurs logiques :",
+            AutoSize = true,
+            ForeColor = Color.FromArgb(170, 170, 180),
+            Font = new Font("Segoe UI", 8.5f),
+            Margin = new Padding(0, 8, 2, 0),
+        };
+        var cpuCoresCombo = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(32, 32, 38),
+            ForeColor = Color.FromArgb(220, 220, 228),
+            Font = new Font("Segoe UI", 8.5f),
+            Width = 170,
+            Margin = new Padding(2, 4, 12, 3),
+        };
+        cpuCoresCombo.Items.Add("1 colonne × " + coreCount + " lignes");
+        cpuCoresCombo.Items.Add("2 colonnes × " + ((coreCount + 1) / 2) + " lignes");
+        cpuCoresCombo.SelectedIndex = _cpuCoresColumns == Program.MaxCpuCoresColumns ? 1 : 0;
+        cpuCoresCombo.SelectedIndexChanged += (_, _) =>
+        {
+            _cpuCoresColumns = cpuCoresCombo.SelectedIndex == 1
+                ? Program.MaxCpuCoresColumns
+                : Program.MinCpuCoresColumns;
+            livePreview.RefreshNow();
+        };
+        settings.Controls.Add(cpuCoresLabel);
+        settings.Controls.Add(cpuCoresCombo);
 
         _validate = Ui.DialogButton("Valider", DialogResult.OK, new Size(90, 30));
         var cancel = Ui.DialogButton("Annuler", DialogResult.Cancel, new Size(90, 30));
@@ -7713,6 +7801,8 @@ internal sealed class LayoutForm : Form
     public Program.PanelAlignment Alignment => _alignment;
 
     public double Interval => _interval;
+
+    public int CpuCoresColumns => _cpuCoresColumns;
 
     private static Button SettingButton() => new()
     {
@@ -8260,6 +8350,9 @@ internal sealed class LivePreview : Control
             // un aperçu ne doit jamais faire tomber l'application
         }
     }
+
+    // Rafraîchit immédiatement l'aperçu après un réglage (liste déroulante…).
+    public void RefreshNow() => RefreshFrame();
 
     // Cadence de rafraîchissement de l'aperçu (suit la fréquence choisie).
     public void SetUpdateInterval(int milliseconds) => _timer.Interval = Math.Max(100, milliseconds);
