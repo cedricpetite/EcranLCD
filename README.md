@@ -1,6 +1,6 @@
 # EcranLCD
 
-> **Pilotez l'écran LCD de votre boîtier PC.** Une image en continu sur l'écran 360 × 960 du boîtier, des tableaux superposés (horloge, disques, réseau, FPS du jeu, système, températures, veille, matériel), une alarme de surchauffe et le pilotage de l'éclairage ARGB - le tout depuis la zone de notification.
+> **Pilotez l'écran LCD de votre boîtier PC.** Une image en continu sur l'écran 360 × 960 du boîtier, des tableaux superposés (horloge, disques, réseau, FPS du jeu, système, températures, veille, matériel, processeurs logiques), une alarme de surchauffe et le pilotage de l'éclairage ARGB - le tout depuis la zone de notification.
 
 [![plateforme](https://img.shields.io/badge/plateforme-Windows%2010%2F11-blue)](https://img.shields.io/badge/plateforme-Windows%2010%2F11-blue)
 [![langage](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)
@@ -10,9 +10,9 @@
 
 ---
 
-| Écran LCD (normal) | Mode performance en jeu | Fenêtre « Disposition des tableaux » |
-|:---:|:---:|:---:|
-| <img src="docs/apercu.png" width="230" alt="Aperçu de l'écran LCD"> | <img src="docs/performance.png" width="230" alt="Mode performance en jeu"> | <img src="docs/disposition.png" width="380" alt="Fenêtre Disposition des tableaux"> |
+| Écran LCD (normal) | Mode performance en jeu | Processeurs logiques | Fenêtre « Disposition des tableaux » |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/apercu.png" width="195" alt="Aperçu de l'écran LCD"> | <img src="docs/performance.png" width="195" alt="Mode performance en jeu"> | <img src="docs/processeurs.png" width="195" alt="Tableau Processeurs logiques"> | <img src="docs/disposition.png" width="330" alt="Fenêtre Disposition des tableaux"> |
 
 ---
 
@@ -34,9 +34,9 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Fréquence réglable** : 0,25 s, 0,5 s ou 1 s.
 - **Cadence accélérée en jeu** : pendant une partie, l'écran est rafraîchi toutes les 100 ms pour des graphiques fluides, puis la fréquence choisie est rétablie.
 - **Alignement des tableaux** en haut ou en bas de l'écran.
-- **Tableaux activables individuellement** : chacun peut être masqué sans toucher aux autres.
+- **Tableaux activables individuellement** : chacun peut être masqué sans toucher aux autres. Le tableau **Processeurs logiques** est exclusif : le sélectionner décoche tous les autres tableaux et remplit toute la hauteur de l'écran ; cocher un autre tableau le décoche automatiquement.
 - **Remplissage automatique réglable** : si la pile n'occupe pas toute la hauteur, les tableaux à graphique (Réseau, FPS, Système) s'étirent pour occuper 100 % de l'écran ; dans la fenêtre de disposition, une case **Auto** à côté de Réseau et de Système permet de désactiver cet étirement pour chacun (le tableau garde alors sa taille naturelle). L'horloge se réduit au contraire si tout ne tient pas.
-- **Disposition visuelle** : une fenêtre réunit la liste de tous les tableaux (cases à cocher, plus une case « Auto » pour Réseau et Système), les actions « Choisir une image… » et « Recharger l'image », un aperçu de l'écran LCD à l'échelle - qui ne montre que les tableaux cochés, déplaçables par glisser -, un aperçu en direct de la trame réellement affichée avec la disposition en cours d'édition, ainsi que l'alignement des tableaux et la fréquence de rafraîchissement. La validation est refusée si la pile dépasse l'écran.
+- **Disposition visuelle** : une fenêtre réunit la liste de tous les tableaux (cases à cocher, plus une case « Auto » pour Réseau et Système, et le tableau exclusif « Processeurs logiques »), les actions « Choisir une image… » et « Recharger l'image », un aperçu de l'écran LCD à l'échelle - qui ne montre que les tableaux cochés, déplaçables par glisser -, un aperçu en direct de la trame réellement affichée avec la disposition en cours d'édition, ainsi que l'alignement des tableaux et la fréquence de rafraîchissement. La validation est refusée si la pile dépasse l'écran.
 - **Horloge élastique** : elle se réduit automatiquement (police comprise) pour que tous les autres tableaux visibles tiennent entièrement dans l'écran.
 - **Extinction de l'écran** d'un clic (l'image noire remplace l'affichage).
 
@@ -51,10 +51,11 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Températures** : CPU, GPU et SSD avec jauges colorées.
 - **Mise en veille** : délai restant avant extinction, cible et plage horaire.
 - **Matériel** : version de Windows, processeur (vitesse réelle), carte graphique (VRAM utilisée/totale), mémoire.
+- **Processeurs logiques** : tableau **plein écran exclusif** affichant une courbe 0-100 % sur les 60 dernières secondes pour chaque processeur logique (20 processeurs logiques sur ce PC), avec le taux courant de chacun et la moyenne globale. Le sélectionner décoche tous les autres tableaux ; il reste affiché pendant les parties même si le mode performance en jeu est actif.
 
 ### 🎮 FPS du jeu
 
-- **Mode performance en jeu** : pendant une partie, les tableaux Horloge, Disques, Réseau, Matériel et Mise en veille sont masqués automatiquement et un bandeau « MODE PERFORMANCE ACTIVE » apparaît au-dessus des FPS, du système et des températures - les tableaux FPS et Système s'étirent alors pour remplir tout l'écran. La configuration normale revient à la fermeture du jeu (réglage « Mode performance en jeu » dans le menu, actif par défaut).
+- **Mode performance en jeu** : pendant une partie, les tableaux Horloge, Disques, Réseau, Matériel et Mise en veille sont masqués automatiquement et un bandeau « MODE PERFORMANCE ACTIVE » apparaît au-dessus des FPS, du système et des températures - les tableaux FPS et Système s'étirent alors pour remplir tout l'écran. La configuration normale revient à la fermeture du jeu (réglage « Mode performance en jeu » dans le menu, actif par défaut). Si le tableau **Processeurs logiques** est sélectionné, il reste seul affiché plein écran et la cadence accélérée en jeu s'applique à ses courbes.
 
 - **Mesure automatique** des images par seconde du jeu au premier plan (fenêtre plein écran) : FPS glissant sur la dernière seconde, rafraîchi à la cadence de l'écran, avec un graphique sur 60 secondes dont l'échelle part de 0-200 FPS et s'agrandit automatiquement par pas de 50 FPS si le jeu dépasse (la courbe reste bornée au panneau).
 - **Affichage lié à la partie** : le tableau apparaît quand un jeu plein écran est lancé et disparaît quand il est fermé - le graphique repart de zéro à chaque nouveau jeu.
@@ -128,7 +129,7 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 |---|---|
 | `ImagePath`, `CropPath`, `CropRect` | Image choisie et zone affichée |
 | `RefreshInterval` | Fréquence d'envoi (secondes) |
-| `PanelAlignment`, `VisiblePanels` | Alignement et tableaux affichés |
+| `PanelAlignment`, `VisiblePanels` | Alignement et tableaux affichés (dont `CpuCores`, exclusif) |
 | `AutoHeightPanels` | Tableaux à hauteur automatique (Réseau, Système par défaut) |
 | `PanelOrder` | Ordre des tableaux |
 | `PerformanceMode` | Mode performance automatique pendant les parties |
@@ -187,6 +188,7 @@ EcranLCD/
 ├── docs/
 │   ├── apercu.png          # capture de l'écran (mode normal)
 │   ├── performance.png     # capture du mode performance en jeu
+│   ├── processeurs.png     # capture du tableau Processeurs logiques
 │   └── disposition.png     # capture de la fenêtre de disposition
 ├── CHANGELOG.md            # journal des versions
 └── README.md
@@ -199,7 +201,7 @@ EcranLCD/
 - **Langage** : C# 13 / .NET 10, Windows Forms (tray et menus)
 - **Rendu** : GDI+ sur un bitmap 360 × 960, encodage JPEG, composition sur un thread dédié
 - **Écran** : port série 9600 8N1 (DTR actif) ; `F0 A5 5A 0F` (numéro de série), `AA BB 64 CC DD` (mode affichage), puis JPEG en continu
-- **Capteurs** : LibreHardwareMonitor (PawnIO) pour températures, horloges CPU et mémoire GPU ; `IOCTL_DISK_PERFORMANCE` pour les disques ; `GetSystemTimes` / `GlobalMemoryStatusEx` pour CPU et RAM
+- **Capteurs** : LibreHardwareMonitor (PawnIO) pour températures, horloges CPU et mémoire GPU ; `IOCTL_DISK_PERFORMANCE` pour les disques ; `GetSystemTimes` / `GlobalMemoryStatusEx` pour CPU et RAM ; `NtQuerySystemInformation` pour l'usage de chaque processeur logique
 - **Éclairage** : SDK réseau d'OpenRGB (TCP, port 6742)
 - **FPS** : PresentMon (ETW) lancé par une copie élevée de l'application, CSV transmis par canal nommé local
 - **Persistance** : registre utilisateur, aucun fichier de configuration

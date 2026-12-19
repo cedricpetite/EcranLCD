@@ -372,6 +372,7 @@ internal static class Program
 
             var traffic = new TrafficSampler();
             var system = new SystemSampler();
+            using var cores = new CpuCoreSampler();
             if (Environment.GetEnvironmentVariable("ECRANLCD_PREVIEW") == "1")
             {
                 var random = new Random(7);
@@ -386,12 +387,24 @@ internal static class Program
                         12 + 10 * Math.Sin(i / 4.0) + random.Next(-3, 4),
                         30 + 25 * Math.Sin(i / 6.0) + random.Next(-5, 6));
                     FpsSampler.Simulate(60 + 60 * Math.Abs(Math.Sin(i / 9.0)) + random.Next(-5, 6));
+
+                    var loads = new double[cores.CoreCount];
+                    for (int core = 0; core < loads.Length; core++)
+                    {
+                        double phase = core * 0.65 + i / 6.0;
+                        double wave = 18 + 52 * Math.Pow(Math.Abs(Math.Sin(phase)), 1.4);
+                        double burst = 34 * Math.Max(0, Math.Sin(i / 13.0 + core * 1.7))
+                            * ((core + i) % 6 == 0 ? 1.0 : 0.25);
+                        loads[core] = Math.Clamp(wave + burst + random.Next(-6, 7), 0, 100);
+                    }
+                    cores.Push(loads);
                 }
             }
             else
             {
                 traffic.Sample();
                 system.Sample();
+                cores.Sample();
             }
 
             // Le fond est composé après la simulation : le mode performance y est déjà actif.
@@ -399,7 +412,7 @@ internal static class Program
 
             ThermalInfo.Sample(force: true);
             using Bitmap frame = ComposeFrameBitmap(baseFrame, drives.Length, traffic, system,
-                BuildSleepStatus(LoadSleepMinutes(), LoadSleepTarget(), LoadSleepWindow(), false));
+                cores, BuildSleepStatus(LoadSleepMinutes(), LoadSleepTarget(), LoadSleepWindow(), false));
             frame.Save(target, ImageFormat.Png);
             if (Environment.GetEnvironmentVariable("ECRANLCD_PREVIEW_NOOPEN") != "1")
                 Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
@@ -684,24 +697,24 @@ internal static class Program
     }
 
     internal static Bitmap ComposeFrameBitmap(Bitmap baseFrame, int driveCount,
-        TrafficSampler? traffic, SystemSampler? system, SleepStatus sleep)
+        TrafficSampler? traffic, SystemSampler? system, CpuCoreSampler? cores, SleepStatus sleep)
     {
         var frame = new Bitmap(PanelWidth, PanelHeight, PixelFormat.Format24bppRgb);
         using var g = Graphics.FromImage(frame);
-        DrawFrame(g, baseFrame, driveCount, traffic, system, sleep);
+        DrawFrame(g, baseFrame, driveCount, traffic, system, cores, sleep);
         return frame;
     }
 
     // Dessine la trame complète dans un Graphics existant (réutilisé par le moteur de rendu).
     internal static void DrawFrame(Graphics g, Bitmap baseFrame, int driveCount,
-        TrafficSampler? traffic, SystemSampler? system, SleepStatus sleep)
+        TrafficSampler? traffic, SystemSampler? system, CpuCoreSampler? cores, SleepStatus sleep)
     {
         lock (LayoutGate)
-            DrawFrameCore(g, baseFrame, driveCount, traffic, system, sleep);
+            DrawFrameCore(g, baseFrame, driveCount, traffic, system, cores, sleep);
     }
 
     private static void DrawFrameCore(Graphics g, Bitmap baseFrame, int driveCount,
-        TrafficSampler? traffic, SystemSampler? system, SleepStatus sleep)
+        TrafficSampler? traffic, SystemSampler? system, CpuCoreSampler? cores, SleepStatus sleep)
     {
         g.DrawImage(baseFrame, new Rectangle(0, 0, PanelWidth, PanelHeight),
             0, 0, baseFrame.Width, baseFrame.Height, GraphicsUnit.Pixel);
@@ -727,6 +740,8 @@ internal static class Program
             DrawHardwarePanel(g, PanelTopOf(g, driveCount, PanelKind.Hardware));
         if (IsVisible(PanelKind.Processes))
             DrawProcessPanel(g, PanelTopOf(g, driveCount, PanelKind.Processes));
+        if (IsVisible(PanelKind.CpuCores))
+            DrawCpuCoresPanel(g, cores, PanelTopOf(g, driveCount, PanelKind.CpuCores));
 
         // Alarme de surchauffe : toujours visible, même si le tableau est masqué.
         if (ThermalInfo.Overheat is { } overheat)
@@ -780,6 +795,7 @@ internal static class Program
             DriveSnapshot[] drives = ReadDrives();
             var traffic = new TrafficSampler();
             var system = new SystemSampler();
+            using var cores = new CpuCoreSampler();
             var random = new Random(7);
             for (int i = 0; i < 60; i++)
             {
@@ -805,12 +821,12 @@ internal static class Program
             }
 
             using Bitmap baseFrame = ComposeBase(panel, drives);
-            using Bitmap frame = ComposeFrameBitmap(baseFrame, drives.Length, traffic, system, sleep);
+            using Bitmap frame = ComposeFrameBitmap(baseFrame, drives.Length, traffic, system, cores, sleep);
             byte[] jpeg = EncodeJpeg(frame, quality);
             report.Add("JPEG : " + jpeg.Length + " octets, " + drives.Length + " disques");
             report.Add(Measure("ComposeBase", 30, () => ComposeBase(panel, drives).Dispose()));
             report.Add(Measure("ComposeFrameBitmap", 30,
-                () => ComposeFrameBitmap(baseFrame, drives.Length, traffic, system, sleep).Dispose()));
+                () => ComposeFrameBitmap(baseFrame, drives.Length, traffic, system, cores, sleep).Dispose()));
             report.Add(Measure("EncodeJpeg", 30, () => EncodeJpeg(frame, quality)));
             report.Add("--- échantillonnage ---");
             report.Add(Measure("ThermalInfo.Sample (forcé)", 5, () => ThermalInfo.Sample(force: true)));
@@ -878,6 +894,7 @@ internal static class Program
         Fps = 128,
         Performance = 256,
         Processes = 512,
+        CpuCores = 1024,
         All = Clock | Disks | Network | System | Temperature | Sleep | Hardware | Fps | Processes,
     }
 
@@ -900,7 +917,7 @@ internal static class Program
     {
         PanelKind.Performance, PanelKind.Clock, PanelKind.Disks, PanelKind.Network,
         PanelKind.Fps, PanelKind.System, PanelKind.Processes, PanelKind.Temperature,
-        PanelKind.Sleep, PanelKind.Hardware,
+        PanelKind.Sleep, PanelKind.Hardware, PanelKind.CpuCores,
     };
 
     private static PanelKind[] _panelOrder = DefaultPanelOrder;
@@ -933,7 +950,7 @@ internal static class Program
     internal static PanelKind VisiblePanels
     {
         get => _visiblePanels;
-        set => _visiblePanels = value;
+        set => _visiblePanels = NormalizeVisiblePanels(value);
     }
 
     private static PanelKind _autoHeightPanels = DefaultAutoHeightPanels;
@@ -956,19 +973,22 @@ internal static class Program
     }
 
     // Tableaux retenus à l'instant présent (mode performance pendant un jeu compris).
+    // Le tableau « Processeurs logiques » occupe tout l'écran : il reste seul affiché,
+    // même pendant une partie en mode performance.
     internal static PanelKind EffectivePanels =>
-        _performanceMode && FpsSampler.GameActive
-            ? PanelKind.Performance | PanelKind.Fps | PanelKind.System | PanelKind.Temperature
-            : _visiblePanels;
+        (_visiblePanels & PanelKind.CpuCores) != 0
+            ? PanelKind.CpuCores
+            : _performanceMode && FpsSampler.GameActive
+                ? PanelKind.Performance | PanelKind.Fps | PanelKind.System | PanelKind.Temperature
+                : _visiblePanels;
 
-    // Tableau effectivement affiché : retenu dans la configuration courante et,
-    // pour les FPS, uniquement pendant une partie en mode performance.
-    private static bool IsVisible(PanelKind kind)
-    {
-        if (kind == PanelKind.Fps)
-            return PerformanceLayout;
-        return (EffectivePanels & kind) != 0;
-    }
+    // Tableau effectivement affiché : retenu dans la configuration courante.
+    private static bool IsVisible(PanelKind kind) => (EffectivePanels & kind) != 0;
+
+    // Le tableau « Processeurs logiques » est exclusif : sélectionné, il remplace
+    // tous les autres tableaux de la pile.
+    internal static PanelKind NormalizeVisiblePanels(PanelKind panels) =>
+        (panels & PanelKind.CpuCores) != 0 ? PanelKind.CpuCores : panels;
 
     private static float DiskPanelHeight(int driveCount) =>
         DiskPadTop + DiskHeaderHeight + driveCount * DiskRowHeight + DiskPadBottom;
@@ -1089,6 +1109,7 @@ internal static class Program
         PanelKind.Sleep => SleepPanelHeight,
         PanelKind.Hardware => HardwarePanelHeight,
         PanelKind.Processes => ProcessesPanelHeight,
+        PanelKind.CpuCores => StackAvailableHeight,
         _ => 0f,
     };
 
@@ -1803,6 +1824,67 @@ internal static class Program
         }
     }
 
+    // Panneau « Processeurs logiques » : une courbe 0-100 % sur 60 s par processeur
+    // logique, réparties sur toute la hauteur de l'écran. Exclusif : il remplace
+    // tous les autres tableaux quand il est sélectionné.
+    private static void DrawCpuCoresPanel(Graphics g, CpuCoreSampler? cores, float top)
+    {
+        const float height = StackAvailableHeight;
+        const float headerHeight = 34f;
+        const float bottomPad = 8f;
+        const float textHeight = 14f;
+
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, height);
+        DrawPanelBackground(g, panel);
+
+        Font titleFont = Ui.Regular;
+        Font labelFont = Ui.Scale;
+        Font valueFont = Ui.Bold10_5;
+
+        SolidBrush headerBrush = Ui.Header;
+        SolidBrush labelBrush = Ui.Primary;
+        SolidBrush valueBrush = Ui.Value;
+
+        var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+
+        int coreCount = Math.Max(1, cores?.CoreCount ?? Environment.ProcessorCount);
+        g.DrawString("Processeurs logiques", titleFont, headerBrush,
+            new RectangleF(20, top + 8, 210, 18), near);
+        g.DrawString("moy. " + FormatPercent(cores?.AverageNow ?? 0), valueFont, valueBrush,
+            new RectangleF(230, top + 8, 110, 18), right);
+
+        float rowsTop = top + headerHeight;
+        float rowsHeight = height - headerHeight - bottomPad;
+        float rowHeight = rowsHeight / coreCount;
+        int history = cores?.Count ?? 0;
+
+        Pen curvePen = Ui.CpuPen;
+        Pen grid = Ui.GridPen;
+        for (int core = 0; core < coreCount; core++)
+        {
+            float rowTop = rowsTop + core * rowHeight;
+            g.DrawString("CPU " + core.ToString(CultureInfo.InvariantCulture), labelFont, labelBrush,
+                new RectangleF(20, rowTop, 120, textHeight), near);
+            g.DrawString(FormatPercent(cores?.Now(core) ?? 0), valueFont, valueBrush,
+                new RectangleF(280, rowTop, 60, textHeight), right);
+
+            var graph = new RectangleF(20, rowTop + textHeight + 1, 320,
+                Math.Max(8f, rowHeight - textHeight - 4f));
+            float mid = graph.Top + graph.Height / 2f;
+            g.DrawLine(grid, graph.Left, mid, graph.Right, mid);
+            g.DrawLine(grid, graph.Left, graph.Bottom, graph.Right, graph.Bottom);
+            if (history > 1)
+            {
+                DrawPercentCurve(g, graph, history, curvePen, i => cores!.At(core, i));
+            }
+            else
+            {
+                g.DrawLine(Ui.FlatPen, graph.Left, graph.Bottom - 1, graph.Right, graph.Bottom - 1);
+            }
+        }
+    }
+
     private static Color TemperatureColor(double temp)
     {
         // 20 °C -> vert, 55 °C -> ambre, 90 °C -> rouge.
@@ -2219,7 +2301,7 @@ internal static class Program
                 panels |= kind;
         }
         // Le FPS est réservé au mode performance : il n'est plus un tableau à part.
-        return panels & ~PanelKind.Fps;
+        return NormalizeVisiblePanels(panels & ~PanelKind.Fps);
     }
 
     // Ordre des tableaux, mémorisé dans le registre ; le bandeau du mode performance
@@ -2314,6 +2396,7 @@ internal static class Program
 
     internal static void SaveVisiblePanels(PanelKind panels)
     {
+        panels = NormalizeVisiblePanels(panels);
         var names = new List<string>();
         foreach (PanelKind kind in PanelOrder)
         {
@@ -2732,6 +2815,163 @@ internal sealed class SystemSampler : IDisposable
     public void Dispose() => _diskMeter.Dispose();
 }
 
+// Usage de chaque processeur logique (0-100 %), mesuré avec
+// NtQuerySystemInformation et conservé sur 60 secondes pour tracer une courbe
+// par processeur. Comme SystemSampler, les appels sont sérialisés par le moteur
+// de rendu (verrou _frameGate).
+internal sealed class CpuCoreSampler : IDisposable
+{
+    private const int SystemProcessorPerformanceInformation = 8;
+
+    private readonly TimeHistory _history = new();
+    private double[][] _values = Array.Empty<double[]>();
+    private double[] _now = Array.Empty<double>();
+    private long[] _idle = Array.Empty<long>();
+    private long[] _kernel = Array.Empty<long>();
+    private long[] _user = Array.Empty<long>();
+    private bool _ready;
+    private IntPtr _buffer;
+    private int _bufferSize;
+
+    public CpuCoreSampler() : this(Math.Max(1, Environment.ProcessorCount))
+    {
+    }
+
+    internal CpuCoreSampler(int coreCount)
+    {
+        Allocate(Math.Max(1, coreCount));
+    }
+
+    public int CoreCount => _now.Length;
+    public int Count => _history.Count;
+
+    public double Now(int core) =>
+        core >= 0 && core < _now.Length ? _now[core] : 0;
+
+    // index 0 = le plus ancien échantillon conservé.
+    public double At(int core, int index)
+    {
+        if (core < 0 || core >= _values.Length)
+            return 0;
+        return _values[core][_history.Index(index)];
+    }
+
+    public double AverageNow
+    {
+        get
+        {
+            if (_now.Length == 0)
+                return 0;
+            double sum = 0;
+            for (int i = 0; i < _now.Length; i++)
+                sum += _now[i];
+            return sum / _now.Length;
+        }
+    }
+
+    public void Sample()
+    {
+        int size = Marshal.SizeOf<NativeMethods.ProcessorPerformanceInfo>();
+        EnsureBuffer(CoreCount * size);
+
+        int status = NativeMethods.NtQuerySystemInformation(
+            SystemProcessorPerformanceInformation, _buffer, _bufferSize, out int returned);
+        if (status != 0 && returned > _bufferSize)
+        {
+            EnsureBuffer(returned);
+            status = NativeMethods.NtQuerySystemInformation(
+                SystemProcessorPerformanceInformation, _buffer, _bufferSize, out returned);
+        }
+
+        double[] values;
+        if (status == 0)
+        {
+            int available = _bufferSize / size;
+            int count = returned >= size ? returned / size : CoreCount;
+            count = Math.Clamp(count, 1, Math.Max(1, available));
+            if (count != CoreCount)
+                Allocate(count);
+            values = new double[CoreCount];
+
+            bool first = !_ready;
+            for (int core = 0; core < CoreCount; core++)
+            {
+                var info = Marshal.PtrToStructure<NativeMethods.ProcessorPerformanceInfo>(
+                    IntPtr.Add(_buffer, core * size));
+                double percent = 0;
+                if (!first)
+                {
+                    long idleDelta = info.IdleTime - _idle[core];
+                    long totalDelta = (info.KernelTime - _kernel[core]) + (info.UserTime - _user[core]);
+                    if (totalDelta > 0)
+                        percent = Math.Clamp((1.0 - (double)idleDelta / totalDelta) * 100.0, 0, 100);
+                }
+                _idle[core] = info.IdleTime;
+                _kernel[core] = info.KernelTime;
+                _user[core] = info.UserTime;
+                values[core] = percent;
+            }
+            _ready = true;
+        }
+        else
+        {
+            // API indisponible : on pousse des zéros pour ne pas figer les courbes.
+            values = new double[CoreCount];
+        }
+
+        Push(values);
+    }
+
+    // Ajoute un échantillon déjà calculé (aperçu simulé et tests).
+    public void Push(IReadOnlyList<double> values)
+    {
+        if (values.Count <= 0)
+            return;
+        if (values.Count != CoreCount)
+            Allocate(values.Count);
+
+        int index = _history.Add(Environment.TickCount64);
+        for (int core = 0; core < CoreCount; core++)
+        {
+            double value = Math.Clamp(values[core], 0, 100);
+            _now[core] = value;
+            _values[core][index] = value;
+        }
+    }
+
+    private void Allocate(int coreCount)
+    {
+        _values = new double[coreCount][];
+        for (int i = 0; i < coreCount; i++)
+            _values[i] = new double[TimeHistory.Capacity];
+        _now = new double[coreCount];
+        _idle = new long[coreCount];
+        _kernel = new long[coreCount];
+        _user = new long[coreCount];
+        _ready = false;
+        _history.Clear();
+    }
+
+    private void EnsureBuffer(int bytes)
+    {
+        if (_buffer != IntPtr.Zero && _bufferSize >= bytes)
+            return;
+        if (_buffer != IntPtr.Zero)
+            Marshal.FreeHGlobal(_buffer);
+        _bufferSize = Math.Max(bytes, Marshal.SizeOf<NativeMethods.ProcessorPerformanceInfo>());
+        _buffer = Marshal.AllocHGlobal(_bufferSize);
+    }
+
+    public void Dispose()
+    {
+        if (_buffer == IntPtr.Zero)
+            return;
+        Marshal.FreeHGlobal(_buffer);
+        _buffer = IntPtr.Zero;
+        _bufferSize = 0;
+    }
+}
+
 // Activité réelle des disques physiques, lue avec IOCTL_DISK_PERFORMANCE
 // (les compteurs de performance Windows sont inutilisables sur certains PC).
 internal sealed class DiskActivityMeter : IDisposable
@@ -2887,6 +3127,21 @@ internal static class NativeMethods
     internal static extern bool DeviceIoControl(IntPtr deviceHandle, uint controlCode, IntPtr inputBuffer,
         uint inputBufferLength, IntPtr outputBuffer, uint outputBufferLength, out uint bytesReturned,
         IntPtr overlapped);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ProcessorPerformanceInfo
+    {
+        public long IdleTime;
+        public long KernelTime;
+        public long UserTime;
+        public long DpcTime;
+        public long InterruptTime;
+        public uint InterruptCount;
+    }
+
+    [DllImport("ntdll.dll")]
+    internal static extern int NtQuerySystemInformation(int systemInformationClass,
+        IntPtr systemInformation, int systemInformationLength, out int returnLength);
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct LastInputInfo
@@ -4463,6 +4718,7 @@ internal sealed class Renderer : IDisposable
     private string? _lastError;
     private readonly TrafficSampler _traffic = new();
     private readonly SystemSampler _system = new();
+    private readonly CpuCoreSampler _cores = new();
 
     public Renderer(Bitmap source, int quality, double intervalSeconds,
         LcdController lcd, Func<Program.SleepStatus> status)
@@ -4499,6 +4755,7 @@ internal sealed class Renderer : IDisposable
         _traffic.Sample();
         ThermalInfo.Sample(force: true);
         _system.Sample();
+        _cores.Sample();
         _drives = Program.ReadDrives();
         RebuildBase();
         return RenderFrame();
@@ -4568,6 +4825,7 @@ internal sealed class Renderer : IDisposable
             _traffic.Sample();
             ThermalInfo.Sample();
             _system.Sample();
+            _cores.Sample();
             FpsSampler.CurveTick();
         }
 
@@ -4638,7 +4896,8 @@ internal sealed class Renderer : IDisposable
                         _previewFrame ??= new Bitmap(Program.PanelWidth, Program.PanelHeight,
                             PixelFormat.Format24bppRgb);
                         using (Graphics graphics = Graphics.FromImage(_previewFrame))
-                            Program.DrawFrame(graphics, baseFrame, _drives.Length, _traffic, _system, _status());
+                            Program.DrawFrame(graphics, baseFrame, _drives.Length, _traffic, _system,
+                                _cores, _status());
                         return new Bitmap(_previewFrame);
                     }
                     finally
@@ -4664,7 +4923,8 @@ internal sealed class Renderer : IDisposable
 
             _frame ??= new Bitmap(Program.PanelWidth, Program.PanelHeight, PixelFormat.Format24bppRgb);
             _graphics ??= Graphics.FromImage(_frame);
-            Program.DrawFrame(_graphics, _base, _drives.Length, _traffic, _system, _status());
+            Program.DrawFrame(_graphics, _base, _drives.Length, _traffic, _system, _cores,
+                _status());
             // L'encodage lit la trame : il doit rester dans la section verrouillée,
             // sinon l'aperçu en direct ne peut pas la cloner en même temps.
             return Program.EncodeJpeg(_frame, _quality);
@@ -4694,6 +4954,7 @@ internal sealed class Renderer : IDisposable
             _base = null;
         }
         _source?.Dispose();
+        _cores.Dispose();
         lock (_gate)
         {
             _pendingSource?.Dispose();
@@ -6657,13 +6918,16 @@ internal sealed class TrayContext : ApplicationContext
     }
 
     private static readonly string[] PanelLabels =
-        { "Horloge", "Disques", "Réseau", "Système", "Processus", "Températures", "Mise en veille", "Matériel" };
+    {
+        "Horloge", "Disques", "Réseau", "Système", "Processus", "Températures", "Mise en veille",
+        "Matériel", "Processeurs logiques",
+    };
 
     private static readonly Program.PanelKind[] PanelKinds =
     {
         Program.PanelKind.Clock, Program.PanelKind.Disks, Program.PanelKind.Network,
         Program.PanelKind.System, Program.PanelKind.Processes, Program.PanelKind.Temperature,
-        Program.PanelKind.Sleep, Program.PanelKind.Hardware,
+        Program.PanelKind.Sleep, Program.PanelKind.Hardware, Program.PanelKind.CpuCores,
     };
 
     // Ouvre la fenêtre de disposition : ordre, tableaux affichés, alignement et fréquence.
@@ -7507,7 +7771,7 @@ internal sealed class LayoutEditor : Control
         BackColor = Color.FromArgb(18, 18, 22);
         Cursor = Cursors.Hand;
 
-        Program.PanelKind visible = Program.VisiblePanels;
+        Program.PanelKind visible = Program.NormalizeVisiblePanels(Program.VisiblePanels);
         foreach (Program.PanelKind kind in Program.PanelOrder)
         {
             if (kind == Program.PanelKind.Performance || kind == Program.PanelKind.Fps)
@@ -7560,7 +7824,11 @@ internal sealed class LayoutEditor : Control
         _order.AddRange(Program.EditablePanelOrder);
         _enabled.Clear();
         foreach (Program.PanelKind kind in _order)
-            _enabled.Add(kind);
+        {
+            // Le tableau plein écran des processeurs logiques reste décoché par défaut.
+            if (kind != Program.PanelKind.CpuCores)
+                _enabled.Add(kind);
+        }
         _autoHeight.Clear();
         foreach (Program.PanelKind kind in _order)
         {
@@ -7831,6 +8099,8 @@ internal sealed class LayoutEditor : Control
         Program.PanelKind.Temperature => "Températures",
         Program.PanelKind.Sleep => "Mise en veille",
         Program.PanelKind.Hardware => "Matériel",
+        Program.PanelKind.Processes => "Processus",
+        Program.PanelKind.CpuCores => "Processeurs logiques",
         _ => kind.ToString(),
     };
 
@@ -7881,19 +8151,29 @@ internal sealed class LayoutEditor : Control
     }
 
     // Coche ou décoche un tableau : les cochés restent groupés en tête de liste.
-    private void Toggle(int index)
+    // Le tableau « Processeurs logiques » est exclusif : le cocher décoche tous les
+    // autres tableaux, et en cocher un autre le décoche automatiquement.
+    internal void Toggle(int index)
     {
         Program.PanelKind kind = _order[index];
-        _order.RemoveAt(index);
-        if (_enabled.Remove(kind))
+        if (_enabled.Contains(kind))
         {
-            _order.Add(kind); // masqué : en fin de liste
+            _enabled.Remove(kind);
         }
         else
         {
+            if (kind == Program.PanelKind.CpuCores)
+                _enabled.Clear();
+            else
+                _enabled.Remove(Program.PanelKind.CpuCores);
             _enabled.Add(kind);
-            _order.Insert(_enabled.Count - 1, kind); // coché : fin du groupe affiché
         }
+
+        var sorted = _order.Where(k => _enabled.Contains(k))
+            .Concat(_order.Where(k => !_enabled.Contains(k)))
+            .ToList();
+        _order.Clear();
+        _order.AddRange(sorted);
         _dragIndex = -1;
         Changed?.Invoke(this, EventArgs.Empty);
         Invalidate();

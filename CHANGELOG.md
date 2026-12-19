@@ -7,6 +7,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Ajouté
 
+- **Tableau « Processeurs logiques »** : courbe 0-100 % sur 60 s pour chaque processeur logique (20 sur ce PC), avec taux courant et moyenne, sur toute la hauteur de l'écran. Le tableau est exclusif : le sélectionner décoche tous les autres tableaux, et cocher un autre tableau le décoche automatiquement. Il reste affiché pendant les parties même en mode performance ; les courbes sont mesurées via `NtQuerySystemInformation`.
 - **Hauteur automatique par tableau** : dans la fenêtre de disposition, une case **Auto** à côté de Réseau et de Système active ou désactive l'étirement automatique de chaque tableau (activé par défaut, mémorisé dans `AutoHeightPanels`). L'aperçu et l'écran LCD respectent le réglage ; sans hauteur automatique, le tableau garde sa taille naturelle et la pile reste alignée en haut ou en bas.
 
 ### Corrigé
