@@ -3,6 +3,12 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [Non publié]
+
+### Corrigé
+
+- **Tableau FPS au-delà de 200** : l'échelle du graphique s'agrandit automatiquement par pas de 50 FPS (au lieu de rester fixe à 200) et la courbe est bornée au panneau - plus de graphique qui déborde du tableau.
+
 ## [1.4.0] - 2026-12-19
 
 ### Ajouté

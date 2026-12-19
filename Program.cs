@@ -1351,9 +1351,12 @@ internal static class Program
         float bottom = graph.Bottom;
         float rightEdge = graph.Right;
 
-        // Échelle fixe 0-200 FPS : plus lisible qu'une échelle qui s'envole.
-        const double max = FpsGraphMax;
+        // Échelle 0-200 FPS par défaut, agrandie par pas de 50 si le jeu la dépasse.
         int count = FpsSampler.Count;
+        double peak = 0;
+        for (int i = 0; i < count; i++)
+            peak = Math.Max(peak, FpsSampler.At(i));
+        double max = Math.Max(FpsGraphMax, Math.Ceiling(peak / 50.0) * 50);
 
         Pen grid = Ui.GridPen;
         {
@@ -1403,7 +1406,7 @@ internal static class Program
             values[i] = v;
             float x = graph.Left + i * step;
             float y = graph.Bottom - (float)(v / max * (graph.Height - 2));
-            points[i] = new PointF(x, Math.Min(y, graph.Bottom - 1f));
+            points[i] = new PointF(x, Math.Clamp(y, graph.Top, graph.Bottom - 1f));
         }
 
         Color color = FpsColor(FpsSampler.Now);
