@@ -11,10 +11,14 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 - **Disposition des processeurs logiques au choix** : une liste déroulante dans la fenêtre de disposition permet d'afficher les courbes en **1 colonne × 20 lignes** (par défaut) ou **2 colonnes × 10 lignes** ; le choix est appliqué à l'aperçu en direct, à l'écran LCD et mémorisé dans `CpuCoresColumns`.
 - **Hauteur automatique par tableau** : dans la fenêtre de disposition, une case **Auto** à côté de Réseau et de Système active ou désactive l'étirement automatique de chaque tableau (activé par défaut, mémorisé dans `AutoHeightPanels`). L'aperçu et l'écran LCD respectent le réglage ; sans hauteur automatique, le tableau garde sa taille naturelle et la pile reste alignée en haut ou en bas.
 
+### Supprimé
+
+- **Zones ARGB et inversion des couleurs** : la fenêtre de calibration par zone, l'option « Inverser rouge et vert » et tout le code de permutation associé sont retirés. Les anciennes valeurs `ArgbSwapRedGreen` et `ArgbSwapZones` ne sont plus utilisées ; le `RGSwap` interne d'OpenRGB reste inchangé.
+
 ### Corrigé
 
 - **Couleurs ARGB aléatoires sur l'ASRock Polychrome USB** : EcranLCD n'utilise plus le mode Direct non supporté par ce contrôleur. La carte mère passe en **Static avant l'envoi des couleurs**, s'éteint avec son mode Off natif et est restaurée sans repasser par Direct. Le `RGSwap` d'OpenRGB n'est plus doublé par les inversions globale ou par zone d'EcranLCD ; la carte graphique conserve le mode Direct. Validé sur la B660 Steel Legend en rouge, vert, extinction et rallumage.
-- **Fenêtres en double** : une même fenêtre ne peut plus être ouverte plusieurs fois (Disposition des tableaux, Éclairage ARGB, Zones ARGB, cadrage d'image) ; un nouveau clic ramène au premier plan celle qui est déjà ouverte.
+- **Fenêtres en double** : une même fenêtre ne peut plus être ouverte plusieurs fois (Disposition des tableaux, Éclairage ARGB, cadrage d'image) ; un nouveau clic ramène au premier plan celle qui est déjà ouverte.
 
 ## [1.5.0] - 2026-12-19
 

@@ -84,11 +84,9 @@ Tous les réglages sont réunis dans la fenêtre **Éclairage ARGB…** (clic dr
 
 - **Mode** : allumé, éteint, ou automatique (**AUTO** : extinction de 21 h à 7 h, rallumage le reste du temps).
 - **Couleur** : palette de neuf teintes pures (rouge, orange, ambre, vert, cyan, bleu, violet, rose, blanc) ou sélecteur complet, appliquée à tous les appareils. La dernière couleur choisie est réappliquée au démarrage et au rallumage (« Ne plus imposer de couleur » rend la main à OpenRGB).
-- **Inverser rouge et vert (autres cartes mères)** : compense les cartes mères compatibles dont deux canaux sont permutés, sans toucher aux autres appareils. Cette correction n'est pas ajoutée à l'ASRock Polychrome USB, dont OpenRGB gère déjà le `RGSwap`.
-- **Zones ARGB…** : calibration zone par zone pour les appareils pilotés en Direct. Sur l'ASRock Polychrome USB, les cases sont désactivées pour éviter une double inversion : le `RGSwap` par zone reste configuré dans OpenRGB.
 - **Ouvrir OpenRGB** en un clic.
 
-L'état d'origine est sauvegardé avant extinction et restauré au rallumage, et l'éclairage est piloté via le serveur SDK d'OpenRGB (port 6742), démarré au besoin. **L'ASRock Polychrome USB utilise le mode Static** (activé avant l'envoi des couleurs) et son mode Off natif, car son mode Direct est non supporté et mélange les zones ; les autres appareils, dont la carte graphique ASRock, conservent le pilotage Direct.
+L'état d'origine est sauvegardé avant extinction et restauré au rallumage, et l'éclairage est piloté via le serveur SDK d'OpenRGB (port 6742), démarré au besoin. **L'ASRock Polychrome USB utilise le mode Static** (activé avant l'envoi des couleurs) et son mode Off natif, car son mode Direct est non supporté et mélange les zones ; les autres appareils, dont la carte graphique ASRock, conservent le pilotage Direct. Les corrections de canaux éventuelles se règlent directement dans OpenRGB : EcranLCD n'applique plus de permutation rouge/vert.
 
 ### ⏰ Mise en veille
 
@@ -138,7 +136,6 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | `MonitorSleepMinutes`, `SleepTarget`, `SleepWindow` | Délai, cible et plage de veille |
 | `AlarmEnabled`, `AlarmCpu`, `AlarmGpu`, `AlarmSsd` | Alarme de surchauffe |
 | `ArgbMode`, `ArgbOff`, `ArgbColor` | État de l'éclairage et dernière couleur choisie |
-| `ArgbSwapRedGreen`, `ArgbSwapZones` | Correction rouge/vert des appareils en Direct (ignorée sur l'ASRock Polychrome USB, géré par OpenRGB) |
 | `Enabled` | Écran LCD allumé / éteint |
 
 Le fichier `%LOCALAPPDATA%\EcranLCD\ecranlcd.log` ne contient que les erreurs, et l'éventuel instantané ARGB vit dans `%LOCALAPPDATA%\EcranLCD\argb-snapshot.json`.

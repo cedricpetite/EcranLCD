@@ -40,28 +40,6 @@ public class ArgbPolychromeTests
     }
 
     [Fact]
-    public void DeviceColor_NAjoutePasUneSecondeInversionSurPolychrome()
-    {
-        var wanted = new RgbColor(255, 0, 0);
-
-        RgbColor actual = ArgbLighting.DeviceColor(Polychrome(), wanted, swap: true);
-
-        Assert.Equal("FF0000", actual.ToString());
-    }
-
-    [Fact]
-    public void DeviceColor_ConserveLaCorrectionPourUneAutreCarteMere()
-    {
-        RgbDevice other = Polychrome();
-        other.Zones.Clear();
-        var wanted = new RgbColor(255, 0, 0);
-
-        RgbColor actual = ArgbLighting.DeviceColor(other, wanted, swap: true);
-
-        Assert.Equal("00FF00", actual.ToString());
-    }
-
-    [Fact]
     public void LooksOff_ReconnaitLeModeOffMemeSiLesCouleursReluesSontAnciennes()
     {
         RgbDevice device = Polychrome();

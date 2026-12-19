@@ -2202,39 +2202,6 @@ internal static class Program
             key.DeleteValue("ArgbColor", false);
     }
 
-    // Correction de l'ordre des canaux ARGB (certains appareils inversent rouge et vert).
-    internal static bool LoadArgbSwapRedGreen()
-    {
-        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
-        return key?.GetValue("ArgbSwapRedGreen") is int value && value != 0;
-    }
-
-    internal static void SaveArgbSwapRedGreen(bool swap)
-    {
-        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
-        key.SetValue("ArgbSwapRedGreen", swap ? 1 : 0, RegistryValueKind.DWord);
-    }
-
-    // Zones dont les canaux rouge et vert sont inversés : entrées « appareil|zone ».
-    internal static HashSet<string> LoadArgbSwapZones()
-    {
-        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
-        var zones = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (key?.GetValue("ArgbSwapZones") is string text)
-        {
-            foreach (string entry in text.Split(';',
-                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                zones.Add(entry);
-        }
-        return zones;
-    }
-
-    internal static void SaveArgbSwapZones(IEnumerable<string> zones)
-    {
-        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
-        key.SetValue("ArgbSwapZones", string.Join(";", zones), RegistryValueKind.String);
-    }
-
     // Alarme de surchauffe : activée ou non, et seuil de déclenchement (60-100 °C).
     internal static bool LoadAlarmEnabled()
     {
@@ -5623,10 +5590,7 @@ internal static class ArgbLighting
 
     // Applique une couleur unie à tous les appareils pilotés par OpenRGB.
     // L'instantané d'extinction devient caduc : la couleur choisie fait foi.
-    public static string SetColor(Color color) => SetColor(color, Program.LoadArgbSwapZones());
-
-    // Version utilisée aussi par la calibration : zones inversées fournies sans enregistrer.
-    internal static string SetColor(Color color, ISet<string> swapZones)
+    public static string SetColor(Color color)
     {
         EnsureRunning();
         using var client = new OpenRgbClient();
@@ -5635,15 +5599,11 @@ internal static class ArgbLighting
             throw new OpenRgbException("OpenRGB ne détecte aucun appareil d'éclairage.");
 
         var wanted = new RgbColor(color.R, color.G, color.B);
-        bool swap = Program.LoadArgbSwapRedGreen();
         int controlled = 0;
         var names = new List<string>();
         foreach (RgbDevice device in devices)
         {
-            // L'ASRock Polychrome USB applique déjà son RGSwap dans OpenRGB : ne pas
-            // ajouter une seconde inversion, globale ou par zone, dans EcranLCD.
-            RgbColor deviceColor = DeviceColor(device, wanted, swap);
-            if (!ApplyColor(client, device, deviceColor, swapZones))
+            if (!ApplyColor(client, device, wanted))
                 continue;
             controlled++;
             if (names.Count < 3)
@@ -5656,14 +5616,6 @@ internal static class ArgbLighting
         DiscardSnapshot();
         string suffix = names.Count > 0 ? " (" + string.Join(", ", names) + ")" : "";
         return controlled + " appareil(s) sur " + devices.Count + suffix;
-    }
-
-    // Appareils vus par OpenRGB (pour la calibration des zones).
-    internal static List<RgbDevice> ReadDevices()
-    {
-        EnsureRunning();
-        using var client = new OpenRgbClient();
-        return WaitDevices(client);
     }
 
     // Les contrôleurs ASRock Polychrome USB ne supportent pas réellement le mode
@@ -5679,15 +5631,6 @@ internal static class ArgbLighting
         bool headers = device.Zones.Any(z => z.Name.StartsWith("Addressable Header",
             StringComparison.OrdinalIgnoreCase));
         return pch && pcb && headers && FindMode(device, "Static") is not null;
-    }
-
-    // Correction globale encore utile aux autres cartes mères, mais jamais en plus
-    // du RGSwap déjà appliqué par OpenRGB sur l'ASRock Polychrome USB.
-    internal static RgbColor DeviceColor(RgbDevice device, RgbColor wanted, bool swap)
-    {
-        return swap && device.Type == 0 && !IsAsrockPolychromeUsb(device)
-            ? new RgbColor(wanted.G, wanted.R, wanted.B)
-            : wanted;
     }
 
     private static RgbMode? FindMode(RgbDevice device, string name) =>
@@ -5722,8 +5665,7 @@ internal static class ArgbLighting
         }
     }
 
-    private static bool ApplyColor(OpenRgbClient client, RgbDevice device, RgbColor color,
-        ISet<string> swapZones)
+    private static bool ApplyColor(OpenRgbClient client, RgbDevice device, RgbColor color)
     {
         if (IsAsrockPolychromeUsb(device))
             return ApplyPolychromeColor(client, device, color);
@@ -5746,12 +5688,7 @@ internal static class ArgbLighting
         bool applied = false;
         if (active.PerLed && fresh.Colors.Count > 0)
         {
-            // Zones calibrées : leurs LED reçoivent les canaux rouge et vert inversés.
-            bool[] swap = ZoneSwapMask(fresh, swapZones);
-            var colors = new RgbColor[fresh.Colors.Count];
-            for (int i = 0; i < colors.Length; i++)
-                colors[i] = swap[i] ? new RgbColor(color.G, color.R, color.B) : color;
-            client.UpdateLeds(device.Index, colors);
+            client.UpdateLeds(device.Index, Enumerable.Repeat(color, fresh.Colors.Count).ToArray());
             applied = true;
         }
         else if (active.ModeSpecific && active.Colors.Count > 0)
@@ -5848,24 +5785,6 @@ internal static class ArgbLighting
                 break;
         }
         return fresh;
-    }
-
-    // LED à inverser pour cet appareil : celles des zones cochées (« appareil|zone »).
-    private static bool[] ZoneSwapMask(RgbDevice device, ISet<string> zones)
-    {
-        var mask = new bool[device.Colors.Count];
-        if (zones.Count == 0)
-            return mask;
-
-        foreach (RgbZone zone in device.Zones)
-        {
-            if (!zones.Contains(device.Name + "|" + zone.Name))
-                continue;
-            int end = Math.Min(mask.Length, zone.LedMin + zone.LedCount);
-            for (int i = Math.Max(0, zone.LedMin); i < end; i++)
-                mask[i] = true;
-        }
-        return mask;
     }
 
     // Laisse à OpenRGB le temps de détecter les appareils juste après son démarrage.
@@ -6967,15 +6886,6 @@ internal sealed class TrayContext : ApplicationContext
         ShowBalloon("La couleur choisie ne sera plus réappliquée au démarrage.", ToolTipIcon.Info);
     }
 
-    // Correction rouge/vert pour la carte mère (canaux permutés).
-    internal void SetArgbSwap(bool swap)
-    {
-        Program.SaveArgbSwapRedGreen(swap);
-        ShowBalloon(swap
-            ? "Correction rouge/vert activée pour les cartes mères compatibles (hors ASRock Polychrome USB)."
-            : "Correction rouge/vert désactivée.", ToolTipIcon.Info);
-    }
-
     // Ouvre la fenêtre de réglages de l'éclairage ARGB.
     internal void OpenArgbForm()
     {
@@ -7041,24 +6951,6 @@ internal sealed class TrayContext : ApplicationContext
                 Thread.Sleep(15000);
             }
         });
-    }
-
-    // Calibration des zones dont les canaux rouge et vert sont inversés.
-    internal void ConfigureArgbZones()
-    {
-        if (FocusOpenDialog<ArgbZonesForm>())
-            return;
-        using var form = new ArgbZonesForm();
-        if (ShowDialogOnce(form) != DialogResult.OK)
-            return;
-
-        Program.SaveArgbSwapZones(form.SelectedZones);
-        if (Program.LoadArgbColor() is int packed)
-        {
-            var color = Color.FromArgb((packed >> 16) & 0xFF, (packed >> 8) & 0xFF, packed & 0xFF);
-            ApplyArgbColor(color);
-        }
-        ShowBalloon("Zones ARGB enregistrées.", ToolTipIcon.Info);
     }
 
     internal void OpenOpenRgb()
@@ -8537,151 +8429,7 @@ internal sealed class LivePreview : Control
     }
 }
 
-// Choix des zones dont les canaux rouge et vert sont inversés, avec essai immédiat
-// en rouge pour repérer visuellement les zones concernées sur le boîtier.
-internal sealed class ArgbZonesForm : Form
-{
-    private readonly List<(string Key, CheckBox Box)> _boxes = new();
-
-    public ArgbZonesForm()
-    {
-        Text = "Zones ARGB";
-        FormBorderStyle = FormBorderStyle.FixedSingle;
-        MaximizeBox = false;
-        MinimizeBox = false;
-        ShowInTaskbar = false;
-        StartPosition = FormStartPosition.CenterScreen;
-        AutoScaleMode = AutoScaleMode.None;
-        BackColor = Color.FromArgb(24, 24, 28);
-        ForeColor = Color.FromArgb(220, 220, 228);
-        ClientSize = new Size(420, 560);
-
-        var hint = new Label
-        {
-            Dock = DockStyle.Top,
-            Height = 42,
-            Padding = new Padding(10, 8, 10, 0),
-            Text = "Cochez les zones qui affichent le rouge et le vert inversés, "
-                + "puis « Tester en rouge » pour vérifier sur le boîtier.",
-            ForeColor = Color.FromArgb(170, 170, 180),
-            Font = new Font("Segoe UI", 8.5f),
-        };
-
-        var list = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            AutoScroll = true,
-            Padding = new Padding(10, 6, 10, 6),
-            BackColor = Color.FromArgb(16, 16, 20),
-        };
-
-        HashSet<string> saved = Program.LoadArgbSwapZones();
-        try
-        {
-            foreach (RgbDevice device in ArgbLighting.ReadDevices())
-            {
-                if (device.Zones.Count == 0)
-                    continue;
-                bool polychrome = ArgbLighting.IsAsrockPolychromeUsb(device);
-                list.Controls.Add(new Label
-                {
-                    Text = device.Name,
-                    AutoSize = true,
-                    ForeColor = Color.FromArgb(251, 191, 36),
-                    Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-                    Margin = new Padding(0, 6, 0, 2),
-                });
-                if (polychrome)
-                {
-                    list.Controls.Add(new Label
-                    {
-                        Text = "Mode Static : RGSwap géré par OpenRGB, sans double inversion EcranLCD.",
-                        AutoSize = true,
-                        MaximumSize = new Size(380, 0),
-                        ForeColor = Color.FromArgb(170, 170, 180),
-                        Font = new Font("Segoe UI", 8f),
-                        Margin = new Padding(12, 1, 0, 3),
-                    });
-                }
-                foreach (RgbZone zone in device.Zones)
-                {
-                    string key = device.Name + "|" + zone.Name;
-                    var box = new CheckBox
-                    {
-                        Text = zone.Name + " (" + zone.LedCount + " LED)",
-                        Checked = saved.Contains(key),
-                        Enabled = !polychrome,
-                        AutoSize = true,
-                        ForeColor = Color.FromArgb(220, 220, 228),
-                        Margin = new Padding(12, 1, 0, 1),
-                    };
-                    list.Controls.Add(box);
-                    _boxes.Add((key, box));
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            list.Controls.Add(new Label
-            {
-                Text = "Impossible de lire OpenRGB : " + ex.Message,
-                AutoSize = true,
-                ForeColor = Color.FromArgb(239, 68, 68),
-            });
-        }
-
-        var test = Ui.DialogButton("Tester en rouge", DialogResult.None, new Size(130, 30));
-        test.Click += (_, _) => TestRed();
-        var validate = Ui.DialogButton("Valider", DialogResult.OK, new Size(90, 30));
-        var cancel = Ui.DialogButton("Annuler", DialogResult.Cancel, new Size(90, 30));
-
-        var buttons = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Bottom,
-            Height = 44,
-            FlowDirection = FlowDirection.RightToLeft,
-            Padding = new Padding(8, 7, 8, 7),
-            BackColor = Color.FromArgb(32, 32, 38),
-        };
-        buttons.Controls.Add(validate);
-        buttons.Controls.Add(cancel);
-        buttons.Controls.Add(test);
-
-        AcceptButton = validate;
-        CancelButton = cancel;
-        Controls.Add(list);
-        Controls.Add(hint);
-        Controls.Add(buttons);
-    }
-
-    public IEnumerable<string> SelectedZones =>
-        _boxes.Where(entry => entry.Box.Checked).Select(entry => entry.Key);
-
-    // Applique du rouge avec les zones cochées, pour voir le résultat sur le boîtier.
-    private void TestRed()
-    {
-        Cursor = Cursors.WaitCursor;
-        try
-        {
-            ArgbLighting.SetColor(Color.Red,
-                new HashSet<string>(SelectedZones, StringComparer.OrdinalIgnoreCase));
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show("Impossible d'appliquer la couleur :\n" + ex.Message, "EcranLCD",
-                MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
-        finally
-        {
-            Cursor = Cursors.Default;
-        }
-    }
-}
-
-// Fenêtre de réglages de l'éclairage ARGB (remplace les sous-menus de la zone de
-// notification) : mode, couleur, inversion et zones, appliqués immédiatement.
+// Fenêtre de réglages de l'éclairage ARGB : mode et couleur, appliqués immédiatement.
 internal sealed class ArgbForm : Form
 {
     private readonly TrayContext _owner;
@@ -8689,7 +8437,6 @@ internal sealed class ArgbForm : Form
     private readonly RadioButton _off;
     private readonly RadioButton _auto;
     private readonly CheckBox _noColor;
-    private readonly CheckBox _swap;
     private readonly List<(Button Button, Color Color)> _swatches = new();
 
     public ArgbForm(TrayContext owner)
@@ -8704,7 +8451,7 @@ internal sealed class ArgbForm : Form
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.FromArgb(24, 24, 28);
         ForeColor = Color.FromArgb(220, 220, 228);
-        ClientSize = new Size(420, 224);
+        ClientSize = new Size(420, 204);
 
         Controls.Add(Section("Mode", 12));
         var modeRow = new FlowLayoutPanel
@@ -8780,29 +8527,13 @@ internal sealed class ArgbForm : Form
         };
         Controls.Add(_noColor);
 
-        _swap = new CheckBox
-        {
-            Text = "Inverser rouge et vert (autres cartes mères)",
-            Location = new Point(16, 154),
-            AutoSize = true,
-            ForeColor = Color.FromArgb(220, 220, 228),
-        };
-        tip.SetToolTip(_swap, "Non appliqué à l'ASRock Polychrome USB : OpenRGB gère déjà RGSwap en mode Static.");
-        _swap.Click += (_, _) => _owner.SetArgbSwap(_swap.Checked);
-        Controls.Add(_swap);
-
-        var zones = Ui.DialogButton("Zones ARGB…", DialogResult.None, new Size(110, 30));
-        zones.Location = new Point(16, 184);
-        zones.Click += (_, _) => _owner.ConfigureArgbZones();
-        Controls.Add(zones);
-
         var openRgb = Ui.DialogButton("Ouvrir OpenRGB", DialogResult.None, new Size(120, 30));
-        openRgb.Location = new Point(136, 184);
+        openRgb.Location = new Point(16, 164);
         openRgb.Click += (_, _) => _owner.OpenOpenRgb();
         Controls.Add(openRgb);
 
         var close = Ui.DialogButton("Fermer", DialogResult.OK, new Size(90, 30));
-        close.Location = new Point(314, 184);
+        close.Location = new Point(314, 164);
         Controls.Add(close);
         AcceptButton = close;
         CancelButton = close;
@@ -8838,7 +8569,7 @@ internal sealed class ArgbForm : Form
         base.OnFormClosed(e);
     }
 
-    // Reflète l'état courant : mode, couleur choisie, inversion, opération en cours.
+    // Reflète l'état courant : mode, couleur choisie et opération en cours.
     private void RefreshState()
     {
         _on.Checked = _owner.ArgbMode == "On";
@@ -8847,7 +8578,6 @@ internal sealed class ArgbForm : Form
 
         int? current = Program.LoadArgbColor();
         _noColor.Checked = current is null;
-        _swap.Checked = Program.LoadArgbSwapRedGreen();
 
         foreach ((Button button, Color color) in _swatches)
         {
