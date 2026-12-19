@@ -272,6 +272,11 @@ internal static class Program
     internal const int PanelWidth = 360;
     internal const int PanelHeight = 960;
 
+    // Sérialise les compositions qui lisent la disposition globale. L'aperçu de la
+    // fenêtre de réglages modifie temporairement cette disposition : le rendu LCD
+    // ne doit jamais la voir à moitié modifiée.
+    internal static readonly object LayoutGate = new();
+
     internal static readonly byte[] InitQuery = [0xF0, 0xA5, 0x5A, 0x0F];
     internal static readonly byte[] InitDisplay = [0xAA, 0xBB, 0x64, 0xCC, 0xDD];
 
@@ -660,6 +665,12 @@ internal static class Program
     // Le fond (image + disques) est calculé une fois puis réutilisé à chaque seconde.
     internal static Bitmap ComposeBase(Bitmap panel, DriveSnapshot[] drives)
     {
+        lock (LayoutGate)
+            return ComposeBaseCore(panel, drives);
+    }
+
+    private static Bitmap ComposeBaseCore(Bitmap panel, DriveSnapshot[] drives)
+    {
         var frame = new Bitmap(PanelWidth, PanelHeight, PixelFormat.Format24bppRgb);
         using var g = Graphics.FromImage(frame);
         g.DrawImage(panel, new Rectangle(0, 0, PanelWidth, PanelHeight),
@@ -682,6 +693,13 @@ internal static class Program
 
     // Dessine la trame complète dans un Graphics existant (réutilisé par le moteur de rendu).
     internal static void DrawFrame(Graphics g, Bitmap baseFrame, int driveCount,
+        TrafficSampler? traffic, SystemSampler? system, SleepStatus sleep)
+    {
+        lock (LayoutGate)
+            DrawFrameCore(g, baseFrame, driveCount, traffic, system, sleep);
+    }
+
+    private static void DrawFrameCore(Graphics g, Bitmap baseFrame, int driveCount,
         TrafficSampler? traffic, SystemSampler? system, SleepStatus sleep)
     {
         g.DrawImage(baseFrame, new Rectangle(0, 0, PanelWidth, PanelHeight),
@@ -1371,19 +1389,7 @@ internal static class Program
                 new RectangleF(graphLeft, graph.Top + 1, 120, 10), near);
 
         // Nombre de FPS en filigrane jaune au centre du graphique.
-        if (FpsSampler.Now > 0)
-        {
-            SolidBrush watermarkBrush = Ui.Mutable;
-            watermarkBrush.Color = Color.FromArgb(130, 251, 191, 36);
-            var center = new StringFormat
-            {
-                Alignment = StringAlignment.Center,
-                LineAlignment = StringAlignment.Center,
-            };
-            g.DrawString(FpsSampler.Now.ToString("0", CultureInfo.InvariantCulture),
-                FpsWatermarkFont(graphHeight * 0.45f), watermarkBrush,
-                new RectangleF(graph.Left, graph.Top, graph.Width, graph.Height), center);
-        }
+        DrawFpsWatermark(g, graph, graphHeight);
 
         // Statistiques de la partie : moyenne, 1 % low, 0,1 % low et minimum.
         FpsSampler.SessionStats stats = FpsSampler.Stats();
@@ -1454,26 +1460,47 @@ internal static class Program
     private static Pen FpsPenFor(double fps)
     {
         int level = (int)Math.Round(Math.Clamp(fps, 0, FpsGraphMax) / FpsGraphMax * 40);
-        if (FpsPens.TryGetValue(level, out Pen? pen))
+        lock (FpsPens)
+        {
+            if (FpsPens.TryGetValue(level, out Pen? pen))
+                return pen;
+            pen = new Pen(FpsColor(level * FpsGraphMax / 40), 2f) { LineJoin = LineJoin.Round };
+            FpsPens[level] = pen;
             return pen;
-        pen = new Pen(FpsColor(level * FpsGraphMax / 40), 2f) { LineJoin = LineJoin.Round };
-        FpsPens[level] = pen;
-        return pen;
+        }
     }
 
+    private static readonly object FpsWatermarkGate = new();
     private static Font? _fpsWatermarkFont;
     private static int _fpsWatermarkSize = -1;
 
-    // Police du filigrane FPS, recréée seulement quand sa taille change.
-    private static Font FpsWatermarkFont(float pixels)
+    // Le dessin et le remplacement de la police sont dans le même verrou : une police
+    // ne peut pas être libérée pendant qu'un autre thread l'utilise.
+    private static void DrawFpsWatermark(Graphics g, RectangleF graph, float graphHeight)
     {
-        int size = Math.Max(16, (int)Math.Round(pixels));
-        if (_fpsWatermarkFont is not null && _fpsWatermarkSize == size)
-            return _fpsWatermarkFont;
-        _fpsWatermarkFont?.Dispose();
-        _fpsWatermarkFont = new Font("Segoe UI", size, FontStyle.Bold, GraphicsUnit.Pixel);
-        _fpsWatermarkSize = size;
-        return _fpsWatermarkFont;
+        double fps = FpsSampler.Now;
+        if (fps <= 0)
+            return;
+
+        lock (FpsWatermarkGate)
+        {
+            int size = Math.Max(16, (int)Math.Round(graphHeight * 0.45f));
+            if (_fpsWatermarkFont is null || _fpsWatermarkSize != size)
+            {
+                _fpsWatermarkFont?.Dispose();
+                _fpsWatermarkFont = new Font("Segoe UI", size, FontStyle.Bold, GraphicsUnit.Pixel);
+                _fpsWatermarkSize = size;
+            }
+
+            using var brush = new SolidBrush(Color.FromArgb(130, 251, 191, 36));
+            using var center = new StringFormat
+            {
+                Alignment = StringAlignment.Center,
+                LineAlignment = StringAlignment.Center,
+            };
+            g.DrawString(fps.ToString("0", CultureInfo.InvariantCulture),
+                _fpsWatermarkFont, brush, graph, center);
+        }
     }
 
     // Panneau « Système » : CPU, mémoire et activité disque sur un même graphique 0-100 %.
@@ -1840,11 +1867,14 @@ internal static class Program
     private static Pen SpeedPen(double value, double scale, bool down)
     {
         int level = (int)Math.Round(Math.Clamp(value / scale, 0, 1) * 11);
-        if (SpeedPens.TryGetValue((level, down), out Pen? pen))
+        lock (SpeedPens)
+        {
+            if (SpeedPens.TryGetValue((level, down), out Pen? pen))
+                return pen;
+            pen = new Pen(SpeedColor(level / 11.0, down), 2f) { LineJoin = LineJoin.Round };
+            SpeedPens[(level, down)] = pen;
             return pen;
-        pen = new Pen(SpeedColor(level / 11.0, down), 2f) { LineJoin = LineJoin.Round };
-        SpeedPens[(level, down)] = pen;
-        return pen;
+        }
     }
 
     private static readonly Dictionary<(int Level, bool Down), Pen> SpeedPens = new();
@@ -3716,9 +3746,20 @@ internal static class FpsSampler
 
     internal readonly record struct SessionStats(double Average, double Low1, double Low01, double Min);
 
-    internal static double Now => _now;
-    internal static string GameName => _gameName;
-    internal static int Count => History.Count;
+    internal static double Now
+    {
+        get { lock (Gate) return _now; }
+    }
+
+    internal static string GameName
+    {
+        get { lock (Gate) return _gameName; }
+    }
+
+    internal static int Count
+    {
+        get { lock (Gate) return History.Count; }
+    }
 
     // Vrai tant que le jeu observé tourne (le tableau FPS n'est affiché que là).
     internal static bool GameActive => _gameActive;
@@ -3726,14 +3767,21 @@ internal static class FpsSampler
     // Vrai quand le flux de capture est connecté (PresentMon transmet ses données).
     internal static bool Capturing => _connected;
 
-    internal static double At(int index) => Values[History.Index(index)];
+    internal static double At(int index)
+    {
+        lock (Gate)
+            return Values[History.Index(index)];
+    }
 
     // Erreur à signaler une seule fois à l'utilisateur (null si rien à dire).
     internal static string? ConsumeError()
     {
-        string? error = _error;
-        _error = null;
-        return error;
+        lock (Gate)
+        {
+            string? error = _error;
+            _error = null;
+            return error;
+        }
     }
 
     // Appelé une fois par seconde : suit le jeu lancé, démarre la capture si besoin
@@ -3780,11 +3828,12 @@ internal static class FpsSampler
     // par seconde.
     internal static void CurveTick()
     {
-        if (!_gameActive)
-            return;
-        double fps = SlidingFps();
         lock (Gate)
-            Push(fps);
+        {
+            if (!_gameActive)
+                return;
+            Push(SlidingFps());
+        }
     }
 
     // Images reçues pour le jeu observé pendant la dernière seconde, d'après les
@@ -3807,29 +3856,31 @@ internal static class FpsSampler
     // Nouveau jeu observé : repart d'un graphique vide sous son nom.
     private static void StartWatching(int pid, string name)
     {
-        _watchPid = pid;
-        _gameName = name;
-        _watchStart = default;
+        DateTime watchStart = default;
         try
         {
             using Process process = Process.GetProcessById(pid);
-            _watchStart = process.StartTime;
+            watchStart = process.StartTime;
         }
         catch
         {
             // heure de démarrage indisponible : le suivi se fait alors par PID
         }
-        History.Clear();
+
         lock (Gate)
         {
+            _watchPid = pid;
+            _gameName = name;
+            _watchStart = watchStart;
+            History.Clear();
             Array.Clear(FrameTimes);
             _frameTotal = 0;
             _frameTimeSum = 0;
             RecentFrameTimes.Clear();
             _recentFrameSum = 0;
+            _retryAfter = DateTime.MinValue; // nouveau jeu : nouvelle tentative immédiate
+            _gameActive = true;
         }
-        _retryAfter = DateTime.MinValue; // nouveau jeu : nouvelle tentative immédiate
-        _gameActive = true;
         Program.WriteLog("FPS : jeu détecté " + name + " (" + pid + ")");
     }
 
@@ -3853,16 +3904,16 @@ internal static class FpsSampler
     // Alimente l'historique sans capture réelle (aperçu de l'écran), statistiques comprises.
     internal static void Simulate(double value)
     {
-        _gameName = "Jeu (aperçu)";
-        _gameActive = true;
         int ms = Math.Clamp((int)Math.Round(1000.0 / Math.Max(value, 1)), 1, MaxFrameTimeMs);
         lock (Gate)
         {
+            _gameName = "Jeu (aperçu)";
+            _gameActive = true;
             FrameTimes[ms]++;
             _frameTotal++;
             _frameTimeSum += ms;
+            Push(value);
         }
-        Push(value);
     }
 
     // Statistiques de la partie en cours (percentiles sur les temps de frame).
@@ -3897,9 +3948,12 @@ internal static class FpsSampler
 
     internal static void Push(double value)
     {
-        _now = Math.Max(0, value);
-        int index = History.Add(Environment.TickCount64);
-        Values[index] = _now;
+        lock (Gate)
+        {
+            _now = Math.Max(0, value);
+            int index = History.Add(Environment.TickCount64);
+            Values[index] = _now;
+        }
     }
 
     // Jeu au premier plan : fenêtre couvrant tout l'écran, hors applications connues.
@@ -4446,10 +4500,13 @@ internal sealed class Renderer : IDisposable
             return;
         }
 
-        _traffic.Sample();
-        ThermalInfo.Sample();
-        _system.Sample();
-        FpsSampler.CurveTick();
+        lock (_frameGate)
+        {
+            _traffic.Sample();
+            ThermalInfo.Sample();
+            _system.Sample();
+            FpsSampler.CurveTick();
+        }
 
         // Le rythme de la boucle peut être plus rapide que la fréquence
         // d'envoi choisie : on ne compose et n'envoie une trame que quand elle est due.
@@ -4500,28 +4557,31 @@ internal sealed class Renderer : IDisposable
         {
             lock (_frameGate)
             {
-                Program.PanelKind savedVisible = Program.VisiblePanels;
-                Program.PanelKind[] savedOrder = Program.PanelOrder;
-                Program.PanelAlignment savedAlignment = Program.Alignment;
-                try
+                lock (Program.LayoutGate)
                 {
-                    Program.VisiblePanels = visible;
-                    Program.PanelOrder = order;
-                    Program.Alignment = alignment;
+                    Program.PanelKind savedVisible = Program.VisiblePanels;
+                    Program.PanelKind[] savedOrder = Program.PanelOrder;
+                    Program.PanelAlignment savedAlignment = Program.Alignment;
+                    try
+                    {
+                        Program.VisiblePanels = visible;
+                        Program.PanelOrder = order;
+                        Program.Alignment = alignment;
 
-                    // Le fond est recomposé : les disques suivent aussi la disposition éditée.
-                    using Bitmap baseFrame = Program.ComposeBase(source, _drives);
-                    _previewFrame ??= new Bitmap(Program.PanelWidth, Program.PanelHeight,
-                        PixelFormat.Format24bppRgb);
-                    using (Graphics graphics = Graphics.FromImage(_previewFrame))
-                        Program.DrawFrame(graphics, baseFrame, _drives.Length, _traffic, _system, _status());
-                    return new Bitmap(_previewFrame);
-                }
-                finally
-                {
-                    Program.VisiblePanels = savedVisible;
-                    Program.PanelOrder = savedOrder;
-                    Program.Alignment = savedAlignment;
+                        // Le fond est recomposé : les disques suivent aussi la disposition éditée.
+                        using Bitmap baseFrame = Program.ComposeBase(source, _drives);
+                        _previewFrame ??= new Bitmap(Program.PanelWidth, Program.PanelHeight,
+                            PixelFormat.Format24bppRgb);
+                        using (Graphics graphics = Graphics.FromImage(_previewFrame))
+                            Program.DrawFrame(graphics, baseFrame, _drives.Length, _traffic, _system, _status());
+                        return new Bitmap(_previewFrame);
+                    }
+                    finally
+                    {
+                        Program.VisiblePanels = savedVisible;
+                        Program.PanelOrder = savedOrder;
+                        Program.Alignment = savedAlignment;
+                    }
                 }
             }
         }
@@ -4531,13 +4591,13 @@ internal sealed class Renderer : IDisposable
 
     private byte[] RenderFrame()
     {
-        if (_base is null)
-            return Array.Empty<byte>();
-
-        _frame ??= new Bitmap(Program.PanelWidth, Program.PanelHeight, PixelFormat.Format24bppRgb);
-        _graphics ??= Graphics.FromImage(_frame);
         lock (_frameGate)
         {
+            if (_base is null)
+                return Array.Empty<byte>();
+
+            _frame ??= new Bitmap(Program.PanelWidth, Program.PanelHeight, PixelFormat.Format24bppRgb);
+            _graphics ??= Graphics.FromImage(_frame);
             Program.DrawFrame(_graphics, _base, _drives.Length, _traffic, _system, _status());
             // L'encodage lit la trame : il doit rester dans la section verrouillée,
             // sinon l'aperçu en direct ne peut pas la cloner en même temps.
