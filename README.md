@@ -35,8 +35,8 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Cadence accélérée en jeu** : pendant une partie, l'écran est rafraîchi toutes les 100 ms pour des graphiques fluides, puis la fréquence choisie est rétablie.
 - **Alignement des tableaux** en haut ou en bas de l'écran.
 - **Tableaux activables individuellement** : chacun peut être masqué sans toucher aux autres.
-- **Remplissage automatique** : si la pile n'occupe pas toute la hauteur, les tableaux à graphique (Réseau, FPS, Système) s'étirent pour occuper 100 % de l'écran ; l'horloge se réduit au contraire si tout ne tient pas.
-- **Disposition visuelle** : une fenêtre réunit la liste de tous les tableaux (cases à cocher), les actions « Choisir une image… » et « Recharger l'image », un aperçu de l'écran LCD à l'échelle - qui ne montre que les tableaux cochés, déplaçables par glisser -, un aperçu en direct de la trame réellement affichée avec la disposition en cours d'édition, ainsi que l'alignement des tableaux et la fréquence de rafraîchissement. La validation est refusée si la pile dépasse l'écran.
+- **Remplissage automatique réglable** : si la pile n'occupe pas toute la hauteur, les tableaux à graphique (Réseau, FPS, Système) s'étirent pour occuper 100 % de l'écran ; dans la fenêtre de disposition, une case **Auto** à côté de Réseau et de Système permet de désactiver cet étirement pour chacun (le tableau garde alors sa taille naturelle). L'horloge se réduit au contraire si tout ne tient pas.
+- **Disposition visuelle** : une fenêtre réunit la liste de tous les tableaux (cases à cocher, plus une case « Auto » pour Réseau et Système), les actions « Choisir une image… » et « Recharger l'image », un aperçu de l'écran LCD à l'échelle - qui ne montre que les tableaux cochés, déplaçables par glisser -, un aperçu en direct de la trame réellement affichée avec la disposition en cours d'édition, ainsi que l'alignement des tableaux et la fréquence de rafraîchissement. La validation est refusée si la pile dépasse l'écran.
 - **Horloge élastique** : elle se réduit automatiquement (police comprise) pour que tous les autres tableaux visibles tiennent entièrement dans l'écran.
 - **Extinction de l'écran** d'un clic (l'image noire remplace l'affichage).
 
@@ -129,6 +129,7 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | `ImagePath`, `CropPath`, `CropRect` | Image choisie et zone affichée |
 | `RefreshInterval` | Fréquence d'envoi (secondes) |
 | `PanelAlignment`, `VisiblePanels` | Alignement et tableaux affichés |
+| `AutoHeightPanels` | Tableaux à hauteur automatique (Réseau, Système par défaut) |
 | `PanelOrder` | Ordre des tableaux |
 | `PerformanceMode` | Mode performance automatique pendant les parties |
 | `Theme` | Thème courant |

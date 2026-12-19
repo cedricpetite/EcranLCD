@@ -342,6 +342,7 @@ internal static class Program
 
         Alignment = LoadPanelAlignment();
         VisiblePanels = LoadVisiblePanels();
+        AutoHeightPanels = LoadAutoHeightPanels();
         PanelOrder = LoadPanelOrder();
         PerformanceMode = LoadPerformanceMode();
         Theme.Current = Theme.Find(LoadThemeName());
@@ -935,6 +936,15 @@ internal static class Program
         set => _visiblePanels = value;
     }
 
+    private static PanelKind _autoHeightPanels = DefaultAutoHeightPanels;
+
+    // Tableaux dont la hauteur s'étire automatiquement pour remplir l'écran.
+    internal static PanelKind AutoHeightPanels
+    {
+        get => _autoHeightPanels;
+        set => _autoHeightPanels = value & DefaultAutoHeightPanels;
+    }
+
     private static bool _performanceMode = true;
 
     // Mode performance : pendant une partie, seuls le bandeau, les FPS, le système et
@@ -1039,14 +1049,26 @@ internal static class Program
         if (total < available)
         {
             PanelKind[] stretch = { PanelKind.Network, PanelKind.Fps, PanelKind.System };
-            float stretchable = stretch.Where(heights.ContainsKey).Sum(kind => heights[kind]);
+            float stretchable = 0;
+            foreach (PanelKind kind in stretch)
+            {
+                if (!heights.TryGetValue(kind, out float height))
+                    continue;
+                if (IsAutoHeightPanel(kind) && (_autoHeightPanels & kind) == 0)
+                    continue;
+                stretchable += height;
+            }
+
             if (stretchable > 0)
             {
                 float extra = available - total;
                 foreach (PanelKind kind in stretch)
                 {
-                    if (heights.TryGetValue(kind, out float height))
-                        heights[kind] = height + extra * height / stretchable;
+                    if (!heights.TryGetValue(kind, out float height))
+                        continue;
+                    if (IsAutoHeightPanel(kind) && (_autoHeightPanels & kind) == 0)
+                        continue;
+                    heights[kind] = height + extra * height / stretchable;
                 }
             }
         }
@@ -2247,6 +2269,47 @@ internal static class Program
             string.Join(",", order.Where(kind => kind != PanelKind.Performance)
                 .Select(kind => kind.ToString())),
             RegistryValueKind.String);
+    }
+
+    // Tableaux concernés par la hauteur automatique (étirement pour occuper l'écran).
+    internal const PanelKind DefaultAutoHeightPanels = PanelKind.Network | PanelKind.System;
+
+    internal static bool IsAutoHeightPanel(PanelKind kind) =>
+        kind == PanelKind.Network || kind == PanelKind.System;
+
+    // Lecture de la valeur AutoHeightPanels : absente = comportement par défaut,
+    // vide = aucun tableau étiré, sinon les noms des tableaux activés.
+    internal static PanelKind ParseAutoHeightPanels(string? value)
+    {
+        if (value is null)
+            return DefaultAutoHeightPanels;
+
+        PanelKind panels = PanelKind.None;
+        foreach (string name in value.Split(',',
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (Enum.TryParse(name, true, out PanelKind kind) && IsAutoHeightPanel(kind))
+                panels |= kind;
+        }
+        return panels;
+    }
+
+    internal static PanelKind LoadAutoHeightPanels()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return ParseAutoHeightPanels(key?.GetValue("AutoHeightPanels") as string);
+    }
+
+    internal static void SaveAutoHeightPanels(PanelKind panels)
+    {
+        var names = new List<string>();
+        if ((panels & PanelKind.Network) != 0)
+            names.Add(nameof(PanelKind.Network));
+        if ((panels & PanelKind.System) != 0)
+            names.Add(nameof(PanelKind.System));
+
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("AutoHeightPanels", string.Join(",", names), RegistryValueKind.String);
     }
 
     internal static void SaveVisiblePanels(PanelKind panels)
@@ -4543,7 +4606,7 @@ internal sealed class Renderer : IDisposable
     // avec l'ordre, les tableaux et l'alignement en cours d'édition, sans toucher à
     // celle envoyée à l'écran LCD.
     public Bitmap? PreviewLayout(Program.PanelKind visible, Program.PanelKind[] order,
-        Program.PanelAlignment alignment)
+        Program.PanelAlignment alignment, Program.PanelKind autoHeight)
     {
         Bitmap? source;
         lock (_gate)
@@ -4562,11 +4625,13 @@ internal sealed class Renderer : IDisposable
                     Program.PanelKind savedVisible = Program.VisiblePanels;
                     Program.PanelKind[] savedOrder = Program.PanelOrder;
                     Program.PanelAlignment savedAlignment = Program.Alignment;
+                    Program.PanelKind savedAutoHeight = Program.AutoHeightPanels;
                     try
                     {
                         Program.VisiblePanels = visible;
                         Program.PanelOrder = order;
                         Program.Alignment = alignment;
+                        Program.AutoHeightPanels = autoHeight;
 
                         // Le fond est recomposé : les disques suivent aussi la disposition éditée.
                         using Bitmap baseFrame = Program.ComposeBase(source, _drives);
@@ -4581,6 +4646,7 @@ internal sealed class Renderer : IDisposable
                         Program.VisiblePanels = savedVisible;
                         Program.PanelOrder = savedOrder;
                         Program.Alignment = savedAlignment;
+                        Program.AutoHeightPanels = savedAutoHeight;
                     }
                 }
             }
@@ -6577,6 +6643,8 @@ internal sealed class TrayContext : ApplicationContext
         Program.PanelOrder = Program.LoadPanelOrder();
         Program.VisiblePanels = form.VisiblePanels;
         Program.SaveVisiblePanels(form.VisiblePanels);
+        Program.AutoHeightPanels = form.AutoHeightPanels;
+        Program.SaveAutoHeightPanels(form.AutoHeightPanels);
 
         Program.Alignment = form.Alignment;
         Program.SavePanelAlignment(form.Alignment);
@@ -7230,7 +7298,8 @@ internal sealed class LayoutForm : Form
     private Program.PanelAlignment _alignment;
     private double _interval;
 
-    public LayoutForm(Func<Program.PanelKind, Program.PanelKind[], Program.PanelAlignment, Bitmap?> preview,
+    public LayoutForm(Func<Program.PanelKind, Program.PanelKind[], Program.PanelAlignment,
+        Program.PanelKind, Bitmap?> preview,
         double interval, Action chooseImage, Action reloadImage)
     {
         Text = "Disposition des tableaux";
@@ -7268,7 +7337,7 @@ internal sealed class LayoutForm : Form
             BackColor = Color.FromArgb(14, 14, 18),
         };
         var livePreview = new LivePreview(
-            () => preview(_editor.VisiblePanels, _editor.Order, _alignment))
+            () => preview(_editor.VisiblePanels, _editor.Order, _alignment, _editor.AutoHeightPanels))
         { Dock = DockStyle.Fill };
         livePreview.SetUpdateInterval((int)Math.Round(_interval * 1000));
         previewHost.Controls.Add(livePreview);
@@ -7336,6 +7405,8 @@ internal sealed class LayoutForm : Form
 
     public Program.PanelKind VisiblePanels => _editor.VisiblePanels;
 
+    public Program.PanelKind AutoHeightPanels => _editor.AutoHeightPanels;
+
     public Program.PanelAlignment Alignment => _alignment;
 
     public double Interval => _interval;
@@ -7375,9 +7446,11 @@ internal sealed class LayoutEditor : Control
     private const int MarginPx = 10;
     private const int ListWidth = 190;
     private const int RowHeight = 20;
+    private const int AutoZoneWidth = 58;
 
     private readonly List<Program.PanelKind> _order = new();
     private readonly HashSet<Program.PanelKind> _enabled = new();
+    private readonly HashSet<Program.PanelKind> _autoHeight = new();
     private int _dragIndex = -1;
     private int _driveCount = -1;
     private float _scale = 1f;
@@ -7411,12 +7484,21 @@ internal sealed class LayoutEditor : Control
             .ToList();
         _order.Clear();
         _order.AddRange(sorted);
+
+        foreach (Program.PanelKind kind in Program.EditablePanelOrder)
+        {
+            if (Program.IsAutoHeightPanel(kind) && (Program.AutoHeightPanels & kind) != 0)
+                _autoHeight.Add(kind);
+        }
     }
 
     public Program.PanelKind[] Order => _order.ToArray();
 
     public Program.PanelKind VisiblePanels =>
         _enabled.Aggregate(Program.PanelKind.None, (set, kind) => set | kind);
+
+    public Program.PanelKind AutoHeightPanels =>
+        _autoHeight.Aggregate(Program.PanelKind.None, (set, kind) => set | kind);
 
     // Alignement de la pile dans l'aperçu (mis à jour par la fenêtre).
     [System.ComponentModel.DesignerSerializationVisibility(
@@ -7440,6 +7522,13 @@ internal sealed class LayoutEditor : Control
         _enabled.Clear();
         foreach (Program.PanelKind kind in _order)
             _enabled.Add(kind);
+        _autoHeight.Clear();
+        foreach (Program.PanelKind kind in _order)
+        {
+            if (Program.IsAutoHeightPanel(kind)
+                && (Program.DefaultAutoHeightPanels & kind) != 0)
+                _autoHeight.Add(kind);
+        }
         _dragIndex = -1;
         Changed?.Invoke(this, EventArgs.Empty);
         Invalidate();
@@ -7498,11 +7587,10 @@ internal sealed class LayoutEditor : Control
 
         if (total < Program.StackAvailableHeight)
         {
-            Program.PanelKind[] stretch = { Program.PanelKind.Network, Program.PanelKind.System };
             float stretchable = 0;
             for (int i = 0; i < _order.Count; i++)
             {
-                if (_enabled.Contains(_order[i]) && stretch.Contains(_order[i]))
+                if (_enabled.Contains(_order[i]) && _autoHeight.Contains(_order[i]))
                     stretchable += heights[i];
             }
 
@@ -7511,7 +7599,7 @@ internal sealed class LayoutEditor : Control
                 float extra = Program.StackAvailableHeight - total;
                 for (int i = 0; i < _order.Count; i++)
                 {
-                    if (_enabled.Contains(_order[i]) && stretch.Contains(_order[i]))
+                    if (_enabled.Contains(_order[i]) && _autoHeight.Contains(_order[i]))
                         heights[i] += extra * heights[i] / stretchable;
                 }
             }
@@ -7628,6 +7716,27 @@ internal sealed class LayoutEditor : Control
                 ? Color.FromArgb(236, 236, 242)
                 : Color.FromArgb(110, 110, 120));
             g.DrawString(Label(_order[i]), Ui.Small, text, 26, y + 1);
+
+            // Case « Auto » : active ou non l'étirement du tableau pour occuper l'écran.
+            Program.PanelKind kind = _order[i];
+            if (Program.IsAutoHeightPanel(kind))
+            {
+                bool auto = _autoHeight.Contains(kind);
+                RectangleF autoBox = AutoBoxRect(y);
+                using (var pen = new Pen(auto ? Theme.Current.Accent1 : Color.FromArgb(90, 90, 100)))
+                    g.DrawRectangle(pen, autoBox.X, autoBox.Y, autoBox.Width, autoBox.Height);
+                if (auto)
+                {
+                    using var check = new SolidBrush(Theme.Current.Accent1);
+                    g.FillRectangle(check, autoBox.X + 2.5f, autoBox.Y + 2.5f,
+                        autoBox.Width - 5, autoBox.Height - 5);
+                }
+
+                using var autoText = new SolidBrush(enabled
+                    ? Color.FromArgb(200, 200, 210)
+                    : Color.FromArgb(110, 110, 120));
+                g.DrawString("Auto", Ui.Small, autoText, autoBox.Right + 4, y + 1);
+            }
         }
 
         // Actions de l'image, sous la liste.
@@ -7643,6 +7752,9 @@ internal sealed class LayoutEditor : Control
                 button.X + 8, button.Y + 5);
         }
     }
+
+    private static RectangleF AutoBoxRect(float y) =>
+        new(ListWidth - AutoZoneWidth + 12, y + 4, 11, 11);
 
     private RectangleF ButtonRect(int index)
     {
@@ -7695,7 +7807,11 @@ internal sealed class LayoutEditor : Control
             int row = (e.Y - MarginPx) / RowHeight;
             if (row >= 0 && row < _order.Count)
             {
-                Toggle(row);
+                Program.PanelKind kind = _order[row];
+                if (Program.IsAutoHeightPanel(kind) && e.X >= ListWidth - AutoZoneWidth)
+                    ToggleAutoHeight(kind);
+                else
+                    Toggle(row);
                 return;
             }
 
@@ -7740,6 +7856,15 @@ internal sealed class LayoutEditor : Control
             _order.Insert(_enabled.Count - 1, kind); // coché : fin du groupe affiché
         }
         _dragIndex = -1;
+        Changed?.Invoke(this, EventArgs.Empty);
+        Invalidate();
+    }
+
+    // Active ou désactive la hauteur automatique d'un tableau concerné.
+    private void ToggleAutoHeight(Program.PanelKind kind)
+    {
+        if (!_autoHeight.Remove(kind))
+            _autoHeight.Add(kind);
         Changed?.Invoke(this, EventArgs.Empty);
         Invalidate();
     }
