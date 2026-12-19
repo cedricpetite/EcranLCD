@@ -1329,23 +1329,16 @@ internal static class Program
         DrawPanelBackground(g, panel);
 
         Font titleFont = Ui.Regular;
-        Font valueFont = Ui.Value12_5;
         Font scaleFont = Ui.Scale;
 
         SolidBrush headerBrush = Ui.Header;
         SolidBrush scaleBrush = Ui.ScaleBrush;
 
-        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
         var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
 
         g.DrawString("FPS du jeu", titleFont, headerBrush, new RectangleF(20, top + 6, 80, 18), near);
         g.DrawString(FpsSampler.GameName, scaleFont, scaleBrush,
-            new RectangleF(100, top + 6, 120, 18), near);
-
-        SolidBrush valueBrush = Ui.Mutable;
-        valueBrush.Color = FpsColor(FpsSampler.Now);
-        g.DrawString(FpsSampler.Now.ToString("0", CultureInfo.InvariantCulture) + " FPS",
-            valueFont, valueBrush, new RectangleF(232, top + 4, 110, 20), right);
+            new RectangleF(100, top + 6, 240, 18), near);
 
         var graph = new RectangleF(graphLeft, top + graphTopOffset, graphWidth, graphHeight);
         float bottom = graph.Bottom;
