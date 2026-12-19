@@ -9,6 +9,10 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 - **Hauteur automatique par tableau** : dans la fenêtre de disposition, une case **Auto** à côté de Réseau et de Système active ou désactive l'étirement automatique de chaque tableau (activé par défaut, mémorisé dans `AutoHeightPanels`). L'aperçu et l'écran LCD respectent le réglage ; sans hauteur automatique, le tableau garde sa taille naturelle et la pile reste alignée en haut ou en bas.
 
+### Corrigé
+
+- **Fenêtres en double** : une même fenêtre ne peut plus être ouverte plusieurs fois (Disposition des tableaux, Éclairage ARGB, Zones ARGB, cadrage d'image) ; un nouveau clic ramène au premier plan celle qui est déjà ouverte.
+
 ## [1.5.0] - 2026-12-19
 
 ### Modifié

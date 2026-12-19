@@ -6119,6 +6119,37 @@ internal sealed class TrayContext : ApplicationContext
     private bool _hoverArmed;
     private DateTime _hoverSince;
     private Point _hoverAnchor;
+    private readonly Dictionary<Type, Form> _openDialogs = new();
+
+    // Une seule fenêtre ouverte par type : un nouveau clic ramène celle déjà
+    // affichée au premier plan (le menu de la zone de notification reste actif
+    // pendant qu'une boîte de dialogue modale est ouverte).
+    private bool FocusOpenDialog<T>() where T : Form
+    {
+        if (!_openDialogs.TryGetValue(typeof(T), out Form? existing) || existing.IsDisposed)
+            return false;
+
+        if (existing.WindowState == FormWindowState.Minimized)
+            existing.WindowState = FormWindowState.Normal;
+        existing.Activate();
+        existing.BringToFront();
+        return true;
+    }
+
+    private DialogResult ShowDialogOnce(Form form)
+    {
+        Type type = form.GetType();
+        _openDialogs[type] = form;
+        try
+        {
+            return form.ShowDialog();
+        }
+        finally
+        {
+            if (_openDialogs.TryGetValue(type, out Form? open) && ReferenceEquals(open, form))
+                _openDialogs.Remove(type);
+        }
+    }
 
     public TrayContext(string imagePath, string? portName, int quality, double intervalSeconds)
     {
@@ -6482,8 +6513,10 @@ internal sealed class TrayContext : ApplicationContext
     // Ouvre la fenêtre de réglages de l'éclairage ARGB.
     internal void OpenArgbForm()
     {
+        if (FocusOpenDialog<ArgbForm>())
+            return;
         using var form = new ArgbForm(this);
-        form.ShowDialog();
+        ShowDialogOnce(form);
     }
 
     internal void ChooseArgbColor()
@@ -6547,8 +6580,10 @@ internal sealed class TrayContext : ApplicationContext
     // Calibration des zones dont les canaux rouge et vert sont inversés.
     internal void ConfigureArgbZones()
     {
+        if (FocusOpenDialog<ArgbZonesForm>())
+            return;
         using var form = new ArgbZonesForm();
-        if (form.ShowDialog() != DialogResult.OK)
+        if (ShowDialogOnce(form) != DialogResult.OK)
             return;
 
         Program.SaveArgbSwapZones(form.SelectedZones);
@@ -6634,9 +6669,11 @@ internal sealed class TrayContext : ApplicationContext
     // Ouvre la fenêtre de disposition : ordre, tableaux affichés, alignement et fréquence.
     private void EditLayout()
     {
+        if (FocusOpenDialog<LayoutForm>())
+            return;
         using var form = new LayoutForm(_renderer.PreviewLayout, _intervalSeconds,
             ChooseImage, ReloadImage);
-        if (form.ShowDialog() != DialogResult.OK)
+        if (ShowDialogOnce(form) != DialogResult.OK)
             return;
 
         Program.SavePanelOrder(form.Order);
@@ -7200,8 +7237,10 @@ internal sealed class TrayContext : ApplicationContext
             using var source = Image.FromFile(dialog.FileName);
             if (source.Width != Program.PanelWidth || source.Height != Program.PanelHeight)
             {
+                if (FocusOpenDialog<CropForm>())
+                    return;
                 using var framing = new CropForm(source, Program.LoadImageCrop(dialog.FileName));
-                if (framing.ShowDialog() != DialogResult.OK)
+                if (ShowDialogOnce(framing) != DialogResult.OK)
                     return;
                 crop = framing.Crop;
             }
