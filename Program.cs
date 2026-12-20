@@ -512,6 +512,34 @@ internal static class Program
             }
         }
 
+        // Diagnostic du voyant disque, sans modifier le réglage mémorisé.
+        if (args.Contains("--disk-light"))
+        {
+            string target = Path.Combine(Path.GetTempPath(), "EcranLCD-argb.txt");
+            try
+            {
+                string? error = null;
+                using var light = new ArgbLighting.DiskLight();
+                light.Error += message => error = message;
+                light.Start();
+                int duration = int.TryParse(Environment.GetEnvironmentVariable("ECRANLCD_DISK_LIGHT_MS"),
+                    NumberStyles.Integer, CultureInfo.InvariantCulture, out int milliseconds)
+                    ? Math.Clamp(milliseconds, 1000, 120000)
+                    : 15000;
+                Thread.Sleep(duration);
+                light.Stop(true);
+                if (error is not null)
+                    throw new OpenRgbException(error);
+                File.WriteAllText(target, "OK : voyant disque terminé, couleurs GPU restaurées.");
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                File.WriteAllText(target, "ERREUR : " + ex.Message);
+                return 1;
+            }
+        }
+
         // Diagnostic : crée les règles de pare-feu bloquant le trafic de l'application.
         // Nécessite l'élévation (l'application relance une copie élevée si besoin).
         if (args.Contains("--firewall-rules"))
@@ -2200,6 +2228,19 @@ internal static class Program
             key.SetValue("ArgbColor", value, RegistryValueKind.DWord);
         else
             key.DeleteValue("ArgbColor", false);
+    }
+
+    // Voyant d'activité disque sur la zone « Top Side » des GPU ASRock compatibles.
+    internal static bool LoadDiskActivityLight()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return key?.GetValue("DiskActivityLight") is int value && value != 0;
+    }
+
+    internal static void SaveDiskActivityLight(bool enabled)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("DiskActivityLight", enabled ? 1 : 0, RegistryValueKind.DWord);
     }
 
     // Alarme de surchauffe : activée ou non, et seuil de déclenchement (60-100 °C).
@@ -5502,6 +5543,9 @@ internal static class ArgbLighting
 {
     private const int StartTimeoutMs = 25000;
 
+    // Sérialise les écritures entre les réglages manuels et le voyant disque.
+    internal static readonly object Sync = new();
+
     internal static string SnapshotPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "EcranLCD", "argb-snapshot.json");
@@ -5560,6 +5604,12 @@ internal static class ArgbLighting
     public static string TurnOff()
     {
         EnsureRunning();
+        lock (Sync)
+            return TurnOffLocked();
+    }
+
+    private static string TurnOffLocked()
+    {
         using var client = new OpenRgbClient();
         List<RgbDevice> devices = WaitDevices(client);
         if (devices.Count == 0)
@@ -5593,6 +5643,12 @@ internal static class ArgbLighting
     public static string SetColor(Color color)
     {
         EnsureRunning();
+        lock (Sync)
+            return SetColorLocked(color);
+    }
+
+    private static string SetColorLocked(Color color)
+    {
         using var client = new OpenRgbClient();
         List<RgbDevice> devices = WaitDevices(client);
         if (devices.Count == 0)
@@ -5939,6 +5995,12 @@ internal static class ArgbLighting
     public static void TurnOn()
     {
         EnsureRunning();
+        lock (Sync)
+            TurnOnLocked();
+    }
+
+    private static void TurnOnLocked()
+    {
         if (!File.Exists(SnapshotPath))
             throw new OpenRgbException("Aucun état d'éclairage mémorisé : réglez-le dans OpenRGB.");
 
@@ -6025,6 +6087,154 @@ internal static class ArgbLighting
             // sans importance
         }
         Program.SaveArgbOff(false);
+    }
+
+    // Couleur du voyant : teinte choisie au repos, jaune en lecture, rouge en
+    // écriture et violet lorsque les deux activités sont présentes.
+    internal static RgbColor DiskLightColor(bool reading, bool writing, int idlePacked)
+    {
+        if (reading && writing)
+            return new RgbColor(128, 0, 255);
+        if (reading)
+            return new RgbColor(255, 255, 0);
+        if (writing)
+            return new RgbColor(255, 0, 0);
+        return FromPacked(idlePacked);
+    }
+
+    // Voyant d'activité sur la zone « Top Side » d'un GPU ASRock. Les autres
+    // couleurs sont conservées et la LED n'est écrite que quand son état change.
+    internal sealed class DiskLight : IDisposable
+    {
+        private readonly DiskActivityMeter _meter = new();
+        private readonly CancellationTokenSource _cancel = new();
+        private readonly Thread _thread;
+        private RgbColor[] _baseColors = Array.Empty<RgbColor>();
+        private int _deviceIndex = -1;
+        private int _topSide = -1;
+        private bool _restore;
+
+        public event Action<string>? Error;
+
+        public DiskLight()
+        {
+            _thread = new Thread(Run) { IsBackground = true, Name = "DiskActivityLight" };
+        }
+
+        public void Start() => _thread.Start();
+
+        private void Run()
+        {
+            OpenRgbClient? client = null;
+            try
+            {
+                lock (Sync)
+                {
+                    client = new OpenRgbClient();
+                    List<RgbDevice> devices = WaitDevices(client);
+                    RgbDevice? gpu = devices.FirstOrDefault(d =>
+                        d.Type == 2 && d.Vendor.Equals("ASRock", StringComparison.OrdinalIgnoreCase)
+                        && d.Zones.Any(z => z.Name.Equals("Top Side", StringComparison.OrdinalIgnoreCase)));
+                    if (gpu is null)
+                        throw new OpenRgbException("Aucun GPU ASRock avec une zone « Top Side » n'a été détecté.");
+
+                    client.SetCustomMode(gpu.Index);
+                    RgbDevice fresh = WaitDirectMode(client, gpu);
+                    _deviceIndex = fresh.Index;
+                    _topSide = fresh.Zones.FindIndex(z =>
+                        z.Name.Equals("Top Side", StringComparison.OrdinalIgnoreCase));
+                    if (_topSide < 0 || _topSide >= fresh.Colors.Count)
+                        throw new OpenRgbException("La zone « Top Side » du GPU est introuvable.");
+
+                    _baseColors = fresh.Colors.Select(c => new RgbColor(c.R, c.G, c.B)).ToArray();
+                    WriteColor(client, _baseColors[_topSide]);
+                }
+
+                RgbColor visible = _baseColors[_topSide];
+                long holdUntil = 0;
+                int lastPacked = ToPacked(visible);
+                while (!_cancel.IsCancellationRequested)
+                {
+                    _meter.TryReadPercent();
+                    bool reading = _meter.ReadNow > 0;
+                    bool writing = _meter.WriteNow > 0;
+                    int idlePacked = ToPacked(_baseColors[_topSide]);
+                    RgbColor sampled = DiskLightColor(reading, writing, idlePacked);
+                    long now = Environment.TickCount64;
+                    if (reading || writing)
+                    {
+                        visible = sampled;
+                        holdUntil = now + 300; // impulsion courte mais clairement visible
+                    }
+                    else if (now >= holdUntil)
+                    {
+                        visible = sampled;
+                    }
+
+                    int packed = ToPacked(visible);
+                    if (packed != lastPacked)
+                    {
+                        lock (Sync)
+                            WriteColor(client, visible);
+                        lastPacked = packed;
+                    }
+                    Thread.Sleep(50);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!_cancel.IsCancellationRequested)
+                {
+                    Program.WriteLog("Voyant disque : " + ex.Message);
+                    Error?.Invoke("Voyant d'activité disque indisponible : " + ex.Message);
+                }
+            }
+            finally
+            {
+                if (_restore && client is not null && _baseColors.Length > 0)
+                {
+                    try
+                    {
+                        lock (Sync)
+                            client.UpdateLeds(_deviceIndex, _baseColors);
+                    }
+                    catch (Exception ex)
+                    {
+                        Program.WriteLog("Voyant disque (restauration) : " + ex.Message);
+                    }
+                }
+                client?.Dispose();
+                _meter.Dispose();
+            }
+        }
+
+        // Le verrou Sync est déjà tenu par l'appelant si nécessaire.
+        private void WriteColor(OpenRgbClient client, RgbColor color)
+        {
+            var colors = _baseColors.Select(c => new RgbColor(c.R, c.G, c.B)).ToArray();
+            colors[_topSide] = color;
+            client.UpdateLeds(_deviceIndex, colors);
+        }
+
+        public void Stop(bool restoreBaseColors)
+        {
+            _restore = restoreBaseColors;
+            _cancel.Cancel();
+            if (_thread.ThreadState == System.Threading.ThreadState.Unstarted)
+            {
+                _meter.Dispose();
+                return;
+            }
+            if (!_thread.Join(5000))
+                Program.WriteLog("Voyant disque : arrêt du thread trop lent.");
+        }
+
+        public void Dispose()
+        {
+            if (!_cancel.IsCancellationRequested)
+                Stop(false);
+            _cancel.Dispose();
+        }
     }
 }
 
@@ -6495,6 +6705,9 @@ internal sealed class TrayContext : ApplicationContext
     private readonly Control _marshal;
     private string _argbMode;
     private bool _argbOff;
+    private bool _diskActivityEnabled;
+    private readonly object _diskLightGate = new();
+    private ArgbLighting.DiskLight? _diskLight;
     private bool _argbBusy;
     private DateTime _argbRetryAfter;
     private System.Windows.Forms.Timer? _argbTimer;
@@ -6550,6 +6763,7 @@ internal sealed class TrayContext : ApplicationContext
         ThermalInfo.ConfigureAlarm(_alarmEnabled, _alarmCpu, _alarmGpu, _alarmSsd);
         _argbMode = Program.LoadArgbMode();
         _argbOff = Program.LoadArgbOff();
+        _diskActivityEnabled = Program.LoadDiskActivityLight();
         _marshal = new Control();
         _ = _marshal.Handle;
 
@@ -6692,6 +6906,8 @@ internal sealed class TrayContext : ApplicationContext
 
         if (_argbMode != "On" || _argbOff)
             ApplyArgbAtStartup();
+        else
+            StartDiskLight();
 
         // Vérifie les règles de blocage réseau du pare-feu (créées une fois si besoin).
         ThreadPool.QueueUserWorkItem(_ => EnsureFirewallRules());
@@ -6739,6 +6955,67 @@ internal sealed class TrayContext : ApplicationContext
         action();
     }
 
+    internal bool DiskActivityEnabled => _diskActivityEnabled;
+
+    private void StartDiskLight()
+    {
+        if (!_diskActivityEnabled || _argbOff || _argbMode == "Off"
+            || (_argbMode == "Auto" && Program.IsWithinArgbAutoWindow())
+            || Program.LoadArgbColor() is null)
+            return;
+
+        StopDiskLight(false);
+        var light = new ArgbLighting.DiskLight();
+        light.Error += OnDiskLightError;
+        lock (_diskLightGate)
+            _diskLight = light;
+        light.Start();
+    }
+
+    private void OnDiskLightError(string message) =>
+        Post(() => ShowBalloon(message, ToolTipIcon.Warning));
+
+    private void StopDiskLight(bool restoreBaseColors)
+    {
+        ArgbLighting.DiskLight? light;
+        lock (_diskLightGate)
+        {
+            light = _diskLight;
+            _diskLight = null;
+        }
+        if (light is null)
+            return;
+
+        light.Error -= OnDiskLightError;
+        light.Stop(restoreBaseColors);
+        light.Dispose();
+    }
+
+    internal void SetDiskActivityEnabled(bool enabled)
+    {
+        if (_argbBusy)
+        {
+            NotifyArgbState();
+            return;
+        }
+        if (enabled && Program.LoadArgbColor() is null)
+        {
+            ShowBalloon("Choisissez d'abord une couleur ARGB pour le voyant disque.", ToolTipIcon.Info);
+            NotifyArgbState();
+            return;
+        }
+
+        StopDiskLight(!enabled);
+        _diskActivityEnabled = enabled;
+        Program.SaveDiskActivityLight(enabled);
+        if (enabled)
+            StartDiskLight();
+        NotifyArgbState();
+        ShowBalloon(enabled
+            ? "Voyant disque activé : couleur choisie au repos, jaune en lecture, rouge en écriture, violet pour les deux."
+            : "Voyant d'activité disque désactivé.", ToolTipIcon.Info);
+    }
+
     // Choix de la fenêtre ARGB : Allumé, Éteint ou Automatique.
     internal void SetArgbMode(string mode)
     {
@@ -6784,6 +7061,7 @@ internal sealed class TrayContext : ApplicationContext
     // Coupe ou rétablit l'éclairage sur un thread séparé.
     private void RunArgb(bool turnOff)
     {
+        StopDiskLight(false);
         RunArgbOperation(
             turnOff ? "Extinction de l'éclairage ARGB…" : "Rétablissement de l'éclairage ARGB…",
             () =>
@@ -6803,12 +7081,15 @@ internal sealed class TrayContext : ApplicationContext
             {
                 _argbOff = turnOff;
                 Program.SaveArgbOff(turnOff);
+                if (!turnOff)
+                    StartDiskLight();
             });
     }
 
     // Applique une couleur unie à tous les appareils ARGB.
     internal void ApplyArgbColor(Color color)
     {
+        StopDiskLight(false);
         RunArgbOperation(
             "Changement de la couleur ARGB…",
             () => "Couleur appliquée : " + ArgbLighting.SetColor(color) + ".",
@@ -6818,6 +7099,7 @@ internal sealed class TrayContext : ApplicationContext
                 Program.SaveArgbOff(false);
                 int packed = (color.R << 16) | (color.G << 8) | color.B;
                 Program.SaveArgbColor(packed);
+                StartDiskLight();
             });
     }
 
@@ -6881,9 +7163,12 @@ internal sealed class TrayContext : ApplicationContext
     // Ne plus réappliquer de couleur au démarrage : OpenRGB reprend la main.
     internal void ClearArgbColor()
     {
+        StopDiskLight(true);
+        _diskActivityEnabled = false;
+        Program.SaveDiskActivityLight(false);
         Program.SaveArgbColor(null);
         NotifyArgbState();
-        ShowBalloon("La couleur choisie ne sera plus réappliquée au démarrage.", ToolTipIcon.Info);
+        ShowBalloon("La couleur choisie ne sera plus réappliquée au démarrage ; le voyant disque est désactivé.", ToolTipIcon.Info);
     }
 
     // Ouvre la fenêtre de réglages de l'éclairage ARGB.
@@ -6939,6 +7224,8 @@ internal sealed class TrayContext : ApplicationContext
                         _argbMode = mode;
                         _argbOff = shouldOff;
                         Program.SaveArgbOff(shouldOff);
+                        if (!shouldOff)
+                            StartDiskLight();
                         NotifyArgbState();
                     });
                     return;
@@ -7667,6 +7954,7 @@ internal sealed class TrayContext : ApplicationContext
 
     protected override void ExitThreadCore()
     {
+        StopDiskLight(!_argbOff);
         _idle.Stop();
         _idle.Dispose();
         _argbTimer?.Stop();
@@ -8437,6 +8725,7 @@ internal sealed class ArgbForm : Form
     private readonly RadioButton _off;
     private readonly RadioButton _auto;
     private readonly CheckBox _noColor;
+    private readonly CheckBox _diskLight;
     private readonly List<(Button Button, Color Color)> _swatches = new();
 
     public ArgbForm(TrayContext owner)
@@ -8451,7 +8740,7 @@ internal sealed class ArgbForm : Form
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.FromArgb(24, 24, 28);
         ForeColor = Color.FromArgb(220, 220, 228);
-        ClientSize = new Size(420, 204);
+        ClientSize = new Size(420, 234);
 
         Controls.Add(Section("Mode", 12));
         var modeRow = new FlowLayoutPanel
@@ -8527,13 +8816,25 @@ internal sealed class ArgbForm : Form
         };
         Controls.Add(_noColor);
 
+        _diskLight = new CheckBox
+        {
+            Text = "Voyant disque GPU (jaune : lecture, rouge : écriture)",
+            Location = new Point(16, 154),
+            AutoSize = true,
+            ForeColor = Color.FromArgb(220, 220, 228),
+            Font = new Font("Segoe UI", 8.5f),
+        };
+        tip.SetToolTip(_diskLight, "Zone « Top Side » : couleur choisie au repos, jaune en lecture, rouge en écriture, violet pour les deux.");
+        _diskLight.Click += (_, _) => _owner.SetDiskActivityEnabled(_diskLight.Checked);
+        Controls.Add(_diskLight);
+
         var openRgb = Ui.DialogButton("Ouvrir OpenRGB", DialogResult.None, new Size(120, 30));
-        openRgb.Location = new Point(16, 164);
+        openRgb.Location = new Point(16, 194);
         openRgb.Click += (_, _) => _owner.OpenOpenRgb();
         Controls.Add(openRgb);
 
         var close = Ui.DialogButton("Fermer", DialogResult.OK, new Size(90, 30));
-        close.Location = new Point(314, 164);
+        close.Location = new Point(314, 194);
         Controls.Add(close);
         AcceptButton = close;
         CancelButton = close;
@@ -8578,6 +8879,7 @@ internal sealed class ArgbForm : Form
 
         int? current = Program.LoadArgbColor();
         _noColor.Checked = current is null;
+        _diskLight.Checked = _owner.DiskActivityEnabled;
 
         foreach ((Button button, Color color) in _swatches)
         {
@@ -8590,6 +8892,7 @@ internal sealed class ArgbForm : Form
         bool enabled = !_owner.ArgbBusy;
         _on.Enabled = _off.Enabled = _auto.Enabled = enabled;
         _noColor.Enabled = enabled;
+        _diskLight.Enabled = enabled && current is not null;
         foreach ((Button button, _) in _swatches)
             button.Enabled = enabled;
     }
