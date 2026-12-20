@@ -7,13 +7,14 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Ajouté
 
-- **Voyant d'activité disque configurable** : la zone « Top Side » des GPU ASRock compatibles, le PCB ou le PCH de la carte mère peut indiquer l'activité des disques, avec la couleur sélectionnée au repos, du jaune en lecture, du rouge en écriture et du violet pour les deux. Relevé toutes les 50 ms sur tous les disques physiques et commande OpenRGB `UpdateZoneLEDs` dédiée pour ne modifier que la zone choisie. Options mémorisées dans `DiskActivityLight` et `DiskActivityZone`, avec Top Side par défaut.
+- **Voyant d'activité disque sur le GPU** : la zone latérale « Top Side » des GPU ASRock compatibles indique l'activité des disques, avec la couleur sélectionnée au repos, du jaune en lecture, du rouge en écriture et du violet pour les deux. Relevé toutes les 50 ms sur tous les disques physiques et commande OpenRGB `UpdateZoneLEDs` dédiée pour ne modifier que cette zone. Option mémorisée dans `DiskActivityLight`, désactivée par défaut.
 - **Tableau « Processeurs logiques »** : courbe 0-100 % sur 60 s pour chaque processeur logique (20 sur ce PC), avec taux courant et moyenne, sur toute la hauteur de l'écran. Le tableau est exclusif : le sélectionner décoche tous les autres tableaux, et cocher un autre tableau le décoche automatiquement. Il reste affiché pendant les parties même en mode performance ; les courbes sont mesurées via `NtQuerySystemInformation`.
 - **Disposition des processeurs logiques au choix** : une liste déroulante dans la fenêtre de disposition permet d'afficher les courbes en **1 colonne × 20 lignes** (par défaut) ou **2 colonnes × 10 lignes** ; le choix est appliqué à l'aperçu en direct, à l'écran LCD et mémorisé dans `CpuCoresColumns`.
 - **Hauteur automatique par tableau** : dans la fenêtre de disposition, une case **Auto** à côté de Réseau et de Système active ou désactive l'étirement automatique de chaque tableau (activé par défaut, mémorisé dans `AutoHeightPanels`). L'aperçu et l'écran LCD respectent le réglage ; sans hauteur automatique, le tableau garde sa taille naturelle et la pile reste alignée en haut ou en bas.
 
 ### Supprimé
 
+- **Zones PCB et PCH du voyant disque** : ces deux choix sont retirés après des essais ayant montré des sauts intermittents du boîtier et du water cooling sur la B660 Steel Legend, avec les deux méthodes de mise à jour et à cadence réduite. Seul le « Top Side » GPU, stable, est conservé.
 - **Zones ARGB et inversion des couleurs** : la fenêtre de calibration par zone, l'option « Inverser rouge et vert » et tout le code de permutation associé sont retirés. Les anciennes valeurs `ArgbSwapRedGreen` et `ArgbSwapZones` ne sont plus utilisées ; le `RGSwap` interne d'OpenRGB reste inchangé.
 
 ### Corrigé
