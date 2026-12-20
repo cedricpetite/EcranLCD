@@ -84,7 +84,7 @@ Tous les réglages sont réunis dans la fenêtre **Éclairage ARGB…** (clic dr
 
 - **Mode** : allumé, éteint, ou automatique (**AUTO** : extinction de 21 h à 7 h, rallumage le reste du temps).
 - **Couleur** : palette de neuf teintes pures (rouge, orange, ambre, vert, cyan, bleu, violet, rose, blanc) ou sélecteur complet, appliquée à tous les appareils. La dernière couleur choisie est réappliquée au démarrage et au rallumage (« Ne plus imposer de couleur » rend la main à OpenRGB).
-- **Voyant disque GPU** : sur les GPU ASRock avec une zone « Top Side », cette LED latérale garde **la couleur sélectionnée au repos**, devient **jaune en lecture**, **rouge en écriture** et **violette lorsque les deux activités ont lieu ensemble**. Tous les disques physiques sont surveillés et les autres zones conservent leur couleur. L'option est désactivée par défaut.
+- **Voyant disque configurable** : la zone **Top Side du GPU ASRock**, le **PCB de la carte mère** ou le **PCH** peut indiquer l'activité des disques. La zone choisie garde **la couleur sélectionnée au repos**, devient **jaune en lecture**, **rouge en écriture** et **violette lorsque les deux activités ont lieu ensemble**. Tous les disques physiques sont surveillés et les autres zones conservent leur couleur grâce à la commande OpenRGB dédiée `UpdateZoneLEDs`. L'option est désactivée par défaut et la zone est mémorisée.
 - **Ouvrir OpenRGB** en un clic.
 
 L'état d'origine est sauvegardé avant extinction et restauré au rallumage, et l'éclairage est piloté via le serveur SDK d'OpenRGB (port 6742), démarré au besoin. **L'ASRock Polychrome USB utilise le mode Static** (activé avant l'envoi des couleurs) et son mode Off natif, car son mode Direct est non supporté et mélange les zones ; les autres appareils, dont la carte graphique ASRock, conservent le pilotage Direct. Les corrections de canaux éventuelles se règlent directement dans OpenRGB : EcranLCD n'applique plus de permutation rouge/vert.
@@ -137,7 +137,7 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | `MonitorSleepMinutes`, `SleepTarget`, `SleepWindow` | Délai, cible et plage de veille |
 | `AlarmEnabled`, `AlarmCpu`, `AlarmGpu`, `AlarmSsd` | Alarme de surchauffe |
 | `ArgbMode`, `ArgbOff`, `ArgbColor` | État de l'éclairage et dernière couleur choisie |
-| `DiskActivityLight` | Voyant d'activité disque sur la zone « Top Side » du GPU |
+| `DiskActivityLight`, `DiskActivityZone` | Activation du voyant disque et zone choisie (Top Side GPU, PCB ou PCH) |
 | `Enabled` | Écran LCD allumé / éteint |
 
 Le fichier `%LOCALAPPDATA%\EcranLCD\ecranlcd.log` ne contient que les erreurs, et l'éventuel instantané ARGB vit dans `%LOCALAPPDATA%\EcranLCD\argb-snapshot.json`.
@@ -168,7 +168,7 @@ EcranLCD.exe --preview [image.jpg]   # enregistre une trame PNG sans ouvrir l'é
 EcranLCD.exe --bench                 # mesure le coût du rendu et des relevés
 EcranLCD.exe --argb-dump             # liste les appareils vus par OpenRGB
 EcranLCD.exe --argb-color "#FF8800"  # applique une couleur à tous les appareils
-EcranLCD.exe --disk-light            # teste le voyant disque pendant 15 secondes
+EcranLCD.exe --disk-light            # teste le voyant pendant 15 s sur la zone choisie
 ```
 
 ---
