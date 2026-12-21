@@ -92,7 +92,8 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 Tous les réglages sont réunis dans la fenêtre **Éclairage ARGB…** (clic droit sur l'icône) :
 
 - **Mode** : allumé, éteint, ou automatique (**AUTO** : extinction de 21 h à 7 h, rallumage le reste du temps).
-- **Couleur** : palette de neuf teintes pures (rouge, orange, ambre, vert, cyan, bleu, violet, rose, blanc) ou sélecteur complet, appliquée à tous les appareils. La dernière couleur choisie est réappliquée au démarrage et au rallumage (« Ne plus imposer de couleur au démarrage » laisse l'éclairage en l'état).
+- **Couleur** : palette de neuf teintes pures (rouge, orange, ambre, vert, cyan, bleu, violet, rose, blanc) ou sélecteur complet, appliquée à tous les appareils.
+- **Couleur par zone** : une liste déroulante réunit les zones de la carte mère (en-têtes RGB et ARGB, PCH, capot E/S, PCB, audio) et les canaux du GPU (en-tête ARGB, Top Side, ventilateur). « Couleur… » applique la teinte à la seule zone choisie, sans toucher aux autres ; « Retirer les couleurs de zones » revient à la couleur générale. La couleur générale remplace toutes les couleurs de zones. La dernière couleur choisie est réappliquée au démarrage et au rallumage (« Ne plus imposer de couleur au démarrage » laisse l'éclairage en l'état).
 - **Voyant disque GPU** : sur les GPU ASRock avec un canal « Top Side », cette LED latérale garde **la couleur sélectionnée au repos**, devient **jaune en lecture**, **rouge en écriture** et **violette lorsque les deux activités ont lieu ensemble**. Tous les disques physiques sont surveillés ; seul le canal « Top Side » est réécrit, les autres zones conservent leur couleur. L'option est désactivée par défaut.
 
 L'éclairage est piloté directement par l'application, sans logiciel tiers : **carte mère ASRock Polychrome USB** en HID brut (zones en mode Static, extinction par le mode Off natif, permutation rouge/vert propre au contrôleur) et **GPU ASRock** en I2C via la bibliothèque ADL du pilote AMD (mode Direct pour la couleur globale, Static pour le seul canal « Top Side »). La couleur active est mémorisée avant extinction pour être restaurée au rallumage.
@@ -145,6 +146,7 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | `MonitorSleepMinutes`, `SleepTarget`, `SleepWindow` | Délai, cible et plage de veille |
 | `AlarmEnabled`, `AlarmCpu`, `AlarmGpu`, `AlarmSsd` | Alarme de surchauffe |
 | `ArgbMode`, `ArgbOff`, `ArgbColor` | État de l'éclairage et dernière couleur choisie |
+| `ArgbZones` | Couleurs propres aux zones (`board:2=FF0000;gpu:6=00FF00`) |
 | `DiskActivityLight` | Activation du voyant d'activité disque sur le « Top Side » du GPU |
 | `Enabled` | Écran LCD allumé / éteint |
 
@@ -176,6 +178,7 @@ EcranLCD.exe --preview [image.jpg]   # enregistre une trame PNG sans ouvrir l'é
 EcranLCD.exe --bench                 # mesure le coût du rendu et des relevés
 EcranLCD.exe --argb-dump             # liste les appareils ARGB natifs (carte mère et GPU)
 EcranLCD.exe --argb-color "#FF8800"  # applique une couleur à tous les appareils
+EcranLCD.exe --argb-zone board:2 "#FF0000"  # colore une seule zone (carte mère ou GPU)
 EcranLCD.exe --disk-light            # teste le voyant Top Side pendant 15 secondes
 ```
 

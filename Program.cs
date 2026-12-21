@@ -509,6 +509,38 @@ internal static class Program
                 string message = "OK : " + ArgbLighting.SetColor(color);
                 Program.SaveArgbOff(false);
                 Program.SaveArgbColor(packed);
+                Program.ClearArgbZoneColors();
+                File.WriteAllText(target, message);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                File.WriteAllText(target, "ERREUR : " + ex.Message);
+                return 1;
+            }
+        }
+
+        // Diagnostic : change la couleur d'une seule zone ARGB
+        // (ex. : --argb-zone board:2 #FF0000 ou --argb-zone gpu:6 #00FF00).
+        if (args.Contains("--argb-zone"))
+        {
+            string target = Path.Combine(Path.GetTempPath(), "EcranLCD-argb.txt");
+            int index = Array.IndexOf(args, "--argb-zone");
+            string zoneId = index + 1 < args.Length ? args[index + 1] : "";
+            string value = index + 2 < args.Length ? args[index + 2] : "";
+            try
+            {
+                if (!ArgbZone.TryParse(zoneId, out ArgbZone zone))
+                    throw new ArgbException("Zone attendue au format board:N ou gpu:N.");
+                if (value.Length != 7 || value[0] != '#'
+                    || !int.TryParse(value[1..], NumberStyles.HexNumber, CultureInfo.InvariantCulture,
+                        out int packed))
+                    throw new ArgbException("Couleur attendue au format #RRGGBB.");
+
+                var color = Color.FromArgb((packed >> 16) & 0xFF, (packed >> 8) & 0xFF, packed & 0xFF);
+                string message = "OK : " + ArgbLighting.SetZoneColor(zone.Id, color);
+                Program.SaveArgbOff(false);
+                Program.SaveArgbZoneColor(zone.Id, packed);
                 File.WriteAllText(target, message);
                 return 0;
             }
@@ -2763,6 +2795,38 @@ internal static class Program
             key.SetValue("ArgbColor", value, RegistryValueKind.DWord);
         else
             key.DeleteValue("ArgbColor", false);
+    }
+
+    // Couleurs propres aux zones ARGB (format « board:2=FF0000;gpu:6=00FF00 »).
+    internal static IReadOnlyDictionary<string, int> LoadArgbZoneColors()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return ArgbLighting.ParseZoneColors(key?.GetValue("ArgbZones") as string);
+    }
+
+    internal static void SaveArgbZoneColor(string zoneId, int packed)
+    {
+        if (!ArgbZone.TryParse(zoneId, out ArgbZone zone))
+            return;
+        var colors = new Dictionary<string, int>(LoadArgbZoneColors(), StringComparer.OrdinalIgnoreCase);
+        colors[zone.Id] = packed & 0xFFFFFF;
+        SaveArgbZoneColors(colors);
+    }
+
+    internal static void SaveArgbZoneColors(IReadOnlyDictionary<string, int> colors)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        string text = ArgbLighting.FormatZoneColors(colors);
+        if (text.Length > 0)
+            key.SetValue("ArgbZones", text, RegistryValueKind.String);
+        else
+            key.DeleteValue("ArgbZones", false);
+    }
+
+    internal static void ClearArgbZoneColors()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath, writable: true);
+        key?.DeleteValue("ArgbZones", false);
     }
 
     // Voyant d'activité disque sur la zone « Top Side » des GPU ASRock compatibles.
@@ -6325,6 +6389,79 @@ internal sealed class RgbColor
     public override string ToString() => $"{R:X2}{G:X2}{B:X2}";
 }
 
+// Identifie une zone éclairée : zone HID de la carte mère ou canal du GPU.
+internal readonly record struct ArgbZone(bool IsBoard, int Index)
+{
+    internal string Id => (IsBoard ? "board:" : "gpu:") + Index.ToString(CultureInfo.InvariantCulture);
+
+    internal string DeviceLabel => IsBoard ? "Carte mère" : "GPU";
+
+    internal string Label => IsBoard ? BoardLabel(Index) : GpuLabel(Index);
+
+    internal string DisplayName => DeviceLabel + " · " + Label;
+
+    internal static string BoardLabel(int type) => type switch
+    {
+        0 => "En-tête RGB 1",
+        1 => "En-tête RGB 2",
+        2 => "En-tête ARGB 1",
+        3 => "En-tête ARGB 2",
+        4 => "PCH",
+        5 => "Capot E/S",
+        6 => "PCB",
+        7 => "En-tête ARGB 3 / Audio",
+        _ => "Zone " + type.ToString(CultureInfo.InvariantCulture),
+    };
+
+    internal static string GpuLabel(int channel) => channel switch
+    {
+        AsrockGpuProtocol.ArgbHeaderChannel => "En-tête ARGB",
+        AsrockGpuProtocol.TopSideChannel => "Top Side (voyant disque)",
+        AsrockGpuProtocol.FanChannel => "Ventilateur",
+        _ => "Canal " + channel.ToString(CultureInfo.InvariantCulture),
+    };
+
+    // Zones proposées dans la fenêtre de réglages. Une zone absente du
+    // matériel répond par une erreur explicite lors de l'application.
+    internal static IEnumerable<ArgbZone> Catalog
+    {
+        get
+        {
+            for (int type = 0; type <= 7; type++)
+                yield return new ArgbZone(true, type);
+            yield return new ArgbZone(false, AsrockGpuProtocol.ArgbHeaderChannel);
+            yield return new ArgbZone(false, AsrockGpuProtocol.TopSideChannel);
+            yield return new ArgbZone(false, AsrockGpuProtocol.FanChannel);
+        }
+    }
+
+    internal static bool TryParse(string? id, out ArgbZone zone)
+    {
+        zone = default;
+        if (string.IsNullOrWhiteSpace(id))
+            return false;
+        string text = id.Trim();
+        int colon = text.IndexOf(':');
+        if (colon <= 0 || colon == text.Length - 1)
+            return false;
+        string kind = text[..colon];
+        string number = text[(colon + 1)..];
+        if (!int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out int index) || index < 0)
+            return false;
+        if (kind.Equals("board", StringComparison.OrdinalIgnoreCase))
+        {
+            zone = new ArgbZone(true, index);
+            return true;
+        }
+        if (kind.Equals("gpu", StringComparison.OrdinalIgnoreCase))
+        {
+            zone = new ArgbZone(false, index);
+            return true;
+        }
+        return false;
+    }
+}
+
 // Couleur mémorisée avant extinction (fichier local, survit aux redémarrages).
 internal sealed class ArgbSnapshot
 {
@@ -6545,16 +6682,37 @@ internal sealed class PolychromeUsbController : IDisposable
         WriteRgSwap();
     }
 
-    internal void SetSolidColor(RgbColor color)
+    // Applique une couleur générale puis les éventuelles couleurs propres aux
+    // zones. Une zone sans couleur propre reçoit la couleur générale.
+    internal void SetColors(RgbColor? defaultColor, IReadOnlyDictionary<int, RgbColor>? zoneColors = null)
     {
         WriteRgSwap();
         foreach (Zone zone in Zones)
         {
             if (zone.LedCount <= 0)
                 continue;
+            RgbColor? color = defaultColor;
+            if (zoneColors is not null && zoneColors.TryGetValue(zone.Type, out RgbColor? own))
+                color = own;
+            if (color is null)
+                continue;
             Transact(PolychromeProtocol.BuildZonePacket(zone.Type, PolychromeProtocol.ModeStatic,
                 0, color, zone.RgSwap));
         }
+    }
+
+    internal void SetSolidColor(RgbColor color) => SetColors(color);
+
+    // Ne modifie qu'une seule zone : les autres gardent leur couleur.
+    internal void SetZoneColor(int zoneType, RgbColor color)
+    {
+        Zone? zone = Zones.FirstOrDefault(z => z.Type == zoneType && z.LedCount > 0);
+        if (zone is null)
+            throw new ArgbException("Zone ARGB introuvable sur la carte mère : "
+                + ArgbZone.BoardLabel(zoneType) + ".");
+        WriteRgSwap();
+        Transact(PolychromeProtocol.BuildZonePacket(zone.Type, PolychromeProtocol.ModeStatic,
+            0, color, zone.RgSwap));
     }
 
     internal void TurnOff()
@@ -6978,12 +7136,36 @@ internal sealed class AsrockGpuController : IDisposable
     }
 
     // Le mode Static ne modifie qu'un canal : les autres zones du GPU restent intactes.
+    internal void SetChannelColor(int channel, RgbColor color)
+    {
+        if (!HasChannel(channel))
+            throw new ArgbException("Canal ARGB introuvable sur le GPU ASRock : "
+                + ArgbZone.GpuLabel(channel) + ".");
+        SetChannelMode(channel, AsrockGpuProtocol.ModeStatic,
+            AsrockGpuProtocol.SpeedDefault, AsrockGpuProtocol.BrightnessDefault, color);
+    }
+
     internal void SetTopSide(RgbColor color)
     {
         if (!HasChannel(AsrockGpuProtocol.TopSideChannel))
             throw new ArgbException("Le canal « Top Side » est introuvable sur le GPU ASRock.");
-        SetChannelMode(AsrockGpuProtocol.TopSideChannel, AsrockGpuProtocol.ModeStatic,
-            AsrockGpuProtocol.SpeedDefault, AsrockGpuProtocol.BrightnessDefault, color);
+        SetChannelColor(AsrockGpuProtocol.TopSideChannel, color);
+    }
+
+    // Couleur générale en mode Direct (une seule trame pour tous les canaux),
+    // puis couleurs propres aux canaux en mode Static.
+    internal void ApplyColors(RgbColor? defaultColor, IReadOnlyDictionary<int, RgbColor>? zoneColors = null)
+    {
+        if (defaultColor is not null)
+            ApplyColor(defaultColor);
+        if (zoneColors is null)
+            return;
+        foreach ((int channel, int leds) in Channels)
+        {
+            if (leds <= 0 || !zoneColors.TryGetValue(channel, out RgbColor? color))
+                continue;
+            SetChannelColor(channel, color);
+        }
     }
 
     private void SetChannelMode(int channel, byte mode, byte speed, byte brightness, RgbColor color)
@@ -7020,6 +7202,66 @@ internal static class ArgbLighting
 
     internal static RgbColor FromPacked(int value) =>
         new((byte)((value >> 16) & 0xFF), (byte)((value >> 8) & 0xFF), (byte)(value & 0xFF));
+
+    // Zone du voyant d'activité disque (canal Top Side du GPU).
+    internal const string DiskLightZoneId = "gpu:6";
+
+    // Analyse la valeur ArgbZones du registre : « board:2=FF0000;gpu:6=00FF00 ».
+    // Les entrées mal formées ou les zones inconnues sont ignorées.
+    internal static Dictionary<string, int> ParseZoneColors(string? text)
+    {
+        var colors = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(text))
+            return colors;
+        foreach (string part in text.Split(';',
+                     StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            int equal = part.IndexOf('=');
+            if (equal <= 0 || equal == part.Length - 1)
+                continue;
+            string id = part[..equal].Trim();
+            string hex = part[(equal + 1)..].Trim();
+            if (!ArgbZone.TryParse(id, out ArgbZone zone))
+                continue;
+            if (hex.Length != 6
+                || !int.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int packed))
+                continue;
+            colors[zone.Id] = packed & 0xFFFFFF;
+        }
+        return colors;
+    }
+
+    // Sérialise les couleurs de zones dans un ordre stable pour le registre.
+    internal static string FormatZoneColors(IEnumerable<KeyValuePair<string, int>> colors)
+    {
+        var normalized = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        foreach ((string key, int value) in colors)
+        {
+            if (ArgbZone.TryParse(key, out ArgbZone zone))
+                normalized[zone.Id] = value & 0xFFFFFF;
+        }
+        return string.Join(";", normalized.Select(pair =>
+            pair.Key + "=" + pair.Value.ToString("X6", CultureInfo.InvariantCulture)));
+    }
+
+    // Couleur effective d'une zone : couleur propre si elle existe, sinon
+    // couleur générale (null si aucune couleur n'est définie).
+    internal static int? EffectivePacked(int? defaultPacked,
+        IReadOnlyDictionary<string, int> zoneColors, string zoneId)
+    {
+        if (ArgbZone.TryParse(zoneId, out ArgbZone zone)
+            && zoneColors.TryGetValue(zone.Id, out int packed))
+            return packed & 0xFFFFFF;
+        return defaultPacked;
+    }
+
+    // Couleur de repos du voyant disque : couleur propre au Top Side si définie,
+    // sinon couleur générale.
+    internal static int? DiskLightIdlePacked() =>
+        EffectivePacked(Program.LoadArgbColor(), Program.LoadArgbZoneColors(), DiskLightZoneId);
+
+    internal static bool HasSavedColors() =>
+        Program.LoadArgbColor() is not null || Program.LoadArgbZoneColors().Count > 0;
 
     private static int? LoadSnapshotColor()
     {
@@ -7132,6 +7374,104 @@ internal static class ArgbLighting
         return controlled + " appareil(s) sur 2" + suffix;
     }
 
+    // Applique une couleur à une seule zone (carte mère ou canal GPU).
+    private static string ApplyZoneColorCore(ArgbZone zone, RgbColor color)
+    {
+        if (zone.IsBoard)
+        {
+            try
+            {
+                using var board = PolychromeUsbController.Open();
+                board.SetZoneColor(zone.Index, color);
+                Program.WriteLog("ARGB : " + BoardName + " · zone " + zone.Label + " · appliqué");
+                return "1 zone (" + zone.DisplayName + ")";
+            }
+            catch (Exception ex) when (ex is ArgbException or IOException or UnauthorizedAccessException)
+            {
+                Program.WriteLog("ARGB : " + BoardName + " · zone " + zone.Label + " · échec · " + ex.Message);
+                throw new ArgbException("Carte mère : " + ex.Message, ex);
+            }
+        }
+
+        try
+        {
+            using var gpu = AsrockGpuController.Open();
+            gpu.SetChannelColor(zone.Index, color);
+            Program.WriteLog("ARGB : " + GpuName + " · canal " + zone.Label + " · appliqué");
+            return "1 zone (" + zone.DisplayName + ")";
+        }
+        catch (Exception ex) when (ex is ArgbException or IOException or UnauthorizedAccessException)
+        {
+            Program.WriteLog("ARGB : " + GpuName + " · canal " + zone.Label + " · échec · " + ex.Message);
+            throw new ArgbException("GPU : " + ex.Message, ex);
+        }
+    }
+
+    // Applique la couleur générale mémorisée et les couleurs propres aux zones.
+    private static string ApplySavedCore(RgbColor? defaultColor, IReadOnlyDictionary<string, int> savedZones)
+    {
+        var boardColors = new Dictionary<int, RgbColor>();
+        var gpuColors = new Dictionary<int, RgbColor>();
+        foreach ((string id, int packed) in savedZones)
+        {
+            if (!ArgbZone.TryParse(id, out ArgbZone zone))
+                continue;
+            if (zone.IsBoard)
+                boardColors[zone.Index] = FromPacked(packed);
+            else
+                gpuColors[zone.Index] = FromPacked(packed);
+        }
+
+        int controlled = 0;
+        var names = new List<string>();
+        var errors = new List<string>();
+
+        if (defaultColor is not null || boardColors.Count > 0)
+        {
+            try
+            {
+                using var board = PolychromeUsbController.Open();
+                board.SetColors(defaultColor, boardColors);
+                controlled++;
+                names.Add(BoardName);
+                Program.WriteLog("ARGB : " + BoardName + " · mode Static · "
+                    + boardColors.Count + " zone(s) personnalisée(s) · appliqué");
+            }
+            catch (Exception ex) when (ex is ArgbException or IOException or UnauthorizedAccessException)
+            {
+                errors.Add("carte mère : " + ex.Message);
+                Program.WriteLog("ARGB : " + BoardName + " · échec · " + ex.Message);
+            }
+        }
+
+        if (defaultColor is not null || gpuColors.Count > 0)
+        {
+            try
+            {
+                using var gpu = AsrockGpuController.Open();
+                gpu.ApplyColors(defaultColor, gpuColors);
+                controlled++;
+                names.Add(GpuName);
+                Program.WriteLog("ARGB : " + GpuName + " · " + gpuColors.Count
+                    + " canal(aux) personnalisé(s) · appliqué");
+            }
+            catch (Exception ex) when (ex is ArgbException or IOException or UnauthorizedAccessException)
+            {
+                errors.Add("GPU : " + ex.Message);
+                Program.WriteLog("ARGB : " + GpuName + " · échec · " + ex.Message);
+            }
+        }
+
+        if (controlled == 0)
+        {
+            string detail = errors.Count > 0 ? " (" + string.Join(" ; ", errors) + ")" : "";
+            throw new ArgbException("Aucun appareil ARGB n'a pu être piloté" + detail + ".");
+        }
+
+        string suffix = names.Count > 0 ? " (" + string.Join(", ", names) + ")" : "";
+        return controlled + " appareil(s) sur 2" + suffix;
+    }
+
     public static string TurnOff()
     {
         lock (Sync)
@@ -7192,6 +7532,34 @@ internal static class ArgbLighting
         }
     }
 
+    // Applique une couleur à une seule zone, sans toucher aux autres.
+    public static string SetZoneColor(string zoneId, Color color)
+    {
+        if (!ArgbZone.TryParse(zoneId, out ArgbZone zone))
+            throw new ArgbException("Zone ARGB invalide : " + zoneId + ".");
+        lock (Sync)
+        {
+            string result = ApplyZoneColorCore(zone, new RgbColor(color.R, color.G, color.B));
+            DiscardSnapshot();
+            return result;
+        }
+    }
+
+    // Rétablit la couleur générale et les couleurs propres aux zones.
+    public static string ApplySaved()
+    {
+        lock (Sync)
+        {
+            int? defaultPacked = Program.LoadArgbColor();
+            IReadOnlyDictionary<string, int> zones = Program.LoadArgbZoneColors();
+            if (defaultPacked is null && zones.Count == 0)
+                throw new ArgbException("Aucune couleur ARGB mémorisée : choisissez une couleur.");
+            string result = ApplySavedCore(defaultPacked is int packed ? FromPacked(packed) : null, zones);
+            DiscardSnapshot();
+            return result;
+        }
+    }
+
     public static void TurnOn()
     {
         lock (Sync)
@@ -7243,7 +7611,7 @@ internal static class ArgbLighting
             {
                 lock (Sync)
                 {
-                    int packed = Program.LoadArgbColor()
+                    int packed = DiskLightIdlePacked()
                         ?? throw new ArgbException("Choisissez d'abord une couleur ARGB pour le voyant disque.");
                     _idleColor = FromPacked(packed);
                     _gpu = AsrockGpuController.Open();
@@ -8159,11 +8527,10 @@ internal sealed class TrayContext : ApplicationContext
             {
                 if (turnOff)
                     return "Éclairage ARGB coupé : " + ArgbLighting.TurnOff() + ".";
-                if (Program.LoadArgbColor() is int packed)
+                if (ArgbLighting.HasSavedColors())
                 {
                     // La dernière couleur choisie prime sur l'état mémorisé avant extinction.
-                    var color = Color.FromArgb((packed >> 16) & 0xFF, (packed >> 8) & 0xFF, packed & 0xFF);
-                    return "Couleur appliquée : " + ArgbLighting.SetColor(color) + ".";
+                    return "Couleur appliquée : " + ArgbLighting.ApplySaved() + ".";
                 }
                 ArgbLighting.TurnOn();
                 return "Éclairage ARGB rétabli.";
@@ -8190,8 +8557,44 @@ internal sealed class TrayContext : ApplicationContext
                 Program.SaveArgbOff(false);
                 int packed = (color.R << 16) | (color.G << 8) | color.B;
                 Program.SaveArgbColor(packed);
+                // Une couleur générale remplace les couleurs propres aux zones.
+                Program.ClearArgbZoneColors();
                 StartDiskLight();
             });
+    }
+
+    // Applique une couleur à une seule zone : les autres zones gardent leur couleur.
+    internal void ApplyArgbZoneColor(string zoneId, Color color)
+    {
+        if (!ArgbZone.TryParse(zoneId, out ArgbZone zone))
+            return;
+        StopDiskLight(false);
+        RunArgbOperation(
+            "Changement de la couleur de la zone " + zone.DisplayName + "…",
+            () => "Zone " + zone.DisplayName + " : " + ArgbLighting.SetZoneColor(zone.Id, color) + ".",
+            () =>
+            {
+                _argbOff = false;
+                Program.SaveArgbOff(false);
+                int packed = (color.R << 16) | (color.G << 8) | color.B;
+                Program.SaveArgbZoneColor(zone.Id, packed);
+                StartDiskLight();
+            });
+    }
+
+    // Retire toutes les couleurs propres aux zones : la couleur générale revient.
+    internal void ResetArgbZones()
+    {
+        Program.ClearArgbZoneColors();
+        int? saved = Program.LoadArgbColor();
+        if (saved is int packed)
+        {
+            var color = Color.FromArgb((packed >> 16) & 0xFF, (packed >> 8) & 0xFF, packed & 0xFF);
+            ApplyArgbColor(color);
+            return;
+        }
+        NotifyArgbState();
+        ShowBalloon("Couleurs propres aux zones effacées.", ToolTipIcon.Info);
     }
 
     // Exécute une action ARGB (extinction, rallumage, couleur) sur un thread séparé.
@@ -8258,6 +8661,7 @@ internal sealed class TrayContext : ApplicationContext
         _diskActivityEnabled = false;
         Program.SaveDiskActivityLight(false);
         Program.SaveArgbColor(null);
+        Program.ClearArgbZoneColors();
         NotifyArgbState();
         ShowBalloon("La couleur choisie ne sera plus réappliquée au démarrage ; le voyant disque est désactivé.", ToolTipIcon.Info);
     }
@@ -8278,6 +8682,13 @@ internal sealed class TrayContext : ApplicationContext
             ApplyArgbColor(dialog.Color);
     }
 
+    internal void ChooseArgbZoneColor(string zoneId)
+    {
+        using var dialog = new ColorDialog { FullOpen = true, AnyColor = true };
+        if (dialog.ShowDialog() == DialogResult.OK)
+            ApplyArgbZoneColor(zoneId, dialog.Color);
+    }
+
     // Au démarrage : applique le choix mémorisé après le démarrage du matériel.
     private void ApplyArgbAtStartup()
     {
@@ -8290,7 +8701,8 @@ internal sealed class TrayContext : ApplicationContext
                 bool shouldOff = mode == "Off" || (mode == "Auto" && Program.IsWithinArgbAutoWindow());
                 bool currentlyOff = Program.LoadArgbOff();
                 int? savedColor = Program.LoadArgbColor();
-                if (!shouldOff && !currentlyOff && savedColor is null)
+                var savedZones = Program.LoadArgbZoneColors();
+                if (!shouldOff && !currentlyOff && savedColor is null && savedZones.Count == 0)
                     return;
 
                 try
@@ -8299,11 +8711,11 @@ internal sealed class TrayContext : ApplicationContext
                     {
                         ArgbLighting.TurnOff();
                     }
-                    else if (savedColor is int packed)
+                    else if (savedColor is int packed || savedZones.Count > 0)
                     {
-                        // Réapplique la couleur choisie, même si un autre logiciel l'a changée.
-                        var color = Color.FromArgb((packed >> 16) & 0xFF, (packed >> 8) & 0xFF, packed & 0xFF);
-                        ArgbLighting.SetColor(color);
+                        // Réapplique la couleur choisie (et les couleurs de zones),
+                        // même si un autre logiciel l'a changée.
+                        ArgbLighting.ApplySaved();
                     }
                     else
                     {
@@ -9806,6 +10218,10 @@ internal sealed class ArgbForm : Form
     private readonly RadioButton _auto;
     private readonly CheckBox _noColor;
     private readonly CheckBox _diskLight;
+    private readonly ComboBox _zoneCombo;
+    private readonly Button _zoneColor;
+    private readonly Button _zoneReset;
+    private readonly Label _zoneState;
     private readonly List<(Button Button, Color Color)> _swatches = new();
 
     public ArgbForm(TrayContext owner)
@@ -9820,7 +10236,7 @@ internal sealed class ArgbForm : Form
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.FromArgb(24, 24, 28);
         ForeColor = Color.FromArgb(220, 220, 228);
-        ClientSize = new Size(420, 234);
+        ClientSize = new Size(420, 300);
 
         Controls.Add(Section("Mode", 12));
         var modeRow = new FlowLayoutPanel
@@ -9908,8 +10324,67 @@ internal sealed class ArgbForm : Form
         _diskLight.Click += (_, _) => _owner.SetDiskActivityEnabled(_diskLight.Checked);
         Controls.Add(_diskLight);
 
+        Controls.Add(Section("Zone", 180));
+        _zoneCombo = new ComboBox
+        {
+            Location = new Point(16, 200),
+            Size = new Size(280, 24),
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            BackColor = Color.FromArgb(45, 45, 54),
+            ForeColor = Color.FromArgb(220, 220, 228),
+            FlatStyle = FlatStyle.Flat,
+        };
+        foreach (ArgbZone zone in ArgbZone.Catalog)
+            _zoneCombo.Items.Add(new ZoneChoice(zone.Id, zone.DisplayName));
+        _zoneCombo.SelectedIndex = 0;
+        _zoneCombo.SelectedIndexChanged += (_, _) => RefreshState();
+        Controls.Add(_zoneCombo);
+
+        _zoneColor = new Button
+        {
+            Text = "Couleur…",
+            Location = new Point(306, 199),
+            Size = new Size(98, 26),
+            FlatStyle = FlatStyle.Flat,
+            UseVisualStyleBackColor = false,
+            BackColor = Color.FromArgb(45, 45, 54),
+            ForeColor = Color.FromArgb(220, 220, 228),
+        };
+        _zoneColor.Click += (_, _) =>
+        {
+            if (_zoneCombo.SelectedItem is not ZoneChoice choice)
+                return;
+            if (choice.Id.Length == 0)
+                _owner.ChooseArgbColor();
+            else
+                _owner.ChooseArgbZoneColor(choice.Id);
+        };
+        Controls.Add(_zoneColor);
+
+        _zoneState = new Label
+        {
+            Location = new Point(16, 228),
+            AutoSize = true,
+            ForeColor = Color.FromArgb(170, 170, 180),
+            Font = new Font("Segoe UI", 8.5f),
+        };
+        Controls.Add(_zoneState);
+
+        _zoneReset = new Button
+        {
+            Text = "Retirer les couleurs de zones",
+            Location = new Point(16, 248),
+            Size = new Size(190, 26),
+            FlatStyle = FlatStyle.Flat,
+            UseVisualStyleBackColor = false,
+            BackColor = Color.FromArgb(45, 45, 54),
+            ForeColor = Color.FromArgb(220, 220, 228),
+        };
+        _zoneReset.Click += (_, _) => _owner.ResetArgbZones();
+        Controls.Add(_zoneReset);
+
         var close = Ui.DialogButton("Fermer", DialogResult.OK, new Size(90, 30));
-        close.Location = new Point(314, 194);
+        close.Location = new Point(314, 260);
         Controls.Add(close);
         AcceptButton = close;
         CancelButton = close;
@@ -9968,7 +10443,27 @@ internal sealed class ArgbForm : Form
         _on.Enabled = _off.Enabled = _auto.Enabled = enabled;
         _noColor.Enabled = enabled;
         _diskLight.Enabled = enabled && current is not null;
+        _zoneCombo.Enabled = enabled;
+        _zoneColor.Enabled = enabled;
+        _zoneReset.Enabled = enabled;
         foreach ((Button button, _) in _swatches)
             button.Enabled = enabled;
+
+        if (_zoneCombo.SelectedItem is ZoneChoice choice)
+        {
+            var zones = Program.LoadArgbZoneColors();
+            int? packed = choice.Id.Length == 0 ? current
+                : ArgbLighting.EffectivePacked(current, zones, choice.Id);
+            _zoneState.Text = packed is int value
+                ? "Couleur : #" + value.ToString("X6", System.Globalization.CultureInfo.InvariantCulture)
+                    + (choice.Id.Length == 0 ? " (générale)" : " (zone)")
+                : "Aucune couleur définie pour cette zone.";
+        }
+    }
+
+    // Élément de la liste des zones : identifiant vide pour la couleur générale.
+    private sealed record ZoneChoice(string Id, string Text)
+    {
+        public override string ToString() => Text;
     }
 }
