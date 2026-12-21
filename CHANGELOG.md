@@ -7,19 +7,21 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Ajouté
 
-- **Voyant d'activité disque sur le GPU** : la zone latérale « Top Side » des GPU ASRock compatibles indique l'activité des disques, avec la couleur sélectionnée au repos, du jaune en lecture, du rouge en écriture et du violet pour les deux. Relevé toutes les 50 ms sur tous les disques physiques et commande OpenRGB `UpdateZoneLEDs` dédiée pour ne modifier que cette zone. Option mémorisée dans `DiskActivityLight`, désactivée par défaut.
+- **Éclairage ARGB natif** : OpenRGB est entièrement retiré ; la carte mère ASRock Polychrome USB est pilotée en HID brut (couleur, extinction, restauration) et le GPU ASRock en I2C via la bibliothèque ADL du pilote AMD, y compris le voyant disque « Top Side ». Aucun serveur ni logiciel tiers n'est nécessaire.
+- **Voyant d'activité disque sur le GPU** : la zone latérale « Top Side » des GPU ASRock compatibles indique l'activité des disques, avec la couleur sélectionnée au repos, du jaune en lecture, du rouge en écriture et du violet pour les deux. Relevé toutes les 50 ms sur tous les disques physiques et commande I2C dédiée au seul canal « Top Side » pour ne modifier que cette zone. Option mémorisée dans `DiskActivityLight`, désactivée par défaut.
 - **Tableau « Processeurs logiques »** : courbe 0-100 % sur 60 s pour chaque processeur logique (20 sur ce PC), avec taux courant et moyenne, sur toute la hauteur de l'écran. Le tableau est exclusif : le sélectionner décoche tous les autres tableaux, et cocher un autre tableau le décoche automatiquement. Il reste affiché pendant les parties même en mode performance ; les courbes sont mesurées via `NtQuerySystemInformation`.
 - **Disposition des processeurs logiques au choix** : une liste déroulante dans la fenêtre de disposition permet d'afficher les courbes en **1 colonne × 20 lignes** (par défaut) ou **2 colonnes × 10 lignes** ; le choix est appliqué à l'aperçu en direct, à l'écran LCD et mémorisé dans `CpuCoresColumns`.
 - **Hauteur automatique par tableau** : dans la fenêtre de disposition, une case **Auto** à côté de Réseau et de Système active ou désactive l'étirement automatique de chaque tableau (activé par défaut, mémorisé dans `AutoHeightPanels`). L'aperçu et l'écran LCD respectent le réglage ; sans hauteur automatique, le tableau garde sa taille naturelle et la pile reste alignée en haut ou en bas.
 
 ### Supprimé
 
+- **Dépendance à OpenRGB** : client SDK réseau (port 6742), démarrage automatique d'OpenRGB, bouton « Ouvrir OpenRGB », recherche de l'exécutable et tests associés sont supprimés.
 - **Zones PCB et PCH du voyant disque** : ces deux choix sont retirés après des essais ayant montré des sauts intermittents du boîtier et du water cooling sur la B660 Steel Legend, avec les deux méthodes de mise à jour et à cadence réduite. Seul le « Top Side » GPU, stable, est conservé.
-- **Zones ARGB et inversion des couleurs** : la fenêtre de calibration par zone, l'option « Inverser rouge et vert » et tout le code de permutation associé sont retirés. Les anciennes valeurs `ArgbSwapRedGreen` et `ArgbSwapZones` ne sont plus utilisées ; le `RGSwap` interne d'OpenRGB reste inchangé.
+- **Zones ARGB et inversion des couleurs** : la fenêtre de calibration par zone, l'option « Inverser rouge et vert » et tout le code de permutation associé sont retirés. Les anciennes valeurs `ArgbSwapRedGreen` et `ArgbSwapZones` ne sont plus utilisées ; le RGSwap matériel du contrôleur reste géré par le pilote natif.
 
 ### Corrigé
 
-- **Couleurs ARGB aléatoires sur l'ASRock Polychrome USB** : EcranLCD n'utilise plus le mode Direct non supporté par ce contrôleur. La carte mère passe en **Static avant l'envoi des couleurs**, s'éteint avec son mode Off natif et est restaurée sans repasser par Direct. Le `RGSwap` d'OpenRGB n'est plus doublé par les inversions globale ou par zone d'EcranLCD ; la carte graphique conserve le mode Direct. Validé sur la B660 Steel Legend en rouge, vert, extinction et rallumage.
+- **Couleurs ARGB aléatoires sur l'ASRock Polychrome USB** : EcranLCD n'utilise plus le mode Direct non supporté par ce contrôleur. La carte mère passe en **Static avant l'envoi des couleurs**, s'éteint avec son mode Off natif et est restaurée sans repasser par Direct. Le RGSwap matériel n'est plus doublé par les inversions globale ou par zone d'EcranLCD ; la carte graphique conserve le mode Direct. Validé sur la B660 Steel Legend en rouge, vert, extinction et rallumage.
 - **Fenêtres en double** : une même fenêtre ne peut plus être ouverte plusieurs fois (Disposition des tableaux, Éclairage ARGB, cadrage d'image) ; un nouveau clic ramène au premier plan celle qui est déjà ouverte.
 
 ## [1.5.0] - 2026-12-19

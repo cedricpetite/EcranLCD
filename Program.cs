@@ -427,31 +427,35 @@ internal static class Program
             return 0;
         }
 
-        // Diagnostic de l'éclairage ARGB : liste les appareils vus par OpenRGB.
+        // Diagnostic de l'éclairage ARGB : liste les appareils et zones pilotés nativement.
         if (args.Contains("--argb-dump"))
         {
             string target = Path.Combine(Path.GetTempPath(), "EcranLCD-argb.txt");
             var report = new StringBuilder();
             try
             {
-                using var client = new OpenRgbClient();
-                report.AppendLine("OpenRGB : protocole " + client.ProtocolVersion);
-                List<RgbDevice> devices = client.GetDevices();
-                foreach (RgbDevice device in devices)
-                {
-                    report.AppendLine($"#{device.Index} {device.Name} [{device.Vendor}] type={device.Type} LED={device.Colors.Count} mode actif={device.ActiveMode}");
-                    foreach (RgbZone zone in device.Zones)
-                        report.AppendLine($"  zone {zone.Name} : LED {zone.LedMin}..{zone.LedMin + zone.LedCount - 1}");
-                    report.AppendLine("  couleurs : " + string.Join(" ", device.Colors.Take(24).Select(c => c.ToString())));
-                    foreach (RgbMode mode in device.Modes)
-                    {
-                        report.AppendLine($"  mode {mode.Index} : {mode.Name} | flags=0x{mode.Flags:X} | couleurs={mode.ColorMode} n={mode.Colors.Count} | lum={mode.Brightness}/{mode.BrightnessMin}-{mode.BrightnessMax} | vit={mode.Speed}/{mode.SpeedMin}-{mode.SpeedMax}");
-                    }
-                }
+                using var board = PolychromeUsbController.Open();
+                report.AppendLine("Carte mère : " + PolychromeUsbController.DisplayName + " (HID 26CE:01A2)");
+                report.AppendLine("  RGSwap=0x" + board.RgSwapMask.ToString("X2") + " zones=" + board.Zones.Count);
+                foreach (PolychromeUsbController.Zone zone in board.Zones)
+                    report.AppendLine($"  zone {zone.Type} {zone.Name} : {zone.LedCount} LED(s), RGSwap={zone.RgSwap}");
+                RgbColor? current = board.TryReadCurrentColor();
+                report.AppendLine("  couleur lue : " + (current?.ToString() ?? "inconnue"));
             }
             catch (Exception ex)
             {
-                report.AppendLine("ERREUR : " + ex.GetType().Name + " : " + ex.Message);
+                report.AppendLine("Carte mère : ERREUR " + ex.GetType().Name + " : " + ex.Message);
+            }
+            try
+            {
+                using var gpu = AsrockGpuController.Open();
+                report.AppendLine("GPU : " + AsrockGpuController.DisplayName + " (I2C 0x36 via ADL)");
+                foreach ((int channel, int leds) in gpu.Channels)
+                    report.AppendLine($"  canal {channel} {AsrockGpuProtocol.ChannelName(channel)} : {leds} LED(s)");
+            }
+            catch (Exception ex)
+            {
+                report.AppendLine("GPU : ERREUR " + ex.GetType().Name + " : " + ex.Message);
             }
             File.WriteAllText(target, report.ToString());
             return 0;
@@ -496,7 +500,7 @@ internal static class Program
                 if (value.Length != 7 || value[0] != '#'
                     || !int.TryParse(value[1..], NumberStyles.HexNumber, CultureInfo.InvariantCulture,
                         out int packed))
-                    throw new OpenRgbException("Couleur attendue au format #RRGGBB.");
+                    throw new ArgbException("Couleur attendue au format #RRGGBB.");
 
                 var color = Color.FromArgb((packed >> 16) & 0xFF, (packed >> 8) & 0xFF, packed & 0xFF);
                 string message = "OK : " + ArgbLighting.SetColor(color);
@@ -529,7 +533,7 @@ internal static class Program
                 Thread.Sleep(duration);
                 light.Stop(true);
                 if (error is not null)
-                    throw new OpenRgbException(error);
+                    throw new ArgbException(error);
                 File.WriteAllText(target, "OK : voyant disque terminé, couleurs GPU restaurées.");
                 return 0;
             }
@@ -2570,112 +2574,6 @@ internal static class Program
     {
         int hour = DateTime.Now.Hour;
         return hour >= 21 || hour < 7;
-    }
-
-    // Retrouve OpenRGB.exe : chemin mémorisé, programmes installés, emplacements usuels.
-    internal static string? FindOpenRgb()
-    {
-        using (RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath))
-        {
-            if (key?.GetValue("OpenRgbPath") is string saved && File.Exists(saved))
-                return saved;
-        }
-
-        string? found = OpenRgbFromRegistry();
-        if (found is null)
-        {
-            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            string programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
-            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string[] candidates =
-            {
-                Path.Combine(programFiles, "OpenRGB", "OpenRGB.exe"),
-                Path.Combine(programFilesX86, "OpenRGB", "OpenRGB.exe"),
-                Path.Combine(local, "Programs", "OpenRGB", "OpenRGB.exe"),
-                Path.Combine(local, "OpenRGB", "OpenRGB.exe"),
-            };
-            foreach (string candidate in candidates)
-            {
-                if (File.Exists(candidate))
-                {
-                    found = candidate;
-                    break;
-                }
-            }
-        }
-
-        if (found is not null)
-        {
-            try
-            {
-                using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
-                key.SetValue("OpenRgbPath", found, RegistryValueKind.String);
-            }
-            catch
-            {
-                // mémorisation facultative
-            }
-        }
-
-        return found;
-    }
-
-    private static string? OpenRgbFromRegistry()
-    {
-        RegistryKey[] roots = { Registry.LocalMachine, Registry.CurrentUser };
-        string[] paths =
-        {
-            @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
-            @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
-            @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\OpenRGB.exe",
-        };
-
-        foreach (RegistryKey root in roots)
-        {
-            using (RegistryKey? appPath = root.OpenSubKey(paths[2]))
-            {
-                if (appPath?.GetValue(null) is string direct)
-                {
-                    string path = direct.Trim('"');
-                    if (File.Exists(path))
-                        return path;
-                }
-            }
-
-            for (int p = 0; p < 2; p++)
-            {
-                using RegistryKey? uninstall = root.OpenSubKey(paths[p]);
-                if (uninstall is null)
-                    continue;
-
-                foreach (string name in uninstall.GetSubKeyNames())
-                {
-                    using RegistryKey? app = uninstall.OpenSubKey(name);
-                    if (app?.GetValue("DisplayName") is not string display
-                        || !display.Contains("OpenRGB", StringComparison.OrdinalIgnoreCase))
-                        continue;
-
-                    if (app.GetValue("DisplayIcon") is string icon)
-                    {
-                        string path = icon.Trim('"');
-                        int comma = path.LastIndexOf(',');
-                        if (comma > 0 && comma > path.LastIndexOf('\\'))
-                            path = path[..comma];
-                        if (File.Exists(path))
-                            return path;
-                    }
-
-                    if (app.GetValue("InstallLocation") is string folder && folder.Length > 0)
-                    {
-                        string path = Path.Combine(folder.Trim('"'), "OpenRGB.exe");
-                        if (File.Exists(path))
-                            return path;
-                    }
-                }
-            }
-        }
-
-        return null;
     }
 
     // Temps d'inactivité (souris + clavier), en millisecondes.
@@ -5022,13 +4920,13 @@ internal sealed class Renderer : IDisposable
 }
 
 // ---------------------------------------------------------------------------
-// Éclairage ARGB : client minimal du SDK OpenRGB (127.0.0.1:6742).
-// Permet de couper puis de rétablir tout l'éclairage sans passer par l'interface.
+// Éclairage ARGB natif : carte mère ASRock Polychrome USB (HID) et GPU ASRock
+// (I2C via la bibliothèque ADL du pilote AMD). Aucun logiciel tiers n'est requis.
 // ---------------------------------------------------------------------------
-internal sealed class OpenRgbException : Exception
+internal sealed class ArgbException : Exception
 {
-    public OpenRgbException(string message) : base(message) { }
-    public OpenRgbException(string message, Exception inner) : base(message, inner) { }
+    public ArgbException(string message) : base(message) { }
+    public ArgbException(string message, Exception inner) : base(message, inner) { }
 }
 
 internal sealed class RgbColor
@@ -5046,523 +4944,689 @@ internal sealed class RgbColor
     public override string ToString() => $"{R:X2}{G:X2}{B:X2}";
 }
 
-internal sealed class RgbMode
+// Couleur mémorisée avant extinction (fichier local, survit aux redémarrages).
+internal sealed class ArgbSnapshot
 {
-    public int Index;
-    public string Name = "";
-    public int Value;
-    public uint Flags, SpeedMin, SpeedMax, BrightnessMin, BrightnessMax;
-    public uint ColorsMin, ColorsMax, Speed, Brightness, Direction, ColorMode;
-    public List<RgbColor> Colors = new();
-
-    public bool HasBrightness => (Flags & 16u) != 0;
-    public bool PerLed => (Flags & 32u) != 0;
-    public bool ModeSpecific => (Flags & 64u) != 0;
+    public int? Color { get; set; }
 }
 
-internal sealed class RgbDevice
+// Trames HID du contrôleur ASRock Polychrome USB (65 octets, identifiant de rapport 0).
+internal static class PolychromeProtocol
 {
-    public int Index;
-    public int Type;
-    public string Name = "";
-    public string Vendor = "";
-    public int ActiveMode;
-    public List<RgbMode> Modes = new();
-    public List<RgbZone> Zones = new();
-    public List<RgbColor> Colors = new();
-}
+    internal const byte SetZone = 0x10;
+    internal const byte ReadZoneConfig = 0x11;
+    internal const byte Commit = 0x12;
+    internal const byte ReadHeader = 0x14;
+    internal const byte WriteHeaderCommand = 0x15;
+    internal const byte ModeOff = 0x00;
+    internal const byte ModeStatic = 0x01;
+    internal const byte LedCountConfig = 0x02;
+    internal const byte RgSwapConfig = 0x03;
+    internal const byte Header1Config = 0x01;
+    internal const byte ZoneUnavailable = 0x1E;
 
-// Zone d'un appareil (ex. « JRA1 », « PCH », « arrière de carte ») : plage de LED.
-internal sealed class RgbZone
-{
-    public string Name = "";
-    public int LedMin;
-    public int LedCount;
-}
-
-// Lecture des blocs binaires du protocole OpenRGB (petit-boutiste).
-internal sealed class OpenRgbReader
-{
-    private readonly byte[] _data;
-    private int _position;
-
-    public OpenRgbReader(byte[] data) => _data = data;
-
-    private void Need(int count)
+    internal static byte[] BuildZonePacket(int zone, byte mode, byte speed, RgbColor color, bool rgSwap)
     {
-        if (count < 0 || _position + count > _data.Length)
-            throw new OpenRgbException("Réponse OpenRGB incomplète.");
+        var buffer = new byte[65];
+        buffer[0x01] = SetZone;
+        buffer[0x03] = (byte)zone;
+        buffer[0x04] = mode;
+        buffer[0x05] = rgSwap ? color.R : color.G;
+        buffer[0x06] = rgSwap ? color.G : color.R;
+        buffer[0x07] = color.B;
+        buffer[0x08] = speed;
+        buffer[0x09] = 0xFF;
+        return buffer;
     }
 
-    public byte Byte()
+    internal static byte[] BuildHeaderPacket(byte config, byte[] data)
     {
-        Need(1);
-        return _data[_position++];
+        var buffer = new byte[65];
+        buffer[0x01] = WriteHeaderCommand;
+        buffer[0x03] = config;
+        Array.Copy(data, 0, buffer, 0x04, Math.Min(data.Length, 60));
+        return buffer;
     }
 
-    public ushort UInt16()
+    internal static byte[] BuildReadHeaderPacket(byte config)
     {
-        Need(2);
-        ushort value = BitConverter.ToUInt16(_data, _position);
-        _position += 2;
-        return value;
+        var buffer = new byte[65];
+        buffer[0x01] = ReadHeader;
+        buffer[0x03] = config;
+        return buffer;
     }
 
-    public int Int32()
+    internal static byte[] BuildReadZoneConfigPacket(int zone)
     {
-        Need(4);
-        int value = BitConverter.ToInt32(_data, _position);
-        _position += 4;
-        return value;
+        var buffer = new byte[65];
+        buffer[0x01] = ReadZoneConfig;
+        buffer[0x03] = (byte)zone;
+        return buffer;
     }
 
-    public uint UInt32()
+    internal static RgbColor DecodeZoneColor(byte[] payload, bool rgSwap)
     {
-        Need(4);
-        uint value = BitConverter.ToUInt32(_data, _position);
-        _position += 4;
-        return value;
-    }
-
-    public string Text()
-    {
-        int length = UInt16();
-        if (length == 0)
-            return "";
-        Need(length);
-        string text = Encoding.UTF8.GetString(_data, _position, length).TrimEnd('\0');
-        _position += length;
-        return text;
-    }
-
-    public RgbColor Color()
-    {
-        Need(4);
-        var color = new RgbColor(_data[_position], _data[_position + 1], _data[_position + 2]);
-        _position += 4;
-        return color;
+        byte r = payload[0x05];
+        byte g = payload[0x06];
+        byte b = payload[0x07];
+        return rgSwap ? new RgbColor(r, g, b) : new RgbColor(g, r, b);
     }
 }
 
-internal sealed class OpenRgbClient : IDisposable
+// Contrôleur RGB de la carte mère ASRock (VID 26CE, PID 01A2) piloté en HID brut.
+internal sealed class PolychromeUsbController : IDisposable
 {
-    public const int DefaultPort = 6742;
-    private const uint PacketControllerCount = 0;
-    private const uint PacketControllerData = 1;
-    private const uint PacketProtocolVersion = 40;
-    private const uint PacketClientName = 50;
-    private const uint PacketUpdateLeds = 1050;
-    private const uint PacketUpdateZoneLeds = 1051;
-    private const uint PacketSetCustomMode = 1100;
-    private const uint PacketUpdateMode = 1101;
+    internal const ushort VendorId = 0x26CE;
+    internal const ushort ProductId = 0x01A2;
+    internal const string DisplayName = "ASRock B660 Steel Legend";
+    private const uint DigitPresent = 0x02;
+    private const uint DigitDeviceInterface = 0x10;
+    private const int ReportLength = 65;
+    private static readonly Guid HidInterfaceGuid = new("4d1e55b2-f16f-11cf-88cb-001111000030");
 
-    private readonly TcpClient _client;
-    private readonly NetworkStream _stream;
-    private readonly byte[] _header = new byte[16];
-
-    public int ProtocolVersion { get; private set; }
-
-    public OpenRgbClient(string host = "127.0.0.1", int port = DefaultPort, int timeoutMs = 1500)
+    private static readonly string[] ZoneNames =
     {
-        _client = new TcpClient { NoDelay = true };
+        "RGB LED 1 Header", "RGB LED 2 Header", "Addressable Header 1", "Addressable Header 2",
+        "PCH", "IO Cover", "PCB", "Addressable Header 3/Audio",
+    };
+
+    private IntPtr _handle;
+    private readonly byte[] _writeBuffer = new byte[ReportLength];
+    private readonly byte[] _readBuffer = new byte[ReportLength];
+
+    internal sealed class Zone
+    {
+        public int Type { get; init; }
+        public string Name { get; init; } = "";
+        public int LedCount { get; init; }
+        public bool RgSwap { get; init; }
+    }
+
+    internal List<Zone> Zones { get; } = new();
+    internal byte RgSwapMask { get; private set; }
+
+    private PolychromeUsbController(IntPtr handle) => _handle = handle;
+
+    internal static PolychromeUsbController Open()
+    {
+        IntPtr handle = FindDevice();
+        if (handle == IntPtr.Zero)
+            throw new ArgbException("Carte mère ASRock Polychrome USB introuvable (HID 26CE:01A2).");
+        var controller = new PolychromeUsbController(handle);
         try
         {
-            if (!_client.ConnectAsync(host, port).Wait(timeoutMs))
-                throw new OpenRgbException("OpenRGB ne répond pas sur le port " + port + ".");
-        }
-        catch (Exception ex)
-        {
-            _client.Dispose();
-            throw new OpenRgbException("OpenRGB n'est pas démarré.", ex.InnerException ?? ex);
-        }
-
-        _stream = _client.GetStream();
-        _stream.ReadTimeout = 3000;
-        _stream.WriteTimeout = 3000;
-        try
-        {
-            Negotiate();
+            controller.Initialize();
+            return controller;
         }
         catch
         {
-            // Négociation ratée : ne pas laisser la socket ouverte.
-            _stream.Dispose();
-            _client.Dispose();
+            controller.Dispose();
             throw;
         }
     }
 
-    private void Negotiate()
+    // Construit la liste des zones disponibles et le masque RGSwap à écrire.
+    // Les trames lues placent les données à partir de l'index 0x04 ; les zones
+    // PCH (4) et PCB (6) gardent leur permutation rouge/vert historique.
+    internal static (List<Zone> Zones, byte RgSwapMask) ParseZones(
+        byte[] countsPayload, byte swapTable, byte availableTable)
     {
-        // Version 4 : structure de données stable et documentée.
-        WritePacket(0, PacketProtocolVersion, BitConverter.GetBytes(4u));
-        byte[] reply = ReadResponse(PacketProtocolVersion);
-        int serverVersion = reply.Length >= 4 ? (int)BitConverter.ToUInt32(reply, 0) : 0;
-        ProtocolVersion = Math.Min(4, serverVersion);
+        var zones = new List<Zone>();
+        byte mask = 0;
+        for (int zone = 0; zone < ZoneNames.Length; zone++)
+        {
+            byte count = countsPayload[0x04 + zone];
+            if (count == PolychromeProtocol.ZoneUnavailable || ((availableTable >> zone) & 1) == 0)
+                continue;
 
-        WritePacket(0, PacketClientName, Encoding.UTF8.GetBytes("EcranLCD\0"));
+            bool rgSwap = ((swapTable >> zone) & 1) != 0 || zone == 4 || zone == 6;
+            zones.Add(new Zone
+            {
+                Type = zone,
+                Name = ZoneNames[zone],
+                LedCount = count,
+                RgSwap = rgSwap,
+            });
+            if (rgSwap)
+                mask |= (byte)(1 << zone);
+        }
+        return (zones, mask);
     }
 
-    private void WritePacket(uint device, uint packetId, byte[] payload)
+    private static IntPtr FindDevice()
     {
-        _header[0] = (byte)'O';
-        _header[1] = (byte)'R';
-        _header[2] = (byte)'G';
-        _header[3] = (byte)'B';
-        BitConverter.GetBytes(device).CopyTo(_header, 4);
-        BitConverter.GetBytes(packetId).CopyTo(_header, 8);
-        BitConverter.GetBytes((uint)payload.Length).CopyTo(_header, 12);
+        Guid guid = HidInterfaceGuid;
+        IntPtr set = SetupDiGetClassDevs(ref guid, IntPtr.Zero, IntPtr.Zero,
+            DigitPresent | DigitDeviceInterface);
+        if (set == IntPtr.Zero || set == new IntPtr(-1))
+            return IntPtr.Zero;
         try
         {
-            _stream.Write(_header, 0, _header.Length);
-            if (payload.Length > 0)
-                _stream.Write(payload, 0, payload.Length);
-        }
-        catch (Exception ex)
-        {
-            throw new OpenRgbException("Connexion à OpenRGB interrompue.", ex);
-        }
-    }
-
-    private byte[] ReadPacket(out uint device, out uint packetId)
-    {
-        try
-        {
-            _stream.ReadExactly(_header, 0, _header.Length);
-        }
-        catch (Exception ex)
-        {
-            throw new OpenRgbException("OpenRGB n'a pas répondu.", ex);
-        }
-
-        if (_header[0] != 'O' || _header[1] != 'R' || _header[2] != 'G' || _header[3] != 'B')
-            throw new OpenRgbException("Réponse OpenRGB invalide.");
-
-        device = BitConverter.ToUInt32(_header, 4);
-        packetId = BitConverter.ToUInt32(_header, 8);
-        uint size = BitConverter.ToUInt32(_header, 12);
-        if (size > 8 * 1024 * 1024)
-            throw new OpenRgbException("Réponse OpenRGB trop volumineuse.");
-
-        byte[] payload = size == 0 ? Array.Empty<byte>() : new byte[size];
-        if (size > 0)
-        {
-            try
+            for (uint index = 0; ; index++)
             {
-                _stream.ReadExactly(payload, 0, payload.Length);
+                var data = new SpDeviceInterfaceData
+                {
+                    cbSize = (uint)Marshal.SizeOf<SpDeviceInterfaceData>(),
+                };
+                if (!SetupDiEnumDeviceInterfaces(set, IntPtr.Zero, ref guid, index, ref data))
+                    break;
+
+                SetupDiGetDeviceInterfaceDetail(set, ref data, IntPtr.Zero, 0, out uint required, IntPtr.Zero);
+                if (required == 0)
+                    continue;
+
+                IntPtr detail = Marshal.AllocHGlobal((int)required);
+                try
+                {
+                    Marshal.WriteInt32(detail, IntPtr.Size == 8 ? 8 : 6);
+                    if (!SetupDiGetDeviceInterfaceDetail(set, ref data, detail, required, out _, IntPtr.Zero))
+                        continue;
+                    string path = Marshal.PtrToStringUni(IntPtr.Add(detail, 4)) ?? "";
+                    IntPtr handle = CreateFileW(path, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+                    if (handle == IntPtr.Zero || handle == new IntPtr(-1))
+                        continue;
+
+                    var attributes = new HiddAttributes
+                    {
+                        Size = (uint)Marshal.SizeOf<HiddAttributes>(),
+                    };
+                    if (HidDGetAttributes(handle, ref attributes)
+                        && attributes.VendorID == VendorId && attributes.ProductID == ProductId)
+                    {
+                        return handle;
+                    }
+                    CloseHandle(handle);
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(detail);
+                }
             }
-            catch (Exception ex)
-            {
-                throw new OpenRgbException("Réponse OpenRGB incomplète.", ex);
-            }
+            return IntPtr.Zero;
         }
+        finally
+        {
+            SetupDiDestroyDeviceInfoList(set);
+        }
+    }
 
+    private void Initialize()
+    {
+        byte[] counts = Transact(PolychromeProtocol.BuildReadHeaderPacket(PolychromeProtocol.LedCountConfig));
+        byte[] swap = Transact(PolychromeProtocol.BuildReadHeaderPacket(PolychromeProtocol.RgSwapConfig));
+        byte[] available = Transact(PolychromeProtocol.BuildReadHeaderPacket(PolychromeProtocol.Header1Config));
+
+        var (zones, mask) = ParseZones(counts, swap[0x04], available[0x04]);
+        if (zones.Count == 0)
+            throw new ArgbException("Aucune zone ARGB détectée sur la carte mère ASRock.");
+        Zones.AddRange(zones);
+        RgSwapMask = mask;
+        WriteRgSwap();
+    }
+
+    internal void SetSolidColor(RgbColor color)
+    {
+        WriteRgSwap();
+        foreach (Zone zone in Zones)
+        {
+            if (zone.LedCount <= 0)
+                continue;
+            Transact(PolychromeProtocol.BuildZonePacket(zone.Type, PolychromeProtocol.ModeStatic,
+                0, color, zone.RgSwap));
+        }
+    }
+
+    internal void TurnOff()
+    {
+        WriteRgSwap();
+        foreach (Zone zone in Zones)
+        {
+            if (zone.LedCount <= 0)
+                continue;
+            Transact(PolychromeProtocol.BuildZonePacket(zone.Type, PolychromeProtocol.ModeOff,
+                0, RgbColor.Black, zone.RgSwap));
+        }
+    }
+
+    internal RgbColor? TryReadCurrentColor()
+    {
+        Zone? zone = Zones.FirstOrDefault(z => z.LedCount > 0);
+        if (zone is null)
+            return null;
+        byte[] payload = Transact(PolychromeProtocol.BuildReadZoneConfigPacket(zone.Type));
+        return PolychromeProtocol.DecodeZoneColor(payload, zone.RgSwap);
+    }
+
+    private void WriteRgSwap() =>
+        Transact(PolychromeProtocol.BuildHeaderPacket(PolychromeProtocol.RgSwapConfig, new[] { RgSwapMask }));
+
+    private byte[] Transact(byte[] request)
+    {
+        if (request.Length != ReportLength)
+            throw new ArgumentException("Trame HID de longueur invalide.", nameof(request));
+        Array.Copy(request, _writeBuffer, ReportLength);
+
+        if (!WriteFile(_handle, _writeBuffer, ReportLength, out uint written, IntPtr.Zero) || written != ReportLength)
+            throw new ArgbException("Écriture HID vers la carte mère refusée (code "
+                + Marshal.GetLastWin32Error() + ").");
+        if (!ReadFile(_handle, _readBuffer, ReportLength, out uint read, IntPtr.Zero) || read < ReportLength)
+            throw new ArgbException("Réponse HID de la carte mère absente (code "
+                + Marshal.GetLastWin32Error() + ").");
+
+        // Le premier octet est l'identifiant de rapport (0) ; le contrôleur répond sur 64 octets utiles.
+        if (_readBuffer[0] != 0)
+            throw new ArgbException("Réponse HID de la carte mère invalide.");
+        var payload = new byte[64];
+        Array.Copy(_readBuffer, 1, payload, 0, 64);
         return payload;
-    }
-
-    // Ignore les notifications du serveur jusqu'à la réponse attendue.
-    private byte[] ReadResponse(uint expectedId, int expectedDevice = -1)
-    {
-        for (int attempt = 0; attempt < 64; attempt++)
-        {
-            byte[] payload = ReadPacket(out uint device, out uint packetId);
-            if (packetId == expectedId && (expectedDevice < 0 || device == expectedDevice))
-                return payload;
-        }
-
-        throw new OpenRgbException("OpenRGB n'a pas envoyé la réponse attendue.");
-    }
-
-    public int GetControllerCount()
-    {
-        WritePacket(0, PacketControllerCount, Array.Empty<byte>());
-        byte[] reply = ReadResponse(PacketControllerCount);
-        return reply.Length >= 4 ? (int)BitConverter.ToUInt32(reply, 0) : 0;
-    }
-
-    public RgbDevice GetDevice(int index)
-    {
-        WritePacket((uint)index, PacketControllerData, BitConverter.GetBytes((uint)ProtocolVersion));
-        byte[] data = ReadResponse(PacketControllerData, index);
-        return ParseDevice(data, index);
-    }
-
-    public List<RgbDevice> GetDevices()
-    {
-        int count = GetControllerCount();
-        var devices = new List<RgbDevice>(count);
-        for (int i = 0; i < count; i++)
-            devices.Add(GetDevice(i));
-        return devices;
-    }
-
-    private RgbDevice ParseDevice(byte[] data, int index)
-    {
-        var reader = new OpenRgbReader(data);
-        reader.UInt32(); // taille du bloc
-
-        var device = new RgbDevice { Index = index, Type = reader.Int32() };
-        device.Name = reader.Text();
-        device.Vendor = reader.Text(); // fournisseur (protocole 1+)
-        reader.Text(); // description
-        reader.Text(); // version
-        reader.Text(); // numéro de série
-        reader.Text(); // emplacement
-
-        int modeCount = reader.UInt16();
-        device.ActiveMode = reader.Int32();
-        for (int i = 0; i < modeCount; i++)
-            device.Modes.Add(ReadMode(reader, i));
-
-        int zoneCount = reader.UInt16();
-        for (int i = 0; i < zoneCount; i++)
-            device.Zones.Add(ReadZone(reader));
-
-        int ledCount = reader.UInt16();
-        for (int i = 0; i < ledCount; i++)
-        {
-            reader.Text(); // nom de la LED
-            reader.UInt32(); // valeur de la LED (protocole < 6)
-        }
-
-        int colorCount = reader.UInt16();
-        for (int i = 0; i < colorCount; i++)
-            device.Colors.Add(reader.Color());
-
-        return device;
-    }
-
-    private static RgbMode ReadMode(OpenRgbReader reader, int index)
-    {
-        var mode = new RgbMode { Index = index };
-        mode.Name = reader.Text();
-        mode.Value = reader.Int32();
-        mode.Flags = reader.UInt32();
-        mode.SpeedMin = reader.UInt32();
-        mode.SpeedMax = reader.UInt32();
-        mode.BrightnessMin = reader.UInt32();
-        mode.BrightnessMax = reader.UInt32();
-        mode.ColorsMin = reader.UInt32();
-        mode.ColorsMax = reader.UInt32();
-        mode.Speed = reader.UInt32();
-        mode.Brightness = reader.UInt32();
-        mode.Direction = reader.UInt32();
-        mode.ColorMode = reader.UInt32();
-        int colors = reader.UInt16();
-        for (int i = 0; i < colors; i++)
-            mode.Colors.Add(reader.Color());
-        return mode;
-    }
-
-    private static RgbZone ReadZone(OpenRgbReader reader)
-    {
-        var zone = new RgbZone { Name = reader.Text() };
-        reader.Int32(); // type
-        zone.LedMin = (int)reader.UInt32();
-        reader.UInt32(); // LED max
-        zone.LedCount = (int)reader.UInt32();
-        int matrixSize = reader.UInt16();
-        if (matrixSize > 0)
-        {
-            uint height = reader.UInt32();
-            uint width = reader.UInt32();
-            for (uint i = 0; i < height * width; i++)
-                reader.UInt32();
-        }
-
-        int segments = reader.UInt16();
-        for (int i = 0; i < segments; i++)
-        {
-            reader.Text(); // nom
-            reader.Int32(); // type
-            reader.UInt32(); // première LED
-            reader.UInt32(); // nombre de LED
-        }
-        return zone;
-    }
-
-    // Change l'appareil en mode « pilotage direct » s'il en propose un.
-    public void SetCustomMode(int device) =>
-        WritePacket((uint)device, PacketSetCustomMode, Array.Empty<byte>());
-
-    public void UpdateLeds(int device, IReadOnlyList<RgbColor> colors)
-    {
-        byte[] payload = new byte[6 + colors.Count * 4];
-        BitConverter.GetBytes((uint)payload.Length).CopyTo(payload, 0);
-        BitConverter.GetBytes((ushort)colors.Count).CopyTo(payload, 4);
-        for (int i = 0; i < colors.Count; i++)
-        {
-            int offset = 6 + i * 4;
-            payload[offset] = colors[i].R;
-            payload[offset + 1] = colors[i].G;
-            payload[offset + 2] = colors[i].B;
-        }
-
-        WritePacket((uint)device, PacketUpdateLeds, payload);
-    }
-
-    // Change uniquement les LED d'une zone (PCH, PCB, Top Side…).
-    public void UpdateZoneLeds(int device, int zone, IReadOnlyList<RgbColor> colors) =>
-        WritePacket((uint)device, PacketUpdateZoneLeds, BuildUpdateZoneLedsPayload(zone, colors));
-
-    internal static byte[] BuildUpdateZoneLedsPayload(int zone, IReadOnlyList<RgbColor> colors)
-    {
-        byte[] payload = new byte[10 + colors.Count * 4];
-        BitConverter.GetBytes((uint)payload.Length).CopyTo(payload, 0);
-        BitConverter.GetBytes((uint)zone).CopyTo(payload, 4);
-        BitConverter.GetBytes((ushort)colors.Count).CopyTo(payload, 8);
-        for (int i = 0; i < colors.Count; i++)
-        {
-            int offset = 10 + i * 4;
-            payload[offset] = colors[i].R;
-            payload[offset + 1] = colors[i].G;
-            payload[offset + 2] = colors[i].B;
-        }
-        return payload;
-    }
-
-    public void UpdateMode(int device, RgbMode mode)
-    {
-        byte[] body = BuildModeBody(mode);
-        byte[] payload = new byte[4 + body.Length];
-        BitConverter.GetBytes((uint)payload.Length).CopyTo(payload, 0);
-        body.CopyTo(payload, 4);
-        WritePacket((uint)device, PacketUpdateMode, payload);
-    }
-
-    private static byte[] BuildModeBody(RgbMode mode)
-    {
-        using var body = new MemoryStream();
-
-        void Word(ushort value)
-        {
-            byte[] bytes = BitConverter.GetBytes(value);
-            body.Write(bytes, 0, bytes.Length);
-        }
-
-        void Dword(uint value)
-        {
-            byte[] bytes = BitConverter.GetBytes(value);
-            body.Write(bytes, 0, bytes.Length);
-        }
-
-        void Text(string value)
-        {
-            byte[] bytes = Encoding.UTF8.GetBytes(value);
-            Word((ushort)(bytes.Length + 1));
-            body.Write(bytes, 0, bytes.Length);
-            body.WriteByte(0);
-        }
-
-        Dword((uint)mode.Index);
-        Text(mode.Name);
-        Dword((uint)mode.Value);
-        Dword(mode.Flags);
-        Dword(mode.SpeedMin);
-        Dword(mode.SpeedMax);
-        Dword(mode.BrightnessMin);
-        Dword(mode.BrightnessMax);
-        Dword(mode.ColorsMin);
-        Dword(mode.ColorsMax);
-        Dword(mode.Speed);
-        Dword(mode.Brightness);
-        Dword(mode.Direction);
-        Dword(mode.ColorMode);
-        Word((ushort)mode.Colors.Count);
-        foreach (RgbColor color in mode.Colors)
-        {
-            body.WriteByte(color.R);
-            body.WriteByte(color.G);
-            body.WriteByte(color.B);
-            body.WriteByte(0);
-        }
-
-        return body.ToArray();
     }
 
     public void Dispose()
     {
-        _stream.Dispose();
-        _client.Dispose();
+        if (_handle == IntPtr.Zero)
+            return;
+        CloseHandle(_handle);
+        _handle = IntPtr.Zero;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SpDeviceInterfaceData
+    {
+        public uint cbSize;
+        public Guid InterfaceClassGuid;
+        public uint Flags;
+        public IntPtr Reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HiddAttributes
+    {
+        public uint Size;
+        public ushort VendorID;
+        public ushort ProductID;
+        public ushort VersionNumber;
+    }
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr SetupDiGetClassDevs(ref Guid classGuid, IntPtr enumerator,
+        IntPtr hwndParent, uint flags);
+
+    [DllImport("setupapi.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetupDiEnumDeviceInterfaces(IntPtr deviceInfoSet, IntPtr deviceInfoData,
+        ref Guid interfaceClassGuid, uint memberIndex, ref SpDeviceInterfaceData deviceInterfaceData);
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetupDiGetDeviceInterfaceDetail(IntPtr deviceInfoSet,
+        ref SpDeviceInterfaceData deviceInterfaceData, IntPtr deviceInterfaceDetailData,
+        uint detailDataSize, out uint requiredSize, IntPtr deviceInfoData);
+
+    [DllImport("setupapi.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetupDiDestroyDeviceInfoList(IntPtr deviceInfoSet);
+
+    [DllImport("hid.dll", EntryPoint = "HidD_GetAttributes", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool HidDGetAttributes(IntPtr hidDeviceObject, ref HiddAttributes attributes);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateFileW(string fileName, uint desiredAccess, uint shareMode,
+        IntPtr securityAttributes, uint creationDisposition, uint flagsAndAttributes, IntPtr templateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool WriteFile(IntPtr hFile, byte[] buffer, uint bytesToWrite,
+        out uint bytesWritten, IntPtr overlapped);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ReadFile(IntPtr hFile, byte[] buffer, uint bytesToRead,
+        out uint bytesRead, IntPtr overlapped);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(IntPtr hObject);
+}
+
+// Trames I2C du contrôleur RGB des GPU ASRock (adresse 0x36, blocs de 12 octets).
+internal static class AsrockGpuProtocol
+{
+    internal const byte Address = 0x36;
+    internal const byte ModeOff = 0x00;
+    internal const byte ModeStatic = 0x01;
+    internal const byte ModeDirect = 0x11;
+    internal const byte SpeedDefault = 0x80;
+    internal const byte BrightnessDefault = 0xFF;
+    internal const byte ArgbHeaderChannel = 3;
+    internal const byte TopSideChannel = 6;
+    internal const byte FanChannel = 7;
+
+    internal static byte[] BuildWriteBlock(byte command, byte subcommand, byte[]? data)
+    {
+        var packet = new byte[12];
+        packet[0] = command;
+        packet[1] = 0x00;
+        packet[2] = subcommand;
+        if (data is not null)
+            Array.Copy(data, 0, packet, 3, Math.Min(data.Length, 9));
+        return packet;
+    }
+
+    internal static byte[] BuildChannelModeData(byte mode, byte speed, byte brightness, RgbColor color) =>
+        new[] { mode, color.R, color.G, color.B, speed, brightness, (byte)0x00, (byte)0x1A };
+
+    internal static string ChannelName(int channel) => channel switch
+    {
+        ArgbHeaderChannel => "ARGB Header",
+        TopSideChannel => "Top Side",
+        FanChannel => "Fan",
+        _ => "Channel " + channel,
+    };
+}
+
+// Bus I2C du GPU fourni par la bibliothèque ADL du pilote AMD (atiadlxx.dll).
+internal sealed class AdlI2CBus : IDisposable
+{
+    private const string AdlLibrary = "atiadlxx.dll";
+    private const int AdlOk = 0;
+    private const int I2cActionRead = 0x01;
+    private const int I2cActionWrite = 0x02;
+    private const uint VendorAmd = 0x1002;
+    private const uint DeviceNavi44 = 0x7590;
+    private const uint SubsystemVendorAsrock = 0x1849;
+    private const uint SubsystemDeviceRx9060Xt = 0x5407;
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate IntPtr AdlAllocCallback(int size);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AdlI2C
+    {
+        public int iSize;
+        public int iLine;
+        public int iAddress;
+        public int iOffset;
+        public int iAction;
+        public int iSpeed;
+        public int iDataSize;
+        public IntPtr pcData;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+    private struct AdapterInfoX2
+    {
+        public int iSize;
+        public int iAdapterIndex;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 256)]
+        public byte[] strUDID;
+        public int iBusNumber;
+        public int iDeviceNumber;
+        public int iFunctionNumber;
+        public int iVendorID;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 256)]
+        public byte[] strAdapterName;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 256)]
+        public byte[] strDisplayName;
+        public int iPresent;
+        public int iExist;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 256)]
+        public byte[] strDriverPath;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 256)]
+        public byte[] strDriverPathExt;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 256)]
+        public byte[] strPNPString;
+        public int iOSDisplayIndex;
+        public int iInfoMask;
+        public int iInfoValue;
+    }
+
+    private IntPtr _context;
+    private readonly AdlAllocCallback _allocCallback;
+    private int _adapterIndex = -1;
+
+    private AdlI2CBus() => _allocCallback = Allocate;
+
+    internal static AdlI2CBus Open()
+    {
+        var bus = new AdlI2CBus();
+        try
+        {
+            int result = Adl2MainControlCreate(bus._allocCallback, 1, out IntPtr context);
+            if (result != AdlOk || context == IntPtr.Zero)
+                throw new ArgbException("Initialisation d'ADL impossible (code " + result + ").");
+            bus._context = context;
+            bus.FindAdapter();
+            return bus;
+        }
+        catch (DllNotFoundException ex)
+        {
+            throw new ArgbException("Bibliothèque ADL d'AMD introuvable (atiadlxx.dll).", ex);
+        }
+        catch (BadImageFormatException ex)
+        {
+            throw new ArgbException("Bibliothèque ADL d'AMD incompatible.", ex);
+        }
+        catch (EntryPointNotFoundException ex)
+        {
+            throw new ArgbException("Fonction ADL introuvable dans atiadlxx.dll.", ex);
+        }
+        catch
+        {
+            bus.Dispose();
+            throw;
+        }
+    }
+
+    private static IntPtr Allocate(int size) => Marshal.AllocHGlobal(size);
+
+    private void FindAdapter()
+    {
+        int result = Adl2AdapterInfoX4Get(_context, -1, out int count, out IntPtr info);
+        if (result != AdlOk || info == IntPtr.Zero || count <= 0)
+            throw new ArgbException("ADL ne retourne aucun adaptateur graphique (code " + result + ").");
+
+        int size = Marshal.SizeOf<AdapterInfoX2>();
+        for (int i = 0; i < count; i++)
+        {
+            AdapterInfoX2 adapter = Marshal.PtrToStructure<AdapterInfoX2>(IntPtr.Add(info, i * size));
+            string pnp = Encoding.ASCII.GetString(adapter.strPNPString).TrimEnd('\0');
+            string expectedSubsystem = string.Format(CultureInfo.InvariantCulture, "SUBSYS_{0:X4}{1:X4}",
+                SubsystemDeviceRx9060Xt, SubsystemVendorAsrock);
+            if (pnp.Contains("VEN_" + VendorAmd.ToString("X4"), StringComparison.OrdinalIgnoreCase)
+                && pnp.Contains("DEV_" + DeviceNavi44.ToString("X4"), StringComparison.OrdinalIgnoreCase)
+                && pnp.Contains(expectedSubsystem, StringComparison.OrdinalIgnoreCase))
+            {
+                _adapterIndex = adapter.iAdapterIndex;
+                return;
+            }
+        }
+
+        throw new ArgbException("GPU ASRock Radeon RX 9060 XT introuvable via ADL.");
+    }
+
+    internal void WriteBlock(byte[] data)
+    {
+        if (_adapterIndex < 0 || _context == IntPtr.Zero)
+            throw new ArgbException("Bus I2C du GPU non initialisé.");
+        var handle = GCHandle.Alloc(data, GCHandleType.Pinned);
+        try
+        {
+            var request = new AdlI2C
+            {
+                iSize = Marshal.SizeOf<AdlI2C>(),
+                iLine = 1,
+                iAddress = AsrockGpuProtocol.Address << 1,
+                iOffset = 0,
+                iAction = I2cActionWrite,
+                iSpeed = 100,
+                iDataSize = data.Length,
+                pcData = handle.AddrOfPinnedObject(),
+            };
+            int result = Adl2DisplayWriteAndReadI2C(_context, _adapterIndex, ref request);
+            if (result != AdlOk)
+                throw new ArgbException("Écriture I2C vers le GPU refusée par ADL (code " + result + ").");
+        }
+        finally
+        {
+            handle.Free();
+        }
+    }
+
+    internal void ReadBlock(byte[] buffer)
+    {
+        if (_adapterIndex < 0 || _context == IntPtr.Zero)
+            throw new ArgbException("Bus I2C du GPU non initialisé.");
+        var handle = GCHandle.Alloc(buffer, GCHandleType.Pinned);
+        try
+        {
+            var request = new AdlI2C
+            {
+                iSize = Marshal.SizeOf<AdlI2C>(),
+                iLine = 1,
+                iAddress = AsrockGpuProtocol.Address << 1,
+                iOffset = 0,
+                iAction = I2cActionRead,
+                iSpeed = 100,
+                iDataSize = buffer.Length,
+                pcData = handle.AddrOfPinnedObject(),
+            };
+            int result = Adl2DisplayWriteAndReadI2C(_context, _adapterIndex, ref request);
+            if (result != AdlOk)
+                throw new ArgbException("Lecture I2C du GPU refusée par ADL (code " + result + ").");
+        }
+        finally
+        {
+            handle.Free();
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_context == IntPtr.Zero)
+            return;
+        Adl2MainControlDestroy(_context);
+        _context = IntPtr.Zero;
+    }
+
+    [DllImport(AdlLibrary, EntryPoint = "ADL2_Main_Control_Create", CallingConvention = CallingConvention.StdCall)]
+    private static extern int Adl2MainControlCreate(AdlAllocCallback callback, int enumConnectedAdapters,
+        out IntPtr context);
+
+    [DllImport(AdlLibrary, EntryPoint = "ADL2_Main_Control_Destroy", CallingConvention = CallingConvention.StdCall)]
+    private static extern int Adl2MainControlDestroy(IntPtr context);
+
+    [DllImport(AdlLibrary, EntryPoint = "ADL2_Adapter_AdapterInfoX4_Get", CallingConvention = CallingConvention.StdCall)]
+    private static extern int Adl2AdapterInfoX4Get(IntPtr context, int adapterIndex,
+        out int numAdapters, out IntPtr info);
+
+    [DllImport(AdlLibrary, EntryPoint = "ADL2_Display_WriteAndReadI2C", CallingConvention = CallingConvention.StdCall)]
+    private static extern int Adl2DisplayWriteAndReadI2C(IntPtr context, int adapterIndex,
+        ref AdlI2C request);
+}
+
+// Contrôleur RGB du GPU ASRock (canaux ARGB Header, Top Side et Fan).
+internal sealed class AsrockGpuController : IDisposable
+{
+    internal const string DisplayName = "ASRock Radeon RX 9060 XT";
+    private readonly AdlI2CBus _bus;
+    private bool _disposed;
+
+    internal List<(int Channel, int LedCount)> Channels { get; } = new();
+
+    private AsrockGpuController(AdlI2CBus bus) => _bus = bus;
+
+    internal static AsrockGpuController Open()
+    {
+        var gpu = new AsrockGpuController(AdlI2CBus.Open());
+        try
+        {
+            gpu.DetectChannels();
+            return gpu;
+        }
+        catch
+        {
+            gpu.Dispose();
+            throw;
+        }
+    }
+
+    private void DetectChannels()
+    {
+        _bus.WriteBlock(AsrockGpuProtocol.BuildWriteBlock(0x14, 0x01, null));
+        Thread.Sleep(20);
+        byte[] channelsReply = ReadBlock();
+        ushort channelBits = (ushort)(channelsReply[4] | (channelsReply[5] << 8));
+
+        _bus.WriteBlock(AsrockGpuProtocol.BuildWriteBlock(0x14, 0x02, null));
+        Thread.Sleep(20);
+        byte[] countsReply = ReadBlock();
+        for (int channel = 0; channel < 16; channel++)
+        {
+            if ((channelBits & (1 << channel)) == 0)
+                continue;
+            Channels.Add((channel, countsReply[4 + channel]));
+        }
+
+        if (Channels.Count == 0)
+            throw new ArgbException("Aucun canal RGB actif détecté sur le GPU ASRock.");
+    }
+
+    private byte[] ReadBlock()
+    {
+        var buffer = new byte[32];
+        _bus.ReadBlock(buffer);
+        return buffer;
+    }
+
+    internal bool HasChannel(int channel) => Channels.Any(c => c.Channel == channel);
+
+    // Le mode Direct applique la couleur à tous les canaux en une seule trame.
+    internal void ApplyColor(RgbColor color) =>
+        SetChannelMode(Channels[0].Channel, AsrockGpuProtocol.ModeDirect,
+            AsrockGpuProtocol.SpeedDefault, AsrockGpuProtocol.BrightnessDefault, color);
+
+    // Coupe chaque canal actif sans toucher aux autres réglages du GPU.
+    internal void TurnOff()
+    {
+        foreach ((int channel, _) in Channels)
+        {
+            SetChannelMode(channel, AsrockGpuProtocol.ModeOff,
+                AsrockGpuProtocol.SpeedDefault, AsrockGpuProtocol.BrightnessDefault, RgbColor.Black);
+        }
+    }
+
+    // Le mode Static ne modifie qu'un canal : les autres zones du GPU restent intactes.
+    internal void SetTopSide(RgbColor color)
+    {
+        if (!HasChannel(AsrockGpuProtocol.TopSideChannel))
+            throw new ArgbException("Le canal « Top Side » est introuvable sur le GPU ASRock.");
+        SetChannelMode(AsrockGpuProtocol.TopSideChannel, AsrockGpuProtocol.ModeStatic,
+            AsrockGpuProtocol.SpeedDefault, AsrockGpuProtocol.BrightnessDefault, color);
+    }
+
+    private void SetChannelMode(int channel, byte mode, byte speed, byte brightness, RgbColor color)
+    {
+        byte[] data = AsrockGpuProtocol.BuildChannelModeData(mode, speed, brightness, color);
+        _bus.WriteBlock(AsrockGpuProtocol.BuildWriteBlock(0x10, (byte)channel, data));
+        // Laisse le microcontrôleur traiter la trame avant la suivante.
+        Thread.Sleep(mode == AsrockGpuProtocol.ModeDirect ? 20 : 5);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        _bus.Dispose();
     }
 }
 
-// Instantané de l'éclairage avant extinction (fichier local, survit aux redémarrages).
-internal sealed class ArgbSnapshot
-{
-    public List<ArgbDeviceState> Devices { get; set; } = new();
-}
-
-internal sealed class ArgbDeviceState
-{
-    public string Name { get; set; } = "";
-    public int ActiveMode { get; set; }
-    public List<ArgbModeState> Modes { get; set; } = new();
-    public List<int> Colors { get; set; } = new();
-}
-
-internal sealed class ArgbModeState
-{
-    public int Index { get; set; }
-    public string Name { get; set; } = "";
-    public int Value { get; set; }
-    public uint Flags { get; set; }
-    public uint SpeedMin { get; set; }
-    public uint SpeedMax { get; set; }
-    public uint BrightnessMin { get; set; }
-    public uint BrightnessMax { get; set; }
-    public uint ColorsMin { get; set; }
-    public uint ColorsMax { get; set; }
-    public uint Speed { get; set; }
-    public uint Brightness { get; set; }
-    public uint Direction { get; set; }
-    public uint ColorMode { get; set; }
-    public List<int> Colors { get; set; } = new();
-
-    public static ArgbModeState From(RgbMode mode) => new()
-    {
-        Index = mode.Index,
-        Name = mode.Name,
-        Value = mode.Value,
-        Flags = mode.Flags,
-        SpeedMin = mode.SpeedMin,
-        SpeedMax = mode.SpeedMax,
-        BrightnessMin = mode.BrightnessMin,
-        BrightnessMax = mode.BrightnessMax,
-        ColorsMin = mode.ColorsMin,
-        ColorsMax = mode.ColorsMax,
-        Speed = mode.Speed,
-        Brightness = mode.Brightness,
-        Direction = mode.Direction,
-        ColorMode = mode.ColorMode,
-        Colors = mode.Colors.Select(ArgbLighting.ToPacked).ToList(),
-    };
-
-    public RgbMode ToMode() => new()
-    {
-        Index = Index,
-        Name = Name,
-        Value = Value,
-        Flags = Flags,
-        SpeedMin = SpeedMin,
-        SpeedMax = SpeedMax,
-        BrightnessMin = BrightnessMin,
-        BrightnessMax = BrightnessMax,
-        ColorsMin = ColorsMin,
-        ColorsMax = ColorsMax,
-        Speed = Speed,
-        Brightness = Brightness,
-        Direction = Direction,
-        ColorMode = ColorMode,
-        Colors = Colors.Select(ArgbLighting.FromPacked).ToList(),
-    };
-}
-
-// Coupe ou rétablit l'éclairage de tous les appareils pilotés par OpenRGB.
-// L'état initial est conservé dans un instantané local (modes + couleurs des LED).
+// Coupe, rétablit ou colore l'éclairage ARGB de la carte mère et du GPU.
 internal static class ArgbLighting
 {
-    private const int StartTimeoutMs = 25000;
+    private const string BoardName = PolychromeUsbController.DisplayName;
+    private const string GpuName = AsrockGpuController.DisplayName;
 
     // Sérialise les écritures entre les réglages manuels et le voyant disque.
     internal static readonly object Sync = new();
@@ -5576,160 +5640,37 @@ internal static class ArgbLighting
     internal static RgbColor FromPacked(int value) =>
         new((byte)((value >> 16) & 0xFF), (byte)((value >> 8) & 0xFF), (byte)(value & 0xFF));
 
-    public static void EnsureRunning()
+    private static int? LoadSnapshotColor()
     {
-        try
-        {
-            using var probe = new OpenRgbClient();
-            return;
-        }
-        catch (OpenRgbException)
-        {
-            // serveur absent : on tente de démarrer OpenRGB
-        }
-
-        string? executable = Program.FindOpenRgb()
-            ?? throw new OpenRgbException("OpenRGB est introuvable : installez-le pour piloter l'éclairage.");
-
-        try
-        {
-            Process.Start(new ProcessStartInfo(executable, "--server --startminimized")
-            {
-                UseShellExecute = true,
-                WorkingDirectory = Path.GetDirectoryName(executable) ?? Environment.CurrentDirectory,
-            });
-        }
-        catch (Exception ex)
-        {
-            throw new OpenRgbException("Impossible de démarrer OpenRGB : " + ex.Message);
-        }
-
-        long deadline = Environment.TickCount64 + StartTimeoutMs;
-        while (Environment.TickCount64 < deadline)
-        {
-            Thread.Sleep(400);
-            try
-            {
-                using var probe = new OpenRgbClient();
-                return;
-            }
-            catch (OpenRgbException)
-            {
-                // détection des appareils en cours
-            }
-        }
-
-        throw new OpenRgbException("OpenRGB n'a pas ouvert son serveur SDK (port 6742).");
-    }
-
-    public static string TurnOff()
-    {
-        EnsureRunning();
-        lock (Sync)
-            return TurnOffLocked();
-    }
-
-    private static string TurnOffLocked()
-    {
-        using var client = new OpenRgbClient();
-        List<RgbDevice> devices = WaitDevices(client);
-        if (devices.Count == 0)
-            throw new OpenRgbException("OpenRGB ne détecte aucun appareil d'éclairage.");
-
-        // L'état d'origine n'est mémorisé qu'au premier « Tout éteindre »,
-        // pour que la réactivation au démarrage ne l'écrase pas.
         if (!File.Exists(SnapshotPath))
-            SaveSnapshot(devices);
-
-        int controlled = 0;
-        var names = new List<string>();
-        foreach (RgbDevice device in devices)
+            return null;
+        try
         {
-            if (!ApplyOff(client, device))
-                continue;
-            controlled++;
-            if (names.Count < 3)
-                names.Add(device.Name);
+            ArgbSnapshot? snapshot = JsonSerializer.Deserialize<ArgbSnapshot>(File.ReadAllText(SnapshotPath));
+            return snapshot?.Color;
         }
-
-        if (controlled == 0)
-            throw new OpenRgbException("Aucun appareil ne permet de couper l'éclairage.");
-
-        string suffix = names.Count > 0 ? " (" + string.Join(", ", names) + ")" : "";
-        return controlled + " appareil(s) sur " + devices.Count + suffix;
-    }
-
-    // Applique une couleur unie à tous les appareils pilotés par OpenRGB.
-    // L'instantané d'extinction devient caduc : la couleur choisie fait foi.
-    public static string SetColor(Color color)
-    {
-        EnsureRunning();
-        lock (Sync)
-            return SetColorLocked(color);
-    }
-
-    private static string SetColorLocked(Color color)
-    {
-        using var client = new OpenRgbClient();
-        List<RgbDevice> devices = WaitDevices(client);
-        if (devices.Count == 0)
-            throw new OpenRgbException("OpenRGB ne détecte aucun appareil d'éclairage.");
-
-        var wanted = new RgbColor(color.R, color.G, color.B);
-        int controlled = 0;
-        var names = new List<string>();
-        foreach (RgbDevice device in devices)
+        catch (Exception ex) when (ex is JsonException or IOException or NotSupportedException)
         {
-            if (!ApplyColor(client, device, wanted))
-                continue;
-            controlled++;
-            if (names.Count < 3)
-                names.Add(device.Name);
+            return null;
         }
-
-        if (controlled == 0)
-            throw new OpenRgbException("Aucun appareil ne permet de changer la couleur.");
-
-        DiscardSnapshot();
-        string suffix = names.Count > 0 ? " (" + string.Join(", ", names) + ")" : "";
-        return controlled + " appareil(s) sur " + devices.Count + suffix;
     }
 
-    // Les contrôleurs ASRock Polychrome USB ne supportent pas réellement le mode
-    // Direct : OpenRGB le signale dans sa liste de compatibilité. Leur mode Static
-    // pilote chaque zone avec une couleur et gère lui-même le RGSwap par zone.
-    internal static bool IsAsrockPolychromeUsb(RgbDevice device)
+    private static void SaveSnapshotColor(int color)
     {
-        if (device.Type != 0 || !device.Vendor.Equals("ASRock", StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        bool pch = device.Zones.Any(z => z.Name.Equals("PCH", StringComparison.OrdinalIgnoreCase));
-        bool pcb = device.Zones.Any(z => z.Name.Equals("PCB", StringComparison.OrdinalIgnoreCase));
-        bool headers = device.Zones.Any(z => z.Name.StartsWith("Addressable Header",
-            StringComparison.OrdinalIgnoreCase));
-        return pch && pcb && headers && FindMode(device, "Static") is not null;
+        try
+        {
+            string? folder = Path.GetDirectoryName(SnapshotPath);
+            if (folder is not null)
+                Directory.CreateDirectory(folder);
+            File.WriteAllText(SnapshotPath, JsonSerializer.Serialize(new ArgbSnapshot { Color = color }));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Program.WriteLog("ARGB (instantané) : " + ex.Message);
+        }
     }
 
-    private static RgbMode? FindMode(RgbDevice device, string name) =>
-        device.Modes.FirstOrDefault(m => m.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-
-    private static RgbMode? ActiveMode(RgbDevice device) => device.Modes.Count > 0
-        ? device.Modes[Math.Clamp(device.ActiveMode, 0, device.Modes.Count - 1)]
-        : null;
-
-    private static bool IsOffMode(RgbMode mode) =>
-        mode.Name.Equals("Off", StringComparison.OrdinalIgnoreCase)
-        || mode.Name.Equals("Disabled", StringComparison.OrdinalIgnoreCase)
-        || mode.Name.Equals("Désactivé", StringComparison.OrdinalIgnoreCase)
-        || mode.Name.Equals("Eteint", StringComparison.OrdinalIgnoreCase);
-
-    private static void SetModeColor(RgbMode mode, RgbColor color)
-    {
-        for (int i = 0; i < mode.Colors.Count; i++)
-            mode.Colors[i] = new RgbColor(color.R, color.G, color.B);
-    }
-
-    // Supprime l'état mémorisé avant extinction (la couleur actuelle le remplace).
+    // Supprime l'état mémorisé (la couleur actuelle le remplace).
     public static void DiscardSnapshot()
     {
         try
@@ -5742,372 +5683,144 @@ internal static class ArgbLighting
         }
     }
 
-    private static bool ApplyColor(OpenRgbClient client, RgbDevice device, RgbColor color)
+    private static int? TryReadBoardColor()
     {
-        if (IsAsrockPolychromeUsb(device))
-            return ApplyPolychromeColor(client, device, color);
-
-        RgbDevice fresh;
         try
         {
-            client.SetCustomMode(device.Index);
-            fresh = WaitDirectMode(client, device);
+            using var board = PolychromeUsbController.Open();
+            RgbColor? color = board.TryReadCurrentColor();
+            return color is null ? null : ToPacked(color);
         }
-        catch (OpenRgbException)
+        catch (Exception)
         {
-            fresh = device;
+            return null;
         }
-
-        RgbMode? active = ActiveMode(fresh);
-        if (active is null)
-            return false;
-
-        bool applied = false;
-        if (active.PerLed && fresh.Colors.Count > 0)
-        {
-            client.UpdateLeds(device.Index, Enumerable.Repeat(color, fresh.Colors.Count).ToArray());
-            applied = true;
-        }
-        else if (active.ModeSpecific && active.Colors.Count > 0)
-        {
-            SetModeColor(active, color);
-            client.UpdateMode(device.Index, active);
-            applied = true;
-        }
-
-        // Une extinction antérieure a pu mettre la luminosité à zéro.
-        if (active.HasBrightness && active.BrightnessMax > 0 && active.Brightness == 0)
-        {
-            active.Brightness = active.BrightnessMax;
-            client.UpdateMode(device.Index, active);
-            applied = true;
-        }
-
-        Program.WriteLog("ARGB : " + device.Name + " · mode " + active.Name
-            + " · " + fresh.Colors.Count + " LED · " + (applied ? "appliqué" : "non appliqué"));
-        return applied;
     }
 
-    // Sur l'ASRock Polychrome USB, il faut activer Static AVANT d'envoyer les
-    // couleurs. Surtout ne pas utiliser SetCustomMode : le Direct de ce contrôleur
-    // mélange les zones et donne des couleurs incorrectes même dans OpenRGB.
-    private static bool ApplyPolychromeColor(OpenRgbClient client, RgbDevice device, RgbColor color)
+    private static int SnapshotColor()
     {
-        RgbMode? staticMode = FindMode(device, "Static");
-        if (staticMode is null)
-            return false;
+        int? saved = Program.LoadArgbColor();
+        if (saved is not null)
+            return saved.Value;
+        int? current = TryReadBoardColor();
+        return current ?? 0xFFFFFF;
+    }
+
+    // Applique une couleur unie à la carte mère et au GPU.
+    private static string ApplyColorCore(RgbColor color)
+    {
+        int controlled = 0;
+        var names = new List<string>();
+        var errors = new List<string>();
 
         try
         {
-            SetModeColor(staticMode, color);
-            client.UpdateMode(device.Index, staticMode);
-            RgbDevice fresh = WaitForMode(client, device, "Static");
-            RgbMode? active = ActiveMode(fresh);
-            if (active is null || !active.Name.Equals("Static", StringComparison.OrdinalIgnoreCase))
-                return false;
-
-            // Couleur identique sur toutes les LED : en Static, OpenRGB utilise la
-            // première couleur de chaque zone et applique son propre RGSwap.
-            if (fresh.Colors.Count > 0)
-            {
-                var colors = new RgbColor[fresh.Colors.Count];
-                for (int i = 0; i < colors.Length; i++)
-                    colors[i] = new RgbColor(color.R, color.G, color.B);
-                client.UpdateLeds(device.Index, colors);
-            }
-            else if (active.Colors.Count == 0)
-            {
-                return false;
-            }
-
-            Program.WriteLog("ARGB : " + device.Name + " · mode Static · "
-                + fresh.Colors.Count + " LED · appliqué (RGSwap OpenRGB)");
-            return true;
+            using var board = PolychromeUsbController.Open();
+            board.SetSolidColor(color);
+            controlled++;
+            names.Add(BoardName);
+            Program.WriteLog("ARGB : " + BoardName + " · mode Static · " + board.Zones.Count + " zone(s) · appliqué");
         }
-        catch (OpenRgbException ex)
+        catch (Exception ex) when (ex is ArgbException or IOException or UnauthorizedAccessException)
         {
-            Program.WriteLog("ARGB : " + device.Name + " · mode Static · échec · " + ex.Message);
-            return false;
+            errors.Add("carte mère : " + ex.Message);
+            Program.WriteLog("ARGB : " + BoardName + " · échec · " + ex.Message);
         }
-    }
-
-    private static RgbDevice WaitForMode(OpenRgbClient client, RgbDevice device, string name)
-    {
-        RgbDevice fresh = device;
-        for (int attempt = 0; attempt < 10; attempt++)
-        {
-            Thread.Sleep(100);
-            fresh = client.GetDevice(device.Index);
-            RgbMode? active = ActiveMode(fresh);
-            if (active is not null && active.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
-                break;
-        }
-        return fresh;
-    }
-
-    // Attend que l'appareil soit réellement passé en mode « Direct » : sinon les
-    // couleurs sont écrites dans l'ancien mode et l'effet interne de la carte revient.
-    private static RgbDevice WaitDirectMode(OpenRgbClient client, RgbDevice device)
-    {
-        RgbDevice fresh = device;
-        for (int attempt = 0; attempt < 10; attempt++)
-        {
-            Thread.Sleep(100);
-            fresh = client.GetDevice(device.Index);
-            if (fresh.Modes.Count == 0)
-                break;
-            RgbMode active = fresh.Modes[Math.Clamp(fresh.ActiveMode, 0, fresh.Modes.Count - 1)];
-            if (active.PerLed
-                || active.Name.Equals("Direct", StringComparison.OrdinalIgnoreCase))
-                break;
-        }
-        return fresh;
-    }
-
-    // Laisse à OpenRGB le temps de détecter les appareils juste après son démarrage.
-    private static List<RgbDevice> WaitDevices(OpenRgbClient client)
-    {
-        List<RgbDevice> devices = client.GetDevices();
-        for (int attempt = 0; attempt < 10 && devices.Count == 0; attempt++)
-        {
-            Thread.Sleep(500);
-            devices = client.GetDevices();
-        }
-        return devices;
-    }
-
-    // Vrai si l'appareil est toujours dans l'état « éteint » posé par l'application
-    // (mode Off ou toutes les LED en noir). Sinon, quelqu'un a modifié l'éclairage.
-    internal static bool LooksOff(RgbDevice device)
-    {
-        RgbMode? active = ActiveMode(device);
-        if (active is not null && IsOffMode(active))
-            return true;
-        return device.Colors.Count > 0 && device.Colors.All(c => c.R == 0 && c.G == 0 && c.B == 0);
-    }
-
-    // Mémorise modes et couleurs de chaque appareil dans un fichier local.
-    private static void SaveSnapshot(List<RgbDevice> devices)
-    {
-        var snapshot = new ArgbSnapshot();
-        foreach (RgbDevice device in devices)
-        {
-            snapshot.Devices.Add(new ArgbDeviceState
-            {
-                Name = device.Name,
-                ActiveMode = device.ActiveMode,
-                Modes = device.Modes.Select(ArgbModeState.From).ToList(),
-                Colors = device.Colors.Select(ToPacked).ToList(),
-            });
-        }
-
-        string? folder = Path.GetDirectoryName(SnapshotPath);
-        if (folder is not null)
-            Directory.CreateDirectory(folder);
-        File.WriteAllText(SnapshotPath, JsonSerializer.Serialize(snapshot));
-    }
-
-    private static bool ApplyOff(OpenRgbClient client, RgbDevice device)
-    {
-        // L'extinction ASRock utilise son mode Off natif : aucun passage par Direct.
-        if (IsAsrockPolychromeUsb(device))
-        {
-            RgbMode? offMode = device.Modes.FirstOrDefault(IsOffMode);
-            if (offMode is not null)
-            {
-                client.UpdateMode(device.Index, offMode);
-                Program.WriteLog("ARGB : " + device.Name + " · mode " + offMode.Name + " · appliqué");
-                return true;
-            }
-            return ApplyPolychromeColor(client, device, RgbColor.Black);
-        }
-
-        // 1) Basculer en pilotage direct, puis envoyer du noir.
-        RgbDevice fresh;
-        try
-        {
-            client.SetCustomMode(device.Index);
-            Thread.Sleep(80);
-            fresh = client.GetDevice(device.Index);
-        }
-        catch (OpenRgbException)
-        {
-            fresh = device;
-        }
-
-        RgbMode? active = fresh.Modes.Count > 0
-            ? fresh.Modes[Math.Clamp(fresh.ActiveMode, 0, fresh.Modes.Count - 1)]
-            : null;
-
-        bool off = false;
-        if (active is not null)
-        {
-            if (active.PerLed && fresh.Colors.Count > 0)
-            {
-                client.UpdateLeds(device.Index, Enumerable.Repeat(RgbColor.Black, fresh.Colors.Count).ToArray());
-                off = true;
-            }
-            else if (active.ModeSpecific && active.Colors.Count > 0)
-            {
-                for (int i = 0; i < active.Colors.Count; i++)
-                    active.Colors[i] = RgbColor.Black;
-                client.UpdateMode(device.Index, active);
-                off = true;
-            }
-
-            if (active.HasBrightness)
-            {
-                active.Brightness = 0;
-                client.UpdateMode(device.Index, active);
-                off = true;
-            }
-        }
-
-        // 2) Appareil sans mode direct : chercher un mode « éteint ».
-        if (!off)
-        {
-            RgbMode? offMode = fresh.Modes.FirstOrDefault(m =>
-                m.Name.Equals("Off", StringComparison.OrdinalIgnoreCase)
-                || m.Name.Equals("Disabled", StringComparison.OrdinalIgnoreCase)
-                || m.Name.Equals("Désactivé", StringComparison.OrdinalIgnoreCase)
-                || m.Name.Equals("Eteint", StringComparison.OrdinalIgnoreCase));
-            if (offMode is not null)
-            {
-                client.UpdateMode(device.Index, offMode);
-                off = true;
-            }
-        }
-
-        return off;
-    }
-
-    // Restaure un instantané ASRock sans jamais réactiver son mode Direct non fiable.
-    // Un ancien instantané Direct est restauré en Static ; les effets natifs sont
-    // en revanche réactivés avec leur mode d'origine.
-    private static void RestorePolychrome(OpenRgbClient client, RgbDevice device, ArgbDeviceState state)
-    {
-        ArgbModeState? saved = state.Modes.FirstOrDefault(m => m.Index == state.ActiveMode);
-        if (saved is null)
-            return;
-
-        bool direct = saved.Name.Equals("Direct", StringComparison.OrdinalIgnoreCase);
-        bool perLed = direct || saved.Name.Equals("Static", StringComparison.OrdinalIgnoreCase);
-        RgbMode? target = direct ? FindMode(device, "Static") : saved.ToMode();
-        if (target is null)
-            return;
 
         try
         {
-            client.UpdateMode(device.Index, target);
-            if (!perLed || state.Colors.Count == 0)
-                return;
-
-            RgbDevice fresh = WaitForMode(client, device, target.Name);
-            RgbMode? active = ActiveMode(fresh);
-            if (active is not null && active.Name.Equals(target.Name, StringComparison.OrdinalIgnoreCase))
-                client.UpdateLeds(device.Index, state.Colors.Select(FromPacked).ToArray());
+            using var gpu = AsrockGpuController.Open();
+            gpu.ApplyColor(color);
+            controlled++;
+            names.Add(GpuName);
+            Program.WriteLog("ARGB : " + GpuName + " · mode Direct · " + gpu.Channels.Count + " canal(aux) · appliqué");
         }
-        catch (OpenRgbException ex)
+        catch (Exception ex) when (ex is ArgbException or IOException or UnauthorizedAccessException)
         {
-            Program.WriteLog("ARGB (restauration) : " + device.Name + " · " + ex.Message);
+            errors.Add("GPU : " + ex.Message);
+            Program.WriteLog("ARGB : " + GpuName + " · échec · " + ex.Message);
+        }
+
+        if (controlled == 0)
+        {
+            string detail = errors.Count > 0 ? " (" + string.Join(" ; ", errors) + ")" : "";
+            throw new ArgbException("Aucun appareil ARGB n'a pu être piloté" + detail + ".");
+        }
+
+        string suffix = names.Count > 0 ? " (" + string.Join(", ", names) + ")" : "";
+        return controlled + " appareil(s) sur 2" + suffix;
+    }
+
+    public static string TurnOff()
+    {
+        lock (Sync)
+        {
+            if (LoadSnapshotColor() is null)
+                SaveSnapshotColor(SnapshotColor());
+
+            int controlled = 0;
+            var names = new List<string>();
+            var errors = new List<string>();
+
+            try
+            {
+                using var board = PolychromeUsbController.Open();
+                board.TurnOff();
+                controlled++;
+                names.Add(BoardName);
+                Program.WriteLog("ARGB : " + BoardName + " · mode Off · appliqué");
+            }
+            catch (Exception ex) when (ex is ArgbException or IOException or UnauthorizedAccessException)
+            {
+                errors.Add("carte mère : " + ex.Message);
+                Program.WriteLog("ARGB : " + BoardName + " · extinction échouée · " + ex.Message);
+            }
+
+            try
+            {
+                using var gpu = AsrockGpuController.Open();
+                gpu.TurnOff();
+                controlled++;
+                names.Add(GpuName);
+                Program.WriteLog("ARGB : " + GpuName + " · mode Off · appliqué");
+            }
+            catch (Exception ex) when (ex is ArgbException or IOException or UnauthorizedAccessException)
+            {
+                errors.Add("GPU : " + ex.Message);
+                Program.WriteLog("ARGB : " + GpuName + " · extinction échouée · " + ex.Message);
+            }
+
+            if (controlled == 0)
+            {
+                string detail = errors.Count > 0 ? " (" + string.Join(" ; ", errors) + ")" : "";
+                throw new ArgbException("Aucun appareil ARGB n'a pu être éteint" + detail + ".");
+            }
+
+            string suffix = names.Count > 0 ? " (" + string.Join(", ", names) + ")" : "";
+            return controlled + " appareil(s) sur 2" + suffix;
+        }
+    }
+
+    public static string SetColor(Color color)
+    {
+        lock (Sync)
+        {
+            string result = ApplyColorCore(new RgbColor(color.R, color.G, color.B));
+            DiscardSnapshot();
+            return result;
         }
     }
 
     public static void TurnOn()
     {
-        EnsureRunning();
         lock (Sync)
-            TurnOnLocked();
-    }
-
-    private static void TurnOnLocked()
-    {
-        if (!File.Exists(SnapshotPath))
-            throw new OpenRgbException("Aucun état d'éclairage mémorisé : réglez-le dans OpenRGB.");
-
-        ArgbSnapshot snapshot;
-        try
         {
-            snapshot = JsonSerializer.Deserialize<ArgbSnapshot>(File.ReadAllText(SnapshotPath))
-                ?? throw new OpenRgbException("Instantané d'éclairage illisible.");
+            int packed = LoadSnapshotColor()
+                ?? throw new ArgbException("Aucun état d'éclairage mémorisé : choisissez une couleur.");
+            ApplyColorCore(FromPacked(packed));
+            DiscardSnapshot();
+            Program.SaveArgbOff(false);
         }
-        catch (JsonException)
-        {
-            throw new OpenRgbException("Instantané d'éclairage illisible.");
-        }
-
-        using var client = new OpenRgbClient();
-        List<RgbDevice> devices = WaitDevices(client);
-        int restored = 0;
-        int kept = 0;
-
-        foreach (ArgbDeviceState state in snapshot.Devices)
-        {
-            RgbDevice? device = devices.FirstOrDefault(d =>
-                string.Equals(d.Name, state.Name, StringComparison.OrdinalIgnoreCase));
-            if (device is null)
-                continue;
-
-            // Si l'éclairage a été modifié depuis l'extinction (OpenRGB, autre logiciel),
-            // on garde le réglage actuel au lieu de ramener l'ancien.
-            if (!LooksOff(device))
-            {
-                kept++;
-                continue;
-            }
-
-            if (IsAsrockPolychromeUsb(device))
-            {
-                RestorePolychrome(client, device, state);
-                restored++;
-                continue;
-            }
-
-            // Couleurs LED d'origine (pilotage direct).
-            if (state.Colors.Count > 0 && device.Modes.Any(m => m.PerLed))
-            {
-                try
-                {
-                    client.SetCustomMode(device.Index);
-                    Thread.Sleep(60);
-                    client.UpdateLeds(device.Index, state.Colors.Select(FromPacked).ToArray());
-                }
-                catch (OpenRgbException)
-                {
-                    // on tente quand même de rétablir le mode d'origine
-                }
-            }
-
-            // Mode d'origine (Static, Spectrum, etc.).
-            ArgbModeState? mode = state.Modes.FirstOrDefault(m => m.Index == state.ActiveMode);
-            if (mode is not null)
-            {
-                try
-                {
-                    client.UpdateMode(device.Index, mode.ToMode());
-                }
-                catch (OpenRgbException)
-                {
-                    // appareil absent ou mode refusé
-                }
-            }
-
-            restored++;
-        }
-
-        if (restored == 0 && kept == 0)
-            throw new OpenRgbException("Aucun appareil mémorisé n'est présent.");
-
-        Thread.Sleep(300);
-        try
-        {
-            File.Delete(SnapshotPath);
-        }
-        catch
-        {
-            // sans importance
-        }
-        Program.SaveArgbOff(false);
     }
 
     // Couleur du voyant : teinte choisie au repos, jaune en lecture, rouge en
@@ -6123,17 +5836,15 @@ internal static class ArgbLighting
         return FromPacked(idlePacked);
     }
 
-    // Voyant d'activité sur le « Top Side » du GPU. Seule cette zone est écrite,
-    // avec la commande OpenRGB dédiée, lorsque son état change.
+    // Voyant d'activité sur le « Top Side » du GPU. Seul le canal Top Side est
+    // écrit en mode Static ; les autres zones conservent leur couleur.
     internal sealed class DiskLight : IDisposable
     {
         private readonly DiskActivityMeter _meter = new();
         private readonly CancellationTokenSource _cancel = new();
         private readonly Thread _thread;
         private RgbColor _idleColor = null!;
-        private int _deviceIndex = -1;
-        private int _zoneIndex = -1;
-        private int _colorCount;
+        private AsrockGpuController? _gpu;
         private bool _restore;
 
         public event Action<string>? Error;
@@ -6147,35 +5858,15 @@ internal static class ArgbLighting
 
         private void Run()
         {
-            OpenRgbClient? client = null;
             try
             {
                 lock (Sync)
                 {
-                    client = new OpenRgbClient();
-                    List<RgbDevice> devices = WaitDevices(client);
-                    const string zoneName = "Top Side";
-                    RgbDevice? device = devices.FirstOrDefault(d =>
-                        d.Type == 2 && d.Vendor.Equals("ASRock", StringComparison.OrdinalIgnoreCase)
-                        && d.Zones.Any(z => z.Name.Equals(zoneName, StringComparison.OrdinalIgnoreCase)));
-                    if (device is null)
-                        throw new OpenRgbException("Aucun GPU ASRock avec une zone « Top Side » n'a été détecté.");
-
-                    client.SetCustomMode(device.Index);
-                    RgbDevice fresh = WaitDirectMode(client, device);
-                    _deviceIndex = fresh.Index;
-                    _zoneIndex = fresh.Zones.FindIndex(z =>
-                        z.Name.Equals(zoneName, StringComparison.OrdinalIgnoreCase));
-                    if (_zoneIndex < 0)
-                        throw new OpenRgbException("La zone « " + zoneName + " » est introuvable.");
-
-                    _colorCount = fresh.Zones[_zoneIndex].LedCount;
-                    int colorOffset = fresh.Zones.Take(_zoneIndex).Sum(z => z.LedCount);
-                    if (_colorCount <= 0 || colorOffset < 0 || colorOffset + _colorCount > fresh.Colors.Count)
-                        throw new OpenRgbException("Le mapping de la zone « " + zoneName + " » est invalide.");
-
-                    _idleColor = fresh.Colors[colorOffset];
-                    WriteColor(client, _idleColor);
+                    int packed = Program.LoadArgbColor()
+                        ?? throw new ArgbException("Choisissez d'abord une couleur ARGB pour le voyant disque.");
+                    _idleColor = FromPacked(packed);
+                    _gpu = AsrockGpuController.Open();
+                    _gpu.SetTopSide(_idleColor);
                 }
 
                 RgbColor visible = _idleColor;
@@ -6202,7 +5893,7 @@ internal static class ArgbLighting
                     if (packed != lastPacked)
                     {
                         lock (Sync)
-                            WriteColor(client, visible);
+                            _gpu!.SetTopSide(visible);
                         lastPacked = packed;
                     }
                     Thread.Sleep(50);
@@ -6218,28 +5909,21 @@ internal static class ArgbLighting
             }
             finally
             {
-                if (_restore && client is not null && _idleColor is not null)
+                if (_restore && _gpu is not null)
                 {
                     try
                     {
                         lock (Sync)
-                            WriteColor(client, _idleColor);
+                            _gpu.SetTopSide(_idleColor);
                     }
                     catch (Exception ex)
                     {
                         Program.WriteLog("Voyant disque (restauration) : " + ex.Message);
                     }
                 }
-                client?.Dispose();
+                _gpu?.Dispose();
                 _meter.Dispose();
             }
-        }
-
-        // Le verrou Sync est déjà tenu par l'appelant si nécessaire.
-        private void WriteColor(OpenRgbClient client, RgbColor color)
-        {
-            client.UpdateZoneLeds(_deviceIndex, _zoneIndex,
-                Enumerable.Repeat(color, _colorCount).ToArray());
         }
 
         public void Stop(bool restoreBaseColors)
@@ -7186,7 +6870,7 @@ internal sealed class TrayContext : ApplicationContext
         ("Blanc", Color.FromArgb(255, 255, 255)),
     };
 
-    // Ne plus réappliquer de couleur au démarrage : OpenRGB reprend la main.
+    // Ne plus réappliquer de couleur au démarrage : l'éclairage reste tel quel.
     internal void ClearArgbColor()
     {
         StopDiskLight(true);
@@ -7213,7 +6897,7 @@ internal sealed class TrayContext : ApplicationContext
             ApplyArgbColor(dialog.Color);
     }
 
-    // Au démarrage : applique le choix mémorisé, en laissant OpenRGB se lancer.
+    // Au démarrage : applique le choix mémorisé après le démarrage du matériel.
     private void ApplyArgbAtStartup()
     {
         ThreadPool.QueueUserWorkItem(_ =>
@@ -7264,29 +6948,6 @@ internal sealed class TrayContext : ApplicationContext
                 Thread.Sleep(15000);
             }
         });
-    }
-
-    internal void OpenOpenRgb()
-    {
-        string? executable = Program.FindOpenRgb();
-        if (executable is null)
-        {
-            ShowBalloon("OpenRGB est introuvable sur cet ordinateur.", ToolTipIcon.Warning);
-            return;
-        }
-
-        try
-        {
-            Process.Start(new ProcessStartInfo(executable)
-            {
-                UseShellExecute = true,
-                WorkingDirectory = Path.GetDirectoryName(executable) ?? Environment.CurrentDirectory,
-            });
-        }
-        catch (Exception ex)
-        {
-            ShowBalloon("Impossible d'ouvrir OpenRGB : " + ex.Message, ToolTipIcon.Warning);
-        }
     }
 
     private void Toggle()
@@ -8828,7 +8489,7 @@ internal sealed class ArgbForm : Form
 
         _noColor = new CheckBox
         {
-            Text = "Ne plus imposer de couleur (rendre la main à OpenRGB)",
+            Text = "Ne plus imposer de couleur au démarrage",
             Location = new Point(16, 128),
             AutoSize = true,
             ForeColor = Color.FromArgb(220, 220, 228),
@@ -8853,11 +8514,6 @@ internal sealed class ArgbForm : Form
         tip.SetToolTip(_diskLight, "Zone « Top Side » : couleur choisie au repos, jaune en lecture, rouge en écriture, violet pour les deux.");
         _diskLight.Click += (_, _) => _owner.SetDiskActivityEnabled(_diskLight.Checked);
         Controls.Add(_diskLight);
-
-        var openRgb = Ui.DialogButton("Ouvrir OpenRGB", DialogResult.None, new Size(120, 30));
-        openRgb.Location = new Point(16, 194);
-        openRgb.Click += (_, _) => _owner.OpenOpenRgb();
-        Controls.Add(openRgb);
 
         var close = Ui.DialogButton("Fermer", DialogResult.OK, new Size(90, 30));
         close.Location = new Point(314, 194);

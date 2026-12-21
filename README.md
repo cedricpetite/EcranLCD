@@ -83,11 +83,10 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 Tous les réglages sont réunis dans la fenêtre **Éclairage ARGB…** (clic droit sur l'icône) :
 
 - **Mode** : allumé, éteint, ou automatique (**AUTO** : extinction de 21 h à 7 h, rallumage le reste du temps).
-- **Couleur** : palette de neuf teintes pures (rouge, orange, ambre, vert, cyan, bleu, violet, rose, blanc) ou sélecteur complet, appliquée à tous les appareils. La dernière couleur choisie est réappliquée au démarrage et au rallumage (« Ne plus imposer de couleur » rend la main à OpenRGB).
-- **Voyant disque GPU** : sur les GPU ASRock avec une zone « Top Side », cette LED latérale garde **la couleur sélectionnée au repos**, devient **jaune en lecture**, **rouge en écriture** et **violette lorsque les deux activités ont lieu ensemble**. Tous les disques physiques sont surveillés et les autres zones conservent leur couleur grâce à la commande OpenRGB dédiée `UpdateZoneLEDs`. L'option est désactivée par défaut.
-- **Ouvrir OpenRGB** en un clic.
+- **Couleur** : palette de neuf teintes pures (rouge, orange, ambre, vert, cyan, bleu, violet, rose, blanc) ou sélecteur complet, appliquée à tous les appareils. La dernière couleur choisie est réappliquée au démarrage et au rallumage (« Ne plus imposer de couleur au démarrage » laisse l'éclairage en l'état).
+- **Voyant disque GPU** : sur les GPU ASRock avec un canal « Top Side », cette LED latérale garde **la couleur sélectionnée au repos**, devient **jaune en lecture**, **rouge en écriture** et **violette lorsque les deux activités ont lieu ensemble**. Tous les disques physiques sont surveillés ; seul le canal « Top Side » est réécrit, les autres zones conservent leur couleur. L'option est désactivée par défaut.
 
-L'état d'origine est sauvegardé avant extinction et restauré au rallumage, et l'éclairage est piloté via le serveur SDK d'OpenRGB (port 6742), démarré au besoin. **L'ASRock Polychrome USB utilise le mode Static** (activé avant l'envoi des couleurs) et son mode Off natif, car son mode Direct est non supporté et mélange les zones ; les autres appareils, dont la carte graphique ASRock, conservent le pilotage Direct. Les corrections de canaux éventuelles se règlent directement dans OpenRGB : EcranLCD n'applique plus de permutation rouge/vert.
+L'éclairage est piloté directement par l'application, sans logiciel tiers : **carte mère ASRock Polychrome USB** en HID brut (zones en mode Static, extinction par le mode Off natif, permutation rouge/vert propre au contrôleur) et **GPU ASRock** en I2C via la bibliothèque ADL du pilote AMD (mode Direct pour la couleur globale, Static pour le seul canal « Top Side »). La couleur active est mémorisée avant extinction pour être restaurée au rallumage.
 
 ### ⏰ Mise en veille
 
@@ -166,7 +165,7 @@ Modes de diagnostic :
 ```
 EcranLCD.exe --preview [image.jpg]   # enregistre une trame PNG sans ouvrir l'écran
 EcranLCD.exe --bench                 # mesure le coût du rendu et des relevés
-EcranLCD.exe --argb-dump             # liste les appareils vus par OpenRGB
+EcranLCD.exe --argb-dump             # liste les appareils ARGB natifs (carte mère et GPU)
 EcranLCD.exe --argb-color "#FF8800"  # applique une couleur à tous les appareils
 EcranLCD.exe --disk-light            # teste le voyant Top Side pendant 15 secondes
 ```
@@ -203,7 +202,7 @@ EcranLCD/
 - **Rendu** : GDI+ sur un bitmap 360 × 960, encodage JPEG, composition sur un thread dédié
 - **Écran** : port série 9600 8N1 (DTR actif) ; `F0 A5 5A 0F` (numéro de série), `AA BB 64 CC DD` (mode affichage), puis JPEG en continu
 - **Capteurs** : LibreHardwareMonitor (PawnIO) pour températures, horloges CPU et mémoire GPU ; `IOCTL_DISK_PERFORMANCE` pour les disques ; `GetSystemTimes` / `GlobalMemoryStatusEx` pour CPU et RAM ; `NtQuerySystemInformation` pour l'usage de chaque processeur logique
-- **Éclairage** : SDK réseau d'OpenRGB (TCP, port 6742)
+- **Éclairage** : HID brut pour l'ASRock Polychrome USB (carte mère) et I2C via ADL pour le GPU ASRock
 - **FPS** : PresentMon (ETW) lancé par une copie élevée de l'application, CSV transmis par canal nommé local
 - **Persistance** : registre utilisateur, aucun fichier de configuration
 
@@ -211,7 +210,7 @@ EcranLCD/
 
 ## Sécurité réseau
 
-L'application n'envoie rien sur Internet : sa seule connexion est locale, vers le serveur SDK d'OpenRGB (`127.0.0.1:6742`). Aucun socket n'est ouvert au repos.
+L'application n'envoie rien sur Internet et ne contacte aucun serveur local : l'éclairage ARGB est piloté directement par le matériel. Aucun socket n'est ouvert.
 
 Au démarrage, elle vérifie en plus que deux règles de pare-feu bloquant tout trafic entrant et sortant pour son exécutable existent (`EcranLCD - bloquer entrant` et `EcranLCD - bloquer sortant`, groupe `EcranLCD`), et les crée si besoin. La création demande l'élévation : Windows affiche une demande une seule fois par installation, puis la vérification est silencieuse.
 
@@ -221,7 +220,7 @@ Au démarrage, elle vérifie en plus que deux règles de pare-feu bloquant tout 
 
 - **L'écran reste noir** : vérifiez le câble USB de l'écran et qu'aucune autre application (ex. MARS GAMING) n'occupe le port série. Consultez `ecranlcd.log`.
 - **Pas de températures** : installez LibreHardwareMonitor / PawnIO ; sans droits administrateur, certaines lectures peuvent être indisponibles.
-- **RGB sans effet** : vérifiez qu'OpenRGB est installé et que son serveur SDK est actif (port 6742), puis relancez l'action.
+- **RGB sans effet** : vérifiez que la carte mère ASRock Polychrome USB (HID 26CE:01A2) et le GPU ASRock sont détectés (diagnostic : `EcranLCD.exe --argb-dump`), et que le pilote AMD (`atiadlxx.dll`) est installé.
 - **FPS absent** : le tableau « FPS du jeu » doit être coché dans « Tableaux affichés », le jeu doit être au premier plan en plein écran, et la demande d'élévation (UAC) doit être acceptée au premier lancement. Vérifiez que `PresentMon.exe` est présent à côté de l'exécutable.
 - **Démarrage automatique** : l'entrée est dans `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (valeur `EcranLCD`).
 
