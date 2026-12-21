@@ -133,7 +133,7 @@ public class CpuCoresTests
             Assert.Equal(Program.PanelKind.Clock, editor.Order[0]);
 
             editor.Reset();
-            Assert.Equal(Program.PanelKind.All & ~Program.PanelKind.Fps, editor.VisiblePanels);
+            Assert.Equal(Program.DefaultVisiblePanels, editor.VisiblePanels);
         }
         finally
         {

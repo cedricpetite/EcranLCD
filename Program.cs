@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO.Pipes;
 using System.IO.Ports;
 using System.Management;
+using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using Computer = LibreHardwareMonitor.Hardware.Computer;
@@ -412,6 +413,8 @@ internal static class Program
             using Bitmap baseFrame = ComposeBase(panel, drives);
 
             ThermalInfo.Sample(force: true);
+            NetworkAdvancedInfo.RefreshForDiagnostics();
+            AudioInfo.RefreshNow();
             using Bitmap frame = ComposeFrameBitmap(baseFrame, drives.Length, traffic, system,
                 cores, BuildSleepStatus(LoadSleepMinutes(), LoadSleepTarget(), LoadSleepWindow(), false));
             frame.Save(target, ImageFormat.Png);
@@ -775,6 +778,20 @@ internal static class Program
             DrawProcessPanel(g, PanelTopOf(g, driveCount, PanelKind.Processes));
         if (IsVisible(PanelKind.CpuCores))
             DrawCpuCoresPanel(g, cores, PanelTopOf(g, driveCount, PanelKind.CpuCores));
+        if (IsVisible(PanelKind.Fans))
+            DrawFansPanel(g, PanelTopOf(g, driveCount, PanelKind.Fans));
+        if (IsVisible(PanelKind.Power))
+            DrawPowerPanel(g, PanelTopOf(g, driveCount, PanelKind.Power));
+        if (IsVisible(PanelKind.GpuAdvanced))
+            DrawGpuAdvancedPanel(g, PanelTopOf(g, driveCount, PanelKind.GpuAdvanced));
+        if (IsVisible(PanelKind.Storage))
+            DrawStoragePanel(g, PanelTopOf(g, driveCount, PanelKind.Storage));
+        if (IsVisible(PanelKind.Memory))
+            DrawMemoryPanel(g, PanelTopOf(g, driveCount, PanelKind.Memory));
+        if (IsVisible(PanelKind.NetworkAdvanced))
+            DrawNetworkAdvancedPanel(g, PanelTopOf(g, driveCount, PanelKind.NetworkAdvanced));
+        if (IsVisible(PanelKind.Audio))
+            DrawAudioPanel(g, PanelTopOf(g, driveCount, PanelKind.Audio));
 
         // Alarme de surchauffe : toujours visible, même si le tableau est masqué.
         if (ThermalInfo.Overheat is { } overheat)
@@ -902,6 +919,13 @@ internal static class Program
     private const float SleepPanelHeight = 64f;
     private const float HardwarePanelHeight = 116f;
     private const float ProcessesPanelHeight = 104f;
+    private const float FansPanelHeight = 112f;
+    private const float PowerPanelHeight = 104f;
+    private const float GpuAdvancedPanelHeight = 132f;
+    private const float StoragePanelHeight = 100f;
+    private const float MemoryPanelHeight = 96f;
+    private const float NetworkAdvancedPanelHeight = 96f;
+    private const float AudioPanelHeight = 78f;
     internal const float DiskPadTop = 10f;
     internal const float DiskHeaderHeight = 20f;
     internal const float DiskRowHeight = 30f;
@@ -928,7 +952,15 @@ internal static class Program
         Performance = 256,
         Processes = 512,
         CpuCores = 1024,
-        All = Clock | Disks | Network | System | Temperature | Sleep | Hardware | Fps | Processes,
+        Fans = 2048,
+        Power = 4096,
+        GpuAdvanced = 8192,
+        Storage = 16384,
+        Memory = 32768,
+        NetworkAdvanced = 65536,
+        Audio = 131072,
+        All = Clock | Disks | Network | System | Temperature | Sleep | Hardware | Fps | Processes
+            | Fans | Power | GpuAdvanced | Storage | Memory | NetworkAdvanced | Audio,
     }
 
     [Flags]
@@ -946,11 +978,19 @@ internal static class Program
         Night,
     }
 
+    // Tableaux affichés au premier lancement : les nouveaux tableaux de capteurs
+    // restent décochés pour ne pas dépasser la hauteur de l'écran.
+    internal const PanelKind DefaultVisiblePanels =
+        PanelKind.Clock | PanelKind.Disks | PanelKind.Network | PanelKind.System
+        | PanelKind.Temperature | PanelKind.Sleep | PanelKind.Hardware | PanelKind.Processes;
+
     private static readonly PanelKind[] DefaultPanelOrder =
     {
         PanelKind.Performance, PanelKind.Clock, PanelKind.Disks, PanelKind.Network,
         PanelKind.Fps, PanelKind.System, PanelKind.Processes, PanelKind.Temperature,
-        PanelKind.Sleep, PanelKind.Hardware, PanelKind.CpuCores,
+        PanelKind.Sleep, PanelKind.Hardware, PanelKind.Fans, PanelKind.Power,
+        PanelKind.GpuAdvanced, PanelKind.Storage, PanelKind.Memory, PanelKind.NetworkAdvanced,
+        PanelKind.Audio, PanelKind.CpuCores,
     };
 
     private static PanelKind[] _panelOrder = DefaultPanelOrder;
@@ -972,7 +1012,7 @@ internal static class Program
         int RemainingSeconds, int TotalSeconds, SleepTarget Target);
 
     private static PanelAlignment _alignment = PanelAlignment.Top;
-    private static PanelKind _visiblePanels = PanelKind.All;
+    private static PanelKind _visiblePanels = DefaultVisiblePanels;
 
     internal static PanelAlignment Alignment
     {
@@ -1154,6 +1194,13 @@ internal static class Program
         PanelKind.Sleep => SleepPanelHeight,
         PanelKind.Hardware => HardwarePanelHeight,
         PanelKind.Processes => ProcessesPanelHeight,
+        PanelKind.Fans => FansPanelHeight,
+        PanelKind.Power => PowerPanelHeight,
+        PanelKind.GpuAdvanced => GpuAdvancedPanelHeight,
+        PanelKind.Storage => StoragePanelHeight,
+        PanelKind.Memory => MemoryPanelHeight,
+        PanelKind.NetworkAdvanced => NetworkAdvancedPanelHeight,
+        PanelKind.Audio => AudioPanelHeight,
         PanelKind.CpuCores => StackAvailableHeight,
         _ => 0f,
     };
@@ -1825,6 +1872,490 @@ internal static class Program
         }
     }
 
+
+    // Panneau « Ventilateurs » : CPU, pompe, boîtier et GPU (tr/min).
+    private static void DrawFansPanel(Graphics g, float top)
+    {
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, FansPanelHeight);
+        DrawPanelBackground(g, panel);
+
+        Font titleFont = Ui.Regular;
+        Font labelFont = Ui.Regular12;
+        Font valueFont = Ui.Value11_5;
+        SolidBrush headerBrush = Ui.Header;
+        SolidBrush emptyBrush = Ui.Empty;
+        SolidBrush trackBrush = Ui.Track;
+
+        var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+
+        g.DrawString("Ventilateurs", titleFont, headerBrush,
+            new RectangleF(20, top + 6, 150, 16), near);
+
+        IReadOnlyList<ThermalInfo.FanReading> fans = ThermalInfo.Fans;
+        double? Rpm(string label) =>
+            fans.Where(fan => fan.Label == label).Select(fan => (double?)fan.Rpm).FirstOrDefault();
+        double? caseRpm = fans.Where(fan => fan.Label.StartsWith("Boîtier", StringComparison.Ordinal))
+            .Select(fan => (double?)fan.Rpm).Max();
+
+        if (fans.Count == 0)
+        {
+            g.DrawString("Indisponible", labelFont, emptyBrush,
+                new RectangleF(20, top + 30, 160, 14), near);
+            return;
+        }
+
+        (string Label, double? Rpm)[] rows =
+        {
+            ("CPU", Rpm("CPU")), ("Pompe", Rpm("Pompe")),
+            ("Boîtier", caseRpm), ("GPU", Rpm("GPU")),
+        };
+
+        for (int i = 0; i < rows.Length; i++)
+        {
+            float y = top + 28 + i * 21;
+            g.DrawString(rows[i].Label, labelFont, headerBrush,
+                new RectangleF(20, y, 100, 14), near);
+
+            string text = rows[i].Rpm is double rpm
+                ? Math.Round(rpm).ToString("0", CultureInfo.InvariantCulture) + " tr/min"
+                : "—";
+            Color color = rows[i].Rpm is double value && value > 0
+                ? Theme.Current.Accent1
+                : Theme.Current.Header;
+            SolidBrush valueBrush = Ui.Mutable;
+            valueBrush.Color = color;
+            g.DrawString(text, valueFont, valueBrush,
+                new RectangleF(250, y, 94, 14), right);
+
+            const float barLeft = 130f;
+            const float barWidth = 130f;
+            float barY = y + 7f;
+            g.FillRectangle(trackBrush, barLeft, barY, barWidth, 3f);
+            if (rows[i].Rpm is double current && current > 0)
+            {
+                double ratio = Math.Clamp(current / 2500.0, 0.0, 1.0);
+                SolidBrush fill = Ui.MutableAlt;
+                fill.Color = color;
+                g.FillRectangle(fill, barLeft, barY, (float)(barWidth * ratio), 3f);
+            }
+        }
+    }
+
+    // Panneau « Alimentation » : puissances CPU/GPU, total estimé et tensions.
+    private static void DrawPowerPanel(Graphics g, float top)
+    {
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, PowerPanelHeight);
+        DrawPanelBackground(g, panel);
+
+        Font titleFont = Ui.Regular;
+        Font labelFont = Ui.Regular11;
+        Font valueFont = Ui.Value12_5;
+        Font smallFont = Ui.Scale;
+        SolidBrush headerBrush = Ui.Header;
+        SolidBrush emptyBrush = Ui.Empty;
+
+        var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+
+        g.DrawString("Alimentation", titleFont, headerBrush,
+            new RectangleF(20, top + 6, 150, 16), near);
+
+        if (ThermalInfo.CpuPowerWatts <= 0 && ThermalInfo.GpuPowerWatts <= 0)
+        {
+            g.DrawString("Indisponible", labelFont, emptyBrush,
+                new RectangleF(20, top + 30, 160, 14), near);
+            return;
+        }
+
+        float rowY = top + 28;
+        g.DrawString("CPU", labelFont, headerBrush, new RectangleF(20, rowY, 40, 14), near);
+        SolidBrush cpuBrush = Ui.Mutable;
+        cpuBrush.Color = Theme.Current.Cpu;
+        g.DrawString(FormatWatts(ThermalInfo.CpuPowerWatts), valueFont, cpuBrush,
+            new RectangleF(62, rowY, 100, 18), near);
+
+        g.DrawString("GPU", labelFont, headerBrush, new RectangleF(190, rowY, 40, 14), near);
+        SolidBrush gpuBrush = Ui.Mutable;
+        gpuBrush.Color = Theme.Current.Gpu;
+        g.DrawString(FormatWatts(ThermalInfo.GpuPowerWatts), valueFont, gpuBrush,
+            new RectangleF(232, rowY, 100, 18), near);
+
+        float totalY = top + 50;
+        g.DrawString("Total estimé", labelFont, headerBrush,
+            new RectangleF(20, totalY, 120, 14), near);
+        SolidBrush totalBrush = Ui.Mutable;
+        totalBrush.Color = Theme.Current.Accent2;
+        g.DrawString(FormatWatts(ThermalInfo.PowerEstimate(
+                ThermalInfo.CpuPowerWatts, ThermalInfo.GpuPowerWatts)), valueFont, totalBrush,
+            new RectangleF(140, totalY, 180, 18), right);
+
+        var parts = new List<string>();
+        if (ThermalInfo.CpuCoreVoltage > 0)
+            parts.Add("CPU " + FormatDecimal(ThermalInfo.CpuCoreVoltage, "0.00") + " V");
+        if (ThermalInfo.GpuCoreVoltage > 0)
+            parts.Add("GPU " + FormatDecimal(ThermalInfo.GpuCoreVoltage, "0.00") + " V");
+        if (ThermalInfo.Board3V3 is double v33)
+            parts.Add("+3,3 V " + FormatDecimal(v33, "0.00") + " V");
+        if (ThermalInfo.Board3VStandby is double vstby)
+            parts.Add("Veille " + FormatDecimal(vstby, "0.00") + " V");
+        if (ThermalInfo.Board5V is double v5)
+            parts.Add("+5 V " + FormatDecimal(v5, "0.00") + " V");
+        if (ThermalInfo.Board12V is double v12)
+            parts.Add("+12 V " + FormatDecimal(v12, "0.00") + " V");
+
+        g.DrawString(parts.Count > 0 ? string.Join(" · ", parts) : "Tensions indisponibles",
+            smallFont, Ui.ScaleBrush, new RectangleF(20, top + 76, 320, 14), near);
+    }
+
+    // Panneau « GPU avancé » : hotspot, mémoire, VRM, horloges, ventilateur et VRAM.
+    private static void DrawGpuAdvancedPanel(Graphics g, float top)
+    {
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, GpuAdvancedPanelHeight);
+        DrawPanelBackground(g, panel);
+
+        Font titleFont = Ui.Regular;
+        Font labelFont = Ui.Scale;
+        Font valueFont = Ui.Value12_5;
+        SolidBrush headerBrush = Ui.Header;
+        SolidBrush emptyBrush = Ui.Empty;
+        SolidBrush trackBrush = Ui.Track;
+
+        var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+
+        g.DrawString("GPU avancé", titleFont, headerBrush,
+            new RectangleF(20, top + 6, 150, 16), near);
+
+        if (ThermalInfo.GpuCoreClockMhz <= 0 && ThermalInfo.GpuHotSpotTemp <= 0)
+        {
+            g.DrawString("Indisponible", labelFont, emptyBrush,
+                new RectangleF(20, top + 30, 160, 14), near);
+            return;
+        }
+
+        void Temperature(string label, double value, float x)
+        {
+            g.DrawString(label, labelFont, headerBrush, new RectangleF(x, top + 24, 100, 12), near);
+            SolidBrush brush = Ui.Mutable;
+            brush.Color = value > 0 ? TemperatureColor(value) : Theme.Current.Header;
+            g.DrawString(value > 0
+                    ? Math.Round(value).ToString("0", CultureInfo.InvariantCulture) + " °C"
+                    : "—",
+                valueFont, brush, new RectangleF(x, top + 36, 100, 16), near);
+        }
+
+        Temperature("Coeur", ThermalInfo.GpuCoreTemp, 20);
+        Temperature("Hotspot", ThermalInfo.GpuHotSpotTemp, 130);
+        Temperature("Mémoire", ThermalInfo.GpuMemoryTemp, 240);
+
+        float row2 = top + 58;
+        g.DrawString("VRM", labelFont, headerBrush, new RectangleF(20, row2, 100, 12), near);
+        SolidBrush vrmBrush = Ui.Mutable;
+        vrmBrush.Color = ThermalInfo.GpuVrmTemp > 0 ? TemperatureColor(ThermalInfo.GpuVrmTemp) : Theme.Current.Header;
+        g.DrawString(ThermalInfo.GpuVrmTemp > 0
+                ? Math.Round(ThermalInfo.GpuVrmTemp).ToString("0", CultureInfo.InvariantCulture) + " °C"
+                : "—",
+            valueFont, vrmBrush, new RectangleF(20, row2 + 12, 100, 16), near);
+
+        g.DrawString("Ventilateur", labelFont, headerBrush, new RectangleF(130, row2, 100, 12), near);
+        g.DrawString(Math.Round(ThermalInfo.GpuFanRpm).ToString("0", CultureInfo.InvariantCulture) + " tr/min",
+            valueFont, Ui.Value, new RectangleF(130, row2 + 12, 110, 16), near);
+
+        g.DrawString("Charge", labelFont, headerBrush, new RectangleF(240, row2, 100, 12), near);
+        g.DrawString(FormatPercent(ThermalInfo.GpuLoadPercent),
+            valueFont, Ui.Gpu, new RectangleF(240, row2 + 12, 100, 16), near);
+
+        float row3 = top + 90;
+        g.DrawString("Coeur " + Math.Round(ThermalInfo.GpuCoreClockMhz).ToString("0", CultureInfo.InvariantCulture)
+                + " MHz", valueFont, Ui.Cpu, new RectangleF(20, row3, 160, 16), near);
+        g.DrawString("Mém. " + Math.Round(ThermalInfo.GpuMemoryClockMhz).ToString("0", CultureInfo.InvariantCulture)
+                + " MHz", valueFont, Ui.Ram, new RectangleF(190, row3, 150, 16), near);
+
+        double totalGb = ThermalInfo.GpuMemoryBytes / 1073741824.0;
+        double usedGb = ThermalInfo.GpuMemoryUsedBytes / 1073741824.0;
+        float vramY = top + 110;
+        g.DrawString("VRAM " + FormatDecimal(usedGb, "0.0") + " / " + FormatDecimal(totalGb, "0.0") + " Go",
+            labelFont, Ui.ScaleBrush, new RectangleF(20, vramY, 180, 12), near);
+        g.FillRectangle(trackBrush, 200f, vramY + 5f, 120f, 3f);
+        if (totalGb > 0)
+        {
+            double ratio = Math.Clamp(usedGb / totalGb, 0.0, 1.0);
+            SolidBrush fill = Ui.MutableAlt;
+            fill.Color = ratio > 0.9 ? Color.FromArgb(239, 68, 68) : Theme.Current.Gpu;
+            g.FillRectangle(fill, 200f, vramY + 5f, (float)(120 * ratio), 3f);
+        }
+    }
+
+    // Panneau « SSD » : température, usure, heures et erreurs SMART.
+    private static void DrawStoragePanel(Graphics g, float top)
+    {
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, StoragePanelHeight);
+        DrawPanelBackground(g, panel);
+
+        Font titleFont = Ui.Regular;
+        Font nameFont = Ui.Regular11;
+        Font valueFont = Ui.Value11_5;
+        SolidBrush headerBrush = Ui.Header;
+        SolidBrush emptyBrush = Ui.Empty;
+
+        var near = new StringFormat
+        {
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Center,
+            Trimming = StringTrimming.EllipsisCharacter,
+        };
+        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+
+        g.DrawString("SSD", titleFont, headerBrush, new RectangleF(20, top + 6, 60, 16), near);
+        g.DrawString("Temp", Ui.Small, Ui.ScaleBrush, new RectangleF(140, top + 7, 44, 14), right);
+        g.DrawString("Usure", Ui.Small, Ui.ScaleBrush, new RectangleF(190, top + 7, 48, 14), right);
+        g.DrawString("Heures", Ui.Small, Ui.ScaleBrush, new RectangleF(244, top + 7, 60, 14), right);
+        g.DrawString("Err", Ui.Small, Ui.ScaleBrush, new RectangleF(310, top + 7, 30, 14), right);
+
+        IReadOnlyList<ThermalInfo.StorageReading> storages = ThermalInfo.Storages;
+        if (storages.Count == 0)
+        {
+            g.DrawString("Indisponible", nameFont, emptyBrush,
+                new RectangleF(20, top + 30, 160, 14), near);
+            return;
+        }
+
+        if (storages.Count > 3)
+            g.DrawString("+" + (storages.Count - 3), Ui.Small, Ui.ScaleBrush,
+                new RectangleF(310, top + 7, 30, 14), right);
+
+        int count = Math.Min(3, storages.Count);
+        for (int i = 0; i < count; i++)
+        {
+            ThermalInfo.StorageReading disk = storages[i];
+            float y = top + 28 + i * 21;
+            g.DrawString(disk.Name, nameFont, Ui.Value, new RectangleF(20, y, 118, 16), near);
+
+            SolidBrush tempBrush = Ui.Mutable;
+            tempBrush.Color = disk.Temperature > 0 ? TemperatureColor(disk.Temperature) : Theme.Current.Header;
+            g.DrawString(disk.Temperature > 0
+                    ? Math.Round(disk.Temperature).ToString("0", CultureInfo.InvariantCulture) + " °C"
+                    : "—",
+                valueFont, tempBrush, new RectangleF(140, y, 44, 16), right);
+
+            SolidBrush wearBrush = Ui.Mutable;
+            wearBrush.Color = WearColor(disk.WearPercent);
+            g.DrawString(disk.WearPercent >= 0
+                    ? Math.Round(disk.WearPercent).ToString("0", CultureInfo.InvariantCulture) + " %"
+                    : "—",
+                valueFont, wearBrush, new RectangleF(190, y, 48, 16), right);
+
+            g.DrawString(disk.PowerOnHours >= 0
+                    ? Math.Round(disk.PowerOnHours).ToString("0", CultureInfo.InvariantCulture) + " h"
+                    : "—",
+                valueFont, Ui.Value, new RectangleF(244, y, 60, 16), right);
+
+            g.DrawString(disk.MediaErrors is double errors
+                    ? Math.Round(errors).ToString("0", CultureInfo.InvariantCulture)
+                    : "—",
+                valueFont, Ui.Value, new RectangleF(310, y, 30, 16), right);
+        }
+    }
+
+    private static Color WearColor(double wearPercent) => wearPercent switch
+    {
+        < 0 => Theme.Current.Header,
+        < 80 => Color.FromArgb(52, 211, 153),
+        < 90 => Color.FromArgb(251, 191, 36),
+        _ => Color.FromArgb(239, 68, 68),
+    };
+
+    // Panneau « Mémoire » : occupation, modules, vitesse et slots.
+    private static void DrawMemoryPanel(Graphics g, float top)
+    {
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, MemoryPanelHeight);
+        DrawPanelBackground(g, panel);
+
+        Font titleFont = Ui.Regular;
+        Font labelFont = Ui.Regular11;
+        Font smallFont = Ui.Scale;
+        SolidBrush headerBrush = Ui.Header;
+        SolidBrush emptyBrush = Ui.Empty;
+        SolidBrush trackBrush = Ui.Track;
+
+        var near = new StringFormat
+        {
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Center,
+            Trimming = StringTrimming.EllipsisCharacter,
+        };
+        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+
+        g.DrawString("Mémoire", titleFont, headerBrush, new RectangleF(20, top + 6, 100, 16), near);
+
+        (double UsedGb, double TotalGb, int Percent) usage = MemoryInfo.Usage();
+        if (usage.TotalGb <= 0)
+        {
+            g.DrawString("Indisponible", labelFont, emptyBrush,
+                new RectangleF(20, top + 28, 160, 14), near);
+            return;
+        }
+
+        g.DrawString(FormatDecimal(usage.UsedGb, "0.0") + " / " + FormatDecimal(usage.TotalGb, "0.0")
+                + " Go · " + usage.Percent + " %",
+            labelFont, Ui.Value, new RectangleF(20, top + 24, 260, 16), near);
+
+        IReadOnlyList<MemoryInfo.Module> modules = MemoryInfo.Modules;
+        int speed = modules.Count > 0 ? modules.Max(module => module.SpeedMt) : 0;
+        string type = modules.Count > 0 ? MemoryInfo.DdrTypeName(modules[0].SmbiosType) : "";
+        string slotsUsed = MemoryInfo.SlotCount > 0
+            ? " · " + modules.Count + "/" + MemoryInfo.SlotCount + " slots"
+            : "";
+        string summary = modules.Count > 0
+            ? modules.Count + " × " + Program.FormatSize(modules[0].CapacityBytes) + " " + type
+                + (speed > 0 ? "-" + speed : "") + slotsUsed
+            : "Modules non détectés";
+        g.DrawString(summary, smallFont, Ui.ScaleBrush, new RectangleF(20, top + 44, 320, 12), near);
+
+        const float barLeft = 20f;
+        const float barWidth = 300f;
+        float barY = top + 62f;
+        g.FillRectangle(trackBrush, barLeft, barY, barWidth, 4f);
+        SolidBrush fill = Ui.Mutable;
+        fill.Color = usage.Percent >= 90 ? Color.FromArgb(239, 68, 68)
+            : usage.Percent >= 75 ? Theme.Current.Accent2
+            : Theme.Current.Ram;
+        g.FillRectangle(fill, barLeft, barY, (float)(barWidth * Math.Clamp(usage.Percent / 100.0, 0, 1)), 4f);
+
+        string slots = modules.Count > 0
+            ? string.Join(" · ", modules
+                .GroupBy(module => ShortSlot(module.Slot))
+                .Select(group => group.Count() > 1
+                    ? group.Key + " × " + group.Count()
+                    : group.Key))
+            : "Modules non détectés";
+        g.DrawString(slots, smallFont, Ui.ScaleBrush, new RectangleF(20, top + 72, 250, 12), near);
+        g.DrawString("Timings n/d", smallFont, Ui.ScaleBrush, new RectangleF(250, top + 72, 90, 12), right);
+    }
+
+    private static string ShortSlot(string slot)
+    {
+        int index = slot.LastIndexOf('-');
+        return index >= 0 && index + 1 < slot.Length ? slot[(index + 1)..] : slot;
+    }
+
+    // Panneau « Réseau avancé » : interface, IP, passerelle, latence, gigue et pertes.
+    private static void DrawNetworkAdvancedPanel(Graphics g, float top)
+    {
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, NetworkAdvancedPanelHeight);
+        DrawPanelBackground(g, panel);
+
+        Font titleFont = Ui.Regular;
+        Font lineFont = Ui.Regular11;
+        Font valueFont = Ui.Value11_5;
+        SolidBrush headerBrush = Ui.Header;
+        SolidBrush emptyBrush = Ui.Empty;
+
+        var near = new StringFormat
+        {
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Center,
+            Trimming = StringTrimming.EllipsisCharacter,
+        };
+        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+
+        NetworkAdvancedInfo.Snapshot snapshot = NetworkAdvancedInfo.Current;
+        g.DrawString("Réseau avancé", titleFont, headerBrush,
+            new RectangleF(20, top + 6, 160, 16), near);
+        g.DrawString(snapshot.Kind, Ui.Small, Ui.ScaleBrush,
+            new RectangleF(250, top + 7, 90, 14), right);
+
+        if (!snapshot.Available || snapshot.Samples == 0)
+        {
+            g.DrawString(snapshot.Available ? snapshot.InterfaceName : "En attente de mesures…",
+                lineFont, emptyBrush, new RectangleF(20, top + 28, 300, 14), near);
+            return;
+        }
+
+        g.DrawString(snapshot.InterfaceName, lineFont, Ui.Value,
+            new RectangleF(20, top + 26, 185, 16), near);
+        g.DrawString(snapshot.LocalIp, valueFont, Ui.Accent2,
+            new RectangleF(210, top + 26, 130, 16), right);
+
+        string link = snapshot.Kind == "Wi-Fi"
+            ? (snapshot.Ssid.Length > 0 ? snapshot.Ssid : "SSID n/d")
+                + (snapshot.SignalPercent >= 0 ? " · " + snapshot.SignalPercent + " %" : "")
+            : snapshot.LinkMbps > 0 ? Math.Round(snapshot.LinkMbps).ToString("0", CultureInfo.InvariantCulture) + " Mb/s"
+            : "débit n/d";
+        g.DrawString("Passerelle " + (snapshot.Gateway.Length > 0 ? snapshot.Gateway : "n/d")
+                + " · " + link,
+            Ui.Scale, Ui.ScaleBrush, new RectangleF(20, top + 46, 320, 12), near);
+
+        Color latencyColor = snapshot.LossPercent > 0 ? Color.FromArgb(239, 68, 68)
+            : snapshot.LatencyMs <= 20 ? Color.FromArgb(52, 211, 153)
+            : snapshot.LatencyMs <= 60 ? Color.FromArgb(251, 191, 36)
+            : Color.FromArgb(239, 68, 68);
+        SolidBrush latencyBrush = Ui.Mutable;
+        latencyBrush.Color = latencyColor;
+        g.DrawString("Latence " + Math.Round(snapshot.LatencyMs).ToString("0", CultureInfo.InvariantCulture)
+                + " ms · Gigue " + Math.Round(snapshot.JitterMs).ToString("0", CultureInfo.InvariantCulture)
+                + " ms · Perte " + Math.Round(snapshot.LossPercent).ToString("0", CultureInfo.InvariantCulture) + " %",
+            valueFont, latencyBrush, new RectangleF(20, top + 66, 320, 16), near);
+    }
+
+    // Panneau « Audio » : périphérique de sortie par défaut, volume et sourdine.
+    private static void DrawAudioPanel(Graphics g, float top)
+    {
+        var panel = new RectangleF(PanelLeft, top, PanelWidthPx, AudioPanelHeight);
+        DrawPanelBackground(g, panel);
+
+        Font titleFont = Ui.Regular;
+        Font nameFont = Ui.Regular11;
+        Font valueFont = Ui.Value12_5;
+        SolidBrush headerBrush = Ui.Header;
+        SolidBrush emptyBrush = Ui.Empty;
+        SolidBrush trackBrush = Ui.Track;
+
+        var near = new StringFormat
+        {
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Center,
+            Trimming = StringTrimming.EllipsisCharacter,
+        };
+        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+
+        AudioInfo.Snapshot audio = AudioInfo.Current;
+        g.DrawString("Audio", titleFont, headerBrush, new RectangleF(20, top + 6, 80, 16), near);
+
+        if (!audio.Available)
+        {
+            g.DrawString("Indisponible", nameFont, emptyBrush,
+                new RectangleF(20, top + 26, 160, 14), near);
+            return;
+        }
+
+        g.DrawString(audio.DeviceName, nameFont, Ui.Value,
+            new RectangleF(20, top + 24, 260, 16), near);
+        SolidBrush volumeBrush = Ui.Mutable;
+        volumeBrush.Color = audio.Muted ? Color.FromArgb(239, 68, 68) : Theme.Current.Accent2;
+        g.DrawString(Math.Round(audio.VolumePercent).ToString("0", CultureInfo.InvariantCulture) + " %",
+            valueFont, volumeBrush, new RectangleF(280, top + 22, 60, 18), right);
+
+        const float barLeft = 20f;
+        const float barWidth = 300f;
+        float barY = top + 52f;
+        g.FillRectangle(trackBrush, barLeft, barY, barWidth, 4f);
+        SolidBrush fill = Ui.MutableAlt;
+        fill.Color = volumeBrush.Color;
+        g.FillRectangle(fill, barLeft, barY,
+            (float)(barWidth * Math.Clamp(audio.VolumePercent / 100.0, 0, 1)), 4f);
+
+        g.DrawString(audio.Muted ? "Muet" : "Sortie par défaut", Ui.Small,
+            audio.Muted ? volumeBrush : Ui.ScaleBrush, new RectangleF(20, top + 58, 200, 12), near);
+    }
+
+    private static string FormatWatts(double watts) =>
+        FormatDecimal(watts, "0.0") + " W";
+
+    private static string FormatDecimal(double value, string format) =>
+        value.ToString(format, CultureInfo.InvariantCulture).Replace('.', ',');
+
     // Panneau « Processus » : les trois applications les plus gourmandes en CPU.
     private static void DrawProcessPanel(Graphics g, float top)
     {
@@ -2329,7 +2860,7 @@ internal static class Program
     {
         using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
         if (key?.GetValue("VisiblePanels") is not string value)
-            return PanelKind.All & ~PanelKind.Fps; // le tableau FPS est masqué par défaut
+            return DefaultVisiblePanels; // le tableau FPS et les capteurs optionnels sont masqués par défaut
 
         PanelKind panels = PanelKind.None;
         foreach (string name in value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -3231,12 +3762,21 @@ internal static class FirewallBlock
     }
 }
 
-// Températures CPU / GPU / SSD lues via LibreHardwareMonitor (PawnIO).
+// Températures, ventilateurs, puissances, tensions, GPU avancé et santé des SSD
+// lus via LibreHardwareMonitor (PawnIO). Un seul relevé par seconde alimente
+// tous les tableaux de capteurs.
 internal static class ThermalInfo
 {
     internal readonly record struct Row(string Label, double Value);
 
+    internal readonly record struct FanReading(string Label, double Rpm);
+
+    internal sealed record StorageReading(string Name, double Temperature, double WearPercent,
+        double PowerOnHours, double? MediaErrors);
+
     private static readonly List<Row> _rows = new();
+    private static readonly List<FanReading> _fans = new();
+    private static readonly List<StorageReading> _storages = new();
     private static Computer? _computer;
     private static bool _failed;
     private static long _lastSample = -100_000;
@@ -3246,7 +3786,7 @@ internal static class ThermalInfo
     private static double _gpuTemp;
     private static double _ssdTemp;
 
-    // Toutes les températures sont relues une fois par seconde : les variations
+    // Toutes les valeurs sont relues une fois par seconde : les variations
     // peuvent être rapides. Le relevé du processeur coûte ~220 ms via PawnIO,
     // celui du GPU ~8 ms et celui des disques ~10 ms.
     private const long SampleIntervalMs = 1000;
@@ -3295,11 +3835,53 @@ internal static class ThermalInfo
 
     public static IReadOnlyList<Row> Rows => _rows;
 
+    public static IReadOnlyList<FanReading> Fans => _fans;
+
+    public static IReadOnlyList<StorageReading> Storages => _storages;
+
     // Vitesse actuelle moyenne des cœurs (MHz), mémoire totale du GPU (octets) et charge GPU (%).
     public static double CpuClockMhz { get; private set; }
     public static double GpuMemoryBytes { get; private set; }
     public static double GpuMemoryUsedBytes { get; private set; }
     public static double GpuLoadPercent { get; private set; }
+
+    // Puissances et tensions.
+    public static double CpuPowerWatts { get; private set; }
+    public static double GpuPowerWatts { get; private set; }
+    public static double CpuCoreVoltage { get; private set; }
+    public static double GpuCoreVoltage { get; private set; }
+    public static double? Board3V3 { get; private set; }
+    public static double? Board3VStandby { get; private set; }
+    public static double? Board5V { get; private set; }
+    public static double? Board12V { get; private set; }
+
+    // GPU avancé.
+    public static double GpuCoreTemp { get; private set; }
+    public static double GpuHotSpotTemp { get; private set; }
+    public static double GpuMemoryTemp { get; private set; }
+    public static double GpuVrmTemp { get; private set; }
+    public static double GpuCoreClockMhz { get; private set; }
+    public static double GpuMemoryClockMhz { get; private set; }
+    public static double GpuFanRpm { get; private set; }
+
+    // Estimation volontairement simple : CPU + GPU + 60 W pour la carte mère,
+    // la mémoire, les disques et les ventilateurs.
+    internal static double PowerEstimate(double cpu, double gpu) =>
+        cpu <= 0 && gpu <= 0 ? 0 : cpu + gpu + 60;
+
+    // Correspondance des canaux du SuperIO Nuvoton avec les en-têtes de la
+    // carte mère ASRock (CPU_FAN1, CPU_FAN2/WP, CHA_FAN1 à CHA_FAN5/WP).
+    internal static string FanLabel(int index) => index switch
+    {
+        1 => "CPU",
+        2 => "Pompe",
+        3 => "Boîtier 1",
+        4 => "Boîtier 2",
+        5 => "Boîtier 3",
+        6 => "Boîtier 4",
+        7 => "Boîtier 5",
+        _ => "Ventilateur " + index,
+    };
 
     // Relève les capteurs au plus toutes les secondes. Les valeurs précédentes
     // sont conservées entre deux relevés.
@@ -3308,6 +3890,8 @@ internal static class ThermalInfo
         if (!EnsureOpen())
         {
             _rows.Clear();
+            _fans.Clear();
+            _storages.Clear();
             return;
         }
 
@@ -3326,11 +3910,28 @@ internal static class ThermalInfo
             double gpuLoadCore = 0;
             bool gpuLoadCoreFound = false;
             double gpuLoadMax = 0;
+            double cpuPower = 0;
+            double gpuPower = 0;
+            double cpuVoltage = 0;
+            double gpuVoltage = 0;
+            double? board33 = null;
+            double? board3Standby = null;
+            double? board5 = null;
+            double? board12 = null;
+            double gpuHotSpot = 0;
+            double gpuMemoryTemp = 0;
+            double gpuVrmTemp = 0;
+            double gpuCoreClock = 0;
+            double gpuMemoryClock = 0;
+            double gpuFan = 0;
+            bool gpuFanFound = false;
+            var fans = new List<FanReading>();
+            var storages = new List<StorageReading>();
 
             foreach (IHardware hardware in _computer!.Hardware)
             {
                 HardwareType type = hardware.HardwareType;
-                if (type is not (HardwareType.Cpu or HardwareType.Storage
+                if (type is not (HardwareType.Cpu or HardwareType.Storage or HardwareType.Motherboard
                     or HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel))
                 {
                     continue;
@@ -3340,7 +3941,43 @@ internal static class ThermalInfo
                 foreach (IHardware sub in hardware.SubHardware)
                     sub.Update();
 
+                if (type == HardwareType.Motherboard)
+                {
+                    foreach (IHardware sub in hardware.SubHardware)
+                    {
+                        foreach (ISensor sensor in sub.Sensors)
+                        {
+                            if (sensor.Value is not float raw || float.IsNaN(raw))
+                                continue;
+                            if (sensor.SensorType == SensorType.Fan)
+                            {
+                                int index = ParseFanIndex(sensor.Name);
+                                if (index > 0)
+                                    fans.Add(new FanReading(FanLabel(index), raw));
+                            }
+                            else if (sensor.SensorType == SensorType.Voltage)
+                            {
+                                if (sensor.Name == "+3.3V")
+                                    board33 = raw;
+                                else if (sensor.Name == "+3V Standby")
+                                    board3Standby = raw;
+                                else if (sensor.Name == "+5V")
+                                    board5 = raw;
+                                else if (sensor.Name == "+12V")
+                                    board12 = raw;
+                            }
+                        }
+                    }
+                    continue;
+                }
+
                 var temperatures = new List<(string Name, double Value)>();
+                double storageTemp = 0;
+                double storageLife = -1;
+                double storageWear = -1;
+                double storageHours = -1;
+                double? storageErrors = null;
+
                 foreach (ISensor sensor in hardware.Sensors)
                 {
                     if (sensor.Value is not float raw || float.IsNaN(raw))
@@ -3358,6 +3995,17 @@ internal static class ThermalInfo
                         else if (sensor.SensorType == SensorType.Temperature)
                         {
                             temperatures.Add((sensor.Name, raw));
+                        }
+                        else if (sensor.SensorType == SensorType.Power)
+                        {
+                            if (sensor.Name == "CPU Package")
+                                cpuPower = raw;
+                            else if (cpuPower <= 0 && sensor.Name == "CPU Cores")
+                                cpuPower = raw;
+                        }
+                        else if (sensor.SensorType == SensorType.Voltage && sensor.Name == "CPU Core")
+                        {
+                            cpuVoltage = raw;
                         }
                     }
                     else if (type is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel)
@@ -3396,15 +4044,59 @@ internal static class ThermalInfo
                         {
                             temperatures.Add((sensor.Name, raw));
                         }
+                        else if (sensor.SensorType == SensorType.Power)
+                        {
+                            if (sensor.Name == "GPU Package" || sensor.Name == "GPU Board Power")
+                                gpuPower = Math.Max(gpuPower, raw);
+                        }
+                        else if (sensor.SensorType == SensorType.Voltage && sensor.Name == "GPU Core")
+                        {
+                            gpuVoltage = raw;
+                        }
+                        else if (sensor.SensorType == SensorType.Clock)
+                        {
+                            if (sensor.Name == "GPU Core")
+                                gpuCoreClock = raw;
+                            else if (sensor.Name == "GPU Memory")
+                                gpuMemoryClock = raw;
+                        }
+                        else if (sensor.SensorType == SensorType.Fan && sensor.Name == "GPU Fan")
+                        {
+                            gpuFan = raw;
+                            gpuFanFound = true;
+                        }
                     }
-                    else if (type == HardwareType.Storage && sensor.SensorType == SensorType.Temperature &&
-                             sensor.Name.StartsWith("Temperature", StringComparison.Ordinal))
+                    else if (type == HardwareType.Storage)
                     {
-                        temperatures.Add((sensor.Name, raw));
+                        if (sensor.SensorType == SensorType.Temperature &&
+                            sensor.Name.StartsWith("Temperature", StringComparison.Ordinal) &&
+                            !sensor.Name.Contains("Warning", StringComparison.OrdinalIgnoreCase) &&
+                            !sensor.Name.Contains("Critical", StringComparison.OrdinalIgnoreCase))
+                        {
+                            storageTemp = Math.Max(storageTemp, raw);
+                            temperatures.Add((sensor.Name, raw));
+                        }
+                        else if (sensor.SensorType == SensorType.Level)
+                        {
+                            if (sensor.Name == "Percentage Used")
+                                storageWear = raw;
+                            else if (sensor.Name == "Life")
+                                storageLife = raw;
+                        }
+                        else if (sensor.SensorType == SensorType.Factor && sensor.Name == "Power On Hours")
+                        {
+                            storageHours = raw;
+                        }
+                        else if (sensor.Name.Contains("Error", StringComparison.OrdinalIgnoreCase))
+                        {
+                            storageErrors = storageErrors is double current ? Math.Max(current, raw) : raw;
+                        }
                     }
                 }
 
                 temperatures.RemoveAll(entry => entry.Value <= 0 || entry.Value > 125);
+                temperatures.RemoveAll(entry => entry.Name.Contains("Distance", StringComparison.OrdinalIgnoreCase)
+                    || entry.Name.Contains("TjMax", StringComparison.OrdinalIgnoreCase));
 
                 switch (type)
                 {
@@ -3415,8 +4107,13 @@ internal static class ThermalInfo
                             _cpuTemp = cpuTemp;
                         break;
                     case HardwareType.Storage:
-                        if (temperatures.Count > 0)
-                            _ssdTemp = temperatures.Max(entry => entry.Value);
+                        if (storageTemp > 0)
+                            _ssdTemp = Math.Max(_ssdTemp, storageTemp);
+                        if (storageWear < 0 && storageLife >= 0)
+                            storageWear = 100 - storageLife;
+                        if (storageTemp > 0 || storageWear >= 0 || storageHours >= 0)
+                            storages.Add(new StorageReading(hardware.Name, storageTemp,
+                                storageWear, storageHours, storageErrors));
                         break;
                     default:
                         if (gpuMemoryFound || gpuMemory > 0)
@@ -3429,9 +4126,44 @@ internal static class ThermalInfo
                             GpuLoadPercent = gpuLoadMax;
                         if (Pick(temperatures, "GPU Core") is double gpuTemp)
                             _gpuTemp = gpuTemp;
+                        if (Pick(temperatures, "GPU Hot Spot", "GPU Hotspot") is double hotSpot)
+                            gpuHotSpot = hotSpot;
+                        if (Pick(temperatures, "GPU Memory", "GPU Memory Junction") is double memoryTemp)
+                            gpuMemoryTemp = memoryTemp;
+                        if (Pick(temperatures, "GPU VRM", "GPU VR SoC", "GPU VRM Temperature") is double vrmTemp)
+                            gpuVrmTemp = vrmTemp;
+                        if (gpuCoreClock > 0)
+                            GpuCoreClockMhz = gpuCoreClock;
+                        if (gpuMemoryClock > 0)
+                            GpuMemoryClockMhz = gpuMemoryClock;
+                        if (gpuFanFound)
+                            GpuFanRpm = gpuFan;
+                        if (gpuVoltage > 0)
+                            GpuCoreVoltage = gpuVoltage;
+                        if (gpuPower > 0)
+                            GpuPowerWatts = gpuPower;
+                        GpuHotSpotTemp = gpuHotSpot;
+                        GpuMemoryTemp = gpuMemoryTemp;
+                        GpuVrmTemp = gpuVrmTemp;
                         break;
                 }
             }
+
+            if (cpuPower > 0)
+                CpuPowerWatts = cpuPower;
+            if (cpuVoltage > 0)
+                CpuCoreVoltage = cpuVoltage;
+            Board3V3 = board33;
+            Board3VStandby = board3Standby;
+            Board5V = board5;
+            Board12V = board12;
+            if (gpuFanFound)
+                fans.Add(new FanReading("GPU", gpuFan));
+
+            _fans.Clear();
+            _fans.AddRange(fans.OrderBy(fan => FanOrder(fan.Label)));
+            _storages.Clear();
+            _storages.AddRange(storages);
 
             _rows.Clear();
             AddRow("CPU", _cpuTemp > 0 ? _cpuTemp : null);
@@ -3444,6 +4176,21 @@ internal static class ThermalInfo
             _rows.Clear();
         }
     }
+
+    private static int ParseFanIndex(string name)
+    {
+        int hash = name.IndexOf('#');
+        return hash >= 0 && int.TryParse(name[(hash + 1)..], NumberStyles.Integer,
+            CultureInfo.InvariantCulture, out int index) ? index : 0;
+    }
+
+    private static int FanOrder(string label) => label switch
+    {
+        "CPU" => 0,
+        "Pompe" => 1,
+        "GPU" => 8,
+        _ => 2,
+    };
 
     // Met à jour l'alarme de surchauffe : un composant reste au-dessus du seuil
     // pendant 5 s avant de déclencher le message (hystérésis de 2 °C).
@@ -3501,22 +4248,41 @@ internal static class ThermalInfo
         if (_failed)
             return false;
 
+        // La carte mère est nécessaire aux ventilateurs et aux tensions. Si le
+        // SuperIO n'est pas accessible, on continue sans elle (températures et GPU).
+        if (TryOpen(motherboard: true))
+            return true;
+        if (TryOpen(motherboard: false))
+            return true;
+        _failed = true;
+        return false;
+    }
+
+    private static bool TryOpen(bool motherboard)
+    {
+        var computer = new Computer
+        {
+            IsCpuEnabled = true,
+            IsGpuEnabled = true,
+            IsStorageEnabled = true,
+            IsMotherboardEnabled = motherboard,
+        };
         try
         {
-            var computer = new Computer
-            {
-                IsCpuEnabled = true,
-                IsGpuEnabled = true,
-                IsStorageEnabled = true,
-                IsMotherboardEnabled = false,
-            };
             computer.Open();
             _computer = computer;
             return true;
         }
         catch
         {
-            _failed = true;
+            try
+            {
+                computer.Close();
+            }
+            catch
+            {
+                // sans importance
+            }
             return false;
         }
     }
@@ -3549,6 +4315,617 @@ internal static class ThermalInfo
         _computer?.Close();
         _computer = null;
     }
+}
+
+// Modules mémoire et occupation courante (WMI Win32_PhysicalMemory).
+internal static class MemoryInfo
+{
+    internal sealed record Module(string Slot, long CapacityBytes, int SpeedMt, int SmbiosType,
+        string Manufacturer, string PartNumber);
+
+    private static readonly object Gate = new();
+    private static Module[]? _modules;
+    private static long _loadedAt;
+    private const long RefreshMs = 5 * 60 * 1000;
+
+    // Nombre total d'emplacements mémoire de la carte mère (0 = inconnu).
+    internal static int SlotCount { get; private set; }
+
+    internal static IReadOnlyList<Module> Modules
+    {
+        get
+        {
+            EnsureModules();
+            return _modules!;
+        }
+    }
+
+    private static void EnsureModules()
+    {
+        lock (Gate)
+        {
+            long now = Environment.TickCount64;
+            if (_modules is not null && now - _loadedAt < RefreshMs)
+                return;
+
+            var modules = new List<Module>();
+            try
+            {
+                using var searcher = new ManagementObjectSearcher(
+                    "SELECT Capacity, Speed, ConfiguredClockSpeed, Manufacturer, PartNumber, " +
+                    "DeviceLocator, BankLabel, SMBIOSMemoryType FROM Win32_PhysicalMemory");
+                foreach (ManagementObject item in searcher.Get())
+                {
+                    using (item)
+                    {
+                        long capacity = Long(item["Capacity"]);
+                        int speed = Int(item["ConfiguredClockSpeed"]);
+                        if (speed <= 0)
+                            speed = Int(item["Speed"]);
+                        string slot = Text(item["DeviceLocator"]);
+                        if (slot.Length == 0)
+                            slot = Text(item["BankLabel"]);
+                        modules.Add(new Module(slot, capacity, speed, Int(item["SMBIOSMemoryType"]),
+                            Text(item["Manufacturer"]), Text(item["PartNumber"])));
+                    }
+                }
+            }
+            catch
+            {
+                // WMI indisponible : le tableau affiche seulement l'occupation.
+            }
+
+            int slotCount = 0;
+            try
+            {
+                using var arraySearcher = new ManagementObjectSearcher(
+                    "SELECT MemoryDevices FROM Win32_PhysicalMemoryArray");
+                foreach (ManagementObject item in arraySearcher.Get())
+                {
+                    using (item)
+                        slotCount = Math.Max(slotCount, Int(item["MemoryDevices"]));
+                }
+            }
+            catch
+            {
+                // nombre d'emplacements inconnu
+            }
+
+            modules.Sort((left, right) => string.Compare(left.Slot, right.Slot, StringComparison.Ordinal));
+            _modules = modules.ToArray();
+            SlotCount = slotCount;
+            _loadedAt = now;
+        }
+    }
+
+    internal static (double UsedGb, double TotalGb, int Percent) Usage()
+    {
+        var status = new NativeMethods.MemoryStatusEx
+        {
+            Length = (uint)Marshal.SizeOf<NativeMethods.MemoryStatusEx>(),
+        };
+        if (!NativeMethods.GlobalMemoryStatusEx(ref status) || status.TotalPhys == 0)
+            return (0, 0, 0);
+
+        double total = status.TotalPhys / 1073741824.0;
+        double used = (status.TotalPhys - status.AvailPhys) / 1073741824.0;
+        return (used, total, (int)status.MemoryLoad);
+    }
+
+    internal static string DdrTypeName(int smbiosType) => smbiosType switch
+    {
+        0x18 => "DDR3",
+        0x1A => "DDR4",
+        0x1B => "LPDDR4",
+        0x1C => "LPDDR4X",
+        0x22 => "DDR5",
+        0x23 => "LPDDR5",
+        0x24 => "LPDDR5X",
+        _ => "RAM",
+    };
+
+    private static int Int(object? value) =>
+        value is null ? 0 : Convert.ToInt32(value, CultureInfo.InvariantCulture);
+
+    private static long Long(object? value) =>
+        value is null ? 0 : Convert.ToInt64(value, CultureInfo.InvariantCulture);
+
+    private static string Text(object? value) =>
+        value?.ToString()?.Trim() ?? "";
+}
+
+// Latence, gigue et pertes vers la passerelle locale (ICMP), sans trafic Internet.
+internal static class NetworkAdvancedInfo
+{
+    internal sealed record Snapshot(bool Available, string InterfaceName, string Kind,
+        string LocalIp, string Gateway, double LinkMbps, string Ssid, int SignalPercent,
+        double LatencyMs, double JitterMs, double LossPercent, int Samples);
+
+    private const int HistorySize = 30;
+    private const long PingIntervalMs = 1000;
+    private const long InfoIntervalMs = 5000;
+
+    private static readonly object Gate = new();
+    private static readonly Queue<double?> _history = new();
+    private static volatile Snapshot _current = new(false, "", "", "", "", 0, "", -1, 0, 0, 0, 0);
+
+    private static long _lastPing;
+    private static long _lastInfo;
+    private static int _pingBusy;
+    private static int _infoBusy;
+
+    private static string _interfaceName = "";
+    private static string _kind = "";
+    private static string _localIp = "";
+    private static string _gateway = "";
+    private static double _linkMbps;
+    private static string _ssid = "";
+    private static int _signal = -1;
+
+    internal static Snapshot Current => _current;
+
+    internal static void Sample()
+    {
+        long now = Environment.TickCount64;
+        if (now - _lastInfo >= InfoIntervalMs && Interlocked.Exchange(ref _infoBusy, 1) == 0)
+        {
+            _lastInfo = now;
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    RefreshInfo();
+                }
+                finally
+                {
+                    Volatile.Write(ref _infoBusy, 0);
+                }
+            });
+        }
+
+        if (now - _lastPing >= PingIntervalMs && Interlocked.Exchange(ref _pingBusy, 1) == 0)
+        {
+            _lastPing = now;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await PingGateway();
+                }
+                finally
+                {
+                    Volatile.Write(ref _pingBusy, 0);
+                }
+            });
+        }
+    }
+
+    // Mesure immédiate pour le diagnostic en ligne de commande.
+    internal static Snapshot RefreshForDiagnostics()
+    {
+        RefreshInfo();
+        try
+        {
+            PingGateway().GetAwaiter().GetResult();
+        }
+        catch
+        {
+            // sans importance
+        }
+        return _current;
+    }
+
+    private static void RefreshInfo()
+    {
+        try
+        {
+            var candidates = NetworkInterface.GetAllNetworkInterfaces()
+                .Where(net => net.OperationalStatus == OperationalStatus.Up
+                    && net.NetworkInterfaceType is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel))
+                .Select(net => (Net: net, Props: net.GetIPProperties()))
+                .Where(candidate => candidate.Props.UnicastAddresses.Any(address =>
+                    address.Address.AddressFamily == AddressFamily.InterNetwork
+                    && !IPAddress.IsLoopback(address.Address)))
+                .OrderByDescending(candidate => candidate.Props.GatewayAddresses.Any(gateway =>
+                    gateway.Address.AddressFamily == AddressFamily.InterNetwork))
+                .ThenByDescending(candidate => candidate.Net.NetworkInterfaceType == NetworkInterfaceType.Wireless80211)
+                .ToList();
+
+            if (candidates.Count == 0)
+            {
+                lock (Gate)
+                {
+                    _interfaceName = "";
+                    _kind = "";
+                    _localIp = "";
+                    _gateway = "";
+                    _linkMbps = 0;
+                    _ssid = "";
+                    _signal = -1;
+                }
+                Publish();
+                return;
+            }
+
+            (NetworkInterface net, IPInterfaceProperties props) = candidates[0];
+            string localIp = props.UnicastAddresses
+                .Where(address => address.Address.AddressFamily == AddressFamily.InterNetwork)
+                .Select(address => address.Address.ToString())
+                .FirstOrDefault(address => !address.StartsWith("169.254.", StringComparison.Ordinal)) ?? "";
+            string gateway = props.GatewayAddresses
+                .Where(address => address.Address.AddressFamily == AddressFamily.InterNetwork)
+                .Select(address => address.Address.ToString())
+                .FirstOrDefault() ?? "";
+            double link = 0;
+            try
+            {
+                link = net.Speed / 1_000_000.0;
+            }
+            catch
+            {
+                // débit inconnu
+            }
+
+            string kind = net.NetworkInterfaceType == NetworkInterfaceType.Wireless80211
+                ? "Wi-Fi"
+                : net.NetworkInterfaceType == NetworkInterfaceType.Ethernet ? "Ethernet"
+                : net.NetworkInterfaceType.ToString();
+            string ssid = "";
+            int signal = -1;
+            if (net.NetworkInterfaceType == NetworkInterfaceType.Wireless80211)
+                (ssid, signal) = ReadWifi();
+
+            lock (Gate)
+            {
+                _interfaceName = net.Name;
+                _kind = kind;
+                _localIp = localIp;
+                _gateway = gateway;
+                _linkMbps = link;
+                _ssid = ssid;
+                _signal = signal;
+            }
+        }
+        catch
+        {
+            // interface indisponible : le tableau reste en attente
+        }
+        Publish();
+    }
+
+    private static (string Ssid, int Signal) ReadWifi()
+    {
+        try
+        {
+            var start = new ProcessStartInfo("netsh", "wlan show interfaces")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8,
+            };
+            using Process? process = Process.Start(start);
+            if (process is null)
+                return ("", -1);
+            string output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit(1500);
+
+            string ssid = "";
+            int signal = -1;
+            foreach (string line in output.Split('\n'))
+            {
+                string text = line.Trim();
+                if (text.StartsWith("SSID", StringComparison.OrdinalIgnoreCase)
+                    && !text.StartsWith("BSSID", StringComparison.OrdinalIgnoreCase))
+                {
+                    int colon = text.IndexOf(':');
+                    if (colon >= 0)
+                        ssid = text[(colon + 1)..].Trim();
+                }
+                else if (text.StartsWith("Signal", StringComparison.OrdinalIgnoreCase))
+                {
+                    int percent = text.IndexOf('%');
+                    if (percent > 0)
+                    {
+                        string digits = text[..percent].Trim().Split(' ').Last();
+                        if (int.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value))
+                            signal = Math.Clamp(value, 0, 100);
+                    }
+                }
+            }
+            return (ssid, signal);
+        }
+        catch
+        {
+            return ("", -1);
+        }
+    }
+
+    private static async Task PingGateway()
+    {
+        string gateway;
+        lock (Gate)
+            gateway = _gateway;
+        if (gateway.Length == 0)
+            return;
+
+        double? sample;
+        try
+        {
+            using var ping = new Ping();
+            PingReply reply = await ping.SendPingAsync(gateway, 500);
+            sample = reply.Status == IPStatus.Success ? reply.RoundtripTime : null;
+        }
+        catch
+        {
+            sample = null;
+        }
+
+        lock (Gate)
+        {
+            _history.Enqueue(sample);
+            while (_history.Count > HistorySize)
+                _history.Dequeue();
+        }
+        Publish();
+    }
+
+    private static void Publish()
+    {
+        double?[] samples;
+        Snapshot snapshot;
+        lock (Gate)
+        {
+            samples = _history.ToArray();
+            (double latency, double jitter, double loss) = ComputeStats(samples);
+            snapshot = new Snapshot(true, _interfaceName, _kind, _localIp, _gateway, _linkMbps,
+                _ssid, _signal, latency, jitter, loss, samples.Length);
+        }
+        _current = snapshot;
+    }
+
+    // Latence moyenne des cinq dernières réponses, gigue moyenne entre mesures
+    // consécutives et pourcentage de paquets sans réponse.
+    internal static (double Latency, double Jitter, double Loss) ComputeStats(
+        IReadOnlyList<double?> samples)
+    {
+        if (samples.Count == 0)
+            return (0, 0, 0);
+
+        var valid = new List<double>();
+        int lost = 0;
+        foreach (double? sample in samples)
+        {
+            if (sample is double value)
+                valid.Add(value);
+            else
+                lost++;
+        }
+
+        double loss = lost * 100.0 / samples.Count;
+        if (valid.Count == 0)
+            return (0, 0, loss);
+
+        double latency = valid.Skip(Math.Max(0, valid.Count - 5)).Average();
+        double jitter = 0;
+        int pairs = 0;
+        for (int i = 1; i < valid.Count; i++)
+        {
+            jitter += Math.Abs(valid[i] - valid[i - 1]);
+            pairs++;
+        }
+        if (pairs > 0)
+            jitter /= pairs;
+
+        return (latency, jitter, loss);
+    }
+}
+
+// Périphérique audio de sortie par défaut, volume et sourdine (Core Audio).
+internal static class AudioInfo
+{
+    internal sealed record Snapshot(bool Available, string DeviceName,
+        double VolumePercent, bool Muted);
+
+    private static volatile Snapshot _current = new(false, "", 0, false);
+    private static long _lastSample;
+    private static int _busy;
+
+    internal static Snapshot Current => _current;
+
+    internal static void Sample()
+    {
+        long now = Environment.TickCount64;
+        if (now - _lastSample < 1000 || Interlocked.Exchange(ref _busy, 1) != 0)
+            return;
+        _lastSample = now;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                _current = ReadNow();
+            }
+            catch
+            {
+                _current = new Snapshot(false, "", 0, false);
+            }
+            finally
+            {
+                Volatile.Write(ref _busy, 0);
+            }
+        });
+    }
+
+    // Relevé synchrone pour l'aperçu hors écran et le diagnostic.
+    internal static void RefreshNow()
+    {
+        try
+        {
+            _current = ReadNow();
+        }
+        catch
+        {
+            _current = new Snapshot(false, "", 0, false);
+        }
+    }
+
+    internal static Snapshot ReadNow()
+    {
+        object? enumeratorObject = null;
+        IMMDevice? device = null;
+        IPropertyStore? store = null;
+        object? volumeObject = null;
+        try
+        {
+            var enumerator = (IMMDeviceEnumerator)new MmDeviceEnumeratorComObject();
+            enumeratorObject = enumerator;
+            if (enumerator.GetDefaultAudioEndpoint(EDataFlow.Render, ERole.Multimedia, out device) != 0
+                || device is null)
+            {
+                return new Snapshot(false, "", 0, false);
+            }
+
+            string name = "";
+            if (device.OpenPropertyStore(0, out store) == 0 && store is not null)
+            {
+                var key = new PropertyKey
+                {
+                    FormatId = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"),
+                    PropertyId = 14,
+                };
+                if (store.GetValue(ref key, out PropVariant value) == 0)
+                {
+                    try
+                    {
+                        if (value.Vt == 31)
+                            name = Marshal.PtrToStringUni(value.PointerValue) ?? "";
+                    }
+                    finally
+                    {
+                        PropVariantClear(ref value);
+                    }
+                }
+            }
+
+            Guid iid = typeof(IAudioEndpointVolume).GUID;
+            if (device.Activate(ref iid, 0, IntPtr.Zero, out volumeObject) == 0
+                && volumeObject is IAudioEndpointVolume volume)
+            {
+                volume.GetMasterVolumeLevelScalar(out float level);
+                volume.GetMute(out bool muted);
+                return new Snapshot(true, name.Length > 0 ? name : "Sortie audio",
+                    Math.Clamp(level * 100.0, 0, 100), muted);
+            }
+
+            return new Snapshot(false, "", 0, false);
+        }
+        finally
+        {
+            Release(volumeObject);
+            Release(store);
+            Release(device);
+            Release(enumeratorObject);
+        }
+    }
+
+    private static void Release(object? value)
+    {
+        if (value is not null && Marshal.IsComObject(value))
+            Marshal.ReleaseComObject(value);
+    }
+
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+    private class MmDeviceEnumeratorComObject
+    {
+    }
+
+    private enum EDataFlow
+    {
+        Render = 0,
+        Capture = 1,
+        All = 2,
+    }
+
+    private enum ERole
+    {
+        Console = 0,
+        Multimedia = 1,
+        Communications = 2,
+    }
+
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),
+     InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IMMDeviceEnumerator
+    {
+        int EnumAudioEndpoints(EDataFlow dataFlow, int stateMask, out IntPtr devices);
+        int GetDefaultAudioEndpoint(EDataFlow dataFlow, ERole role, out IMMDevice endpoint);
+        int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice device);
+        int RegisterEndpointNotificationCallback(IntPtr client);
+        int UnregisterEndpointNotificationCallback(IntPtr client);
+    }
+
+    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"),
+     InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IMMDevice
+    {
+        int Activate(ref Guid iid, int clsCtx, IntPtr activationParams,
+            [MarshalAs(UnmanagedType.IUnknown)] out object instance);
+        int OpenPropertyStore(int access, out IPropertyStore properties);
+        int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
+        int GetState(out int state);
+    }
+
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"),
+     InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPropertyStore
+    {
+        int GetCount(out int count);
+        int GetAt(int index, out PropertyKey key);
+        int GetValue(ref PropertyKey key, out PropVariant value);
+        int SetValue(ref PropertyKey key, ref PropVariant value);
+        int Commit();
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PropertyKey
+    {
+        public Guid FormatId;
+        public int PropertyId;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    private struct PropVariant
+    {
+        [FieldOffset(0)] public ushort Vt;
+        [FieldOffset(8)] public IntPtr PointerValue;
+    }
+
+    [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"),
+     InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioEndpointVolume
+    {
+        int RegisterControlChangeNotify(IntPtr notify);
+        int UnregisterControlChangeNotify(IntPtr notify);
+        int GetChannelCount(out uint count);
+        int SetMasterVolumeLevel(float levelDb, ref Guid eventContext);
+        int SetMasterVolumeLevelScalar(float level, ref Guid eventContext);
+        int GetMasterVolumeLevel(out float levelDb);
+        int GetMasterVolumeLevelScalar(out float level);
+        int SetChannelVolumeLevel(uint channel, float levelDb, ref Guid eventContext);
+        int SetChannelVolumeLevelScalar(uint channel, float level, ref Guid eventContext);
+        int GetChannelVolumeLevel(uint channel, out float levelDb);
+        int GetChannelVolumeLevelScalar(uint channel, out float level);
+        int SetMute([MarshalAs(UnmanagedType.Bool)] bool muted, ref Guid eventContext);
+        int GetMute([MarshalAs(UnmanagedType.Bool)] out bool muted);
+        int GetVolumeStepInfo(out uint step, out uint stepCount);
+        int VolumeStepUp(ref Guid eventContext);
+        int VolumeStepDown(ref Guid eventContext);
+        int QueryHardwareSupport(out uint hardwareSupport);
+        int GetVolumeRange(out float minDb, out float maxDb, out float incrementDb);
+    }
+
+    [DllImport("ole32.dll")]
+    private static extern int PropVariantClear(ref PropVariant value);
 }
 
 // Informations matérielles statiques : Windows, CPU, GPU et mémoire.
@@ -4709,6 +6086,8 @@ internal sealed class Renderer : IDisposable
         ThermalInfo.Sample(force: true);
         _system.Sample();
         _cores.Sample();
+        NetworkAdvancedInfo.Sample();
+        AudioInfo.Sample();
         _drives = Program.ReadDrives();
         RebuildBase();
         return RenderFrame();
@@ -4780,6 +6159,8 @@ internal sealed class Renderer : IDisposable
             _system.Sample();
             _cores.Sample();
             FpsSampler.CurveTick();
+            NetworkAdvancedInfo.Sample();
+            AudioInfo.Sample();
         }
 
         // Le rythme de la boucle peut être plus rapide que la fréquence
@@ -6991,14 +8372,18 @@ internal sealed class TrayContext : ApplicationContext
     private static readonly string[] PanelLabels =
     {
         "Horloge", "Disques", "Réseau", "Système", "Processus", "Températures", "Mise en veille",
-        "Matériel", "Processeurs logiques",
+        "Matériel", "Ventilateurs", "Alimentation", "GPU avancé", "SSD", "Mémoire",
+        "Réseau avancé", "Audio", "Processeurs logiques",
     };
 
     private static readonly Program.PanelKind[] PanelKinds =
     {
         Program.PanelKind.Clock, Program.PanelKind.Disks, Program.PanelKind.Network,
         Program.PanelKind.System, Program.PanelKind.Processes, Program.PanelKind.Temperature,
-        Program.PanelKind.Sleep, Program.PanelKind.Hardware, Program.PanelKind.CpuCores,
+        Program.PanelKind.Sleep, Program.PanelKind.Hardware, Program.PanelKind.Fans,
+        Program.PanelKind.Power, Program.PanelKind.GpuAdvanced, Program.PanelKind.Storage,
+        Program.PanelKind.Memory, Program.PanelKind.NetworkAdvanced, Program.PanelKind.Audio,
+        Program.PanelKind.CpuCores,
     };
 
     // Ouvre la fenêtre de disposition : ordre, tableaux affichés, alignement et fréquence.
@@ -7937,8 +9322,9 @@ internal sealed class LayoutEditor : Control
         _enabled.Clear();
         foreach (Program.PanelKind kind in _order)
         {
-            // Le tableau plein écran des processeurs logiques reste décoché par défaut.
-            if (kind != Program.PanelKind.CpuCores)
+            // Les tableaux optionnels (FPS, processeurs logiques et capteurs avancés)
+            // restent décochés par défaut pour ne pas dépasser la hauteur de l'écran.
+            if ((Program.DefaultVisiblePanels & kind) != 0)
                 _enabled.Add(kind);
         }
         _autoHeight.Clear();
@@ -8212,6 +9598,13 @@ internal sealed class LayoutEditor : Control
         Program.PanelKind.Sleep => "Mise en veille",
         Program.PanelKind.Hardware => "Matériel",
         Program.PanelKind.Processes => "Processus",
+        Program.PanelKind.Fans => "Ventilateurs",
+        Program.PanelKind.Power => "Alimentation",
+        Program.PanelKind.GpuAdvanced => "GPU avancé",
+        Program.PanelKind.Storage => "SSD",
+        Program.PanelKind.Memory => "Mémoire",
+        Program.PanelKind.NetworkAdvanced => "Réseau avancé",
+        Program.PanelKind.Audio => "Audio",
         Program.PanelKind.CpuCores => "Processeurs logiques",
         _ => kind.ToString(),
     };

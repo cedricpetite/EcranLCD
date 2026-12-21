@@ -1,6 +1,6 @@
 # EcranLCD
 
-> **Pilotez l'écran LCD de votre boîtier PC.** Une image en continu sur l'écran 360 × 960 du boîtier, des tableaux superposés (horloge, disques, réseau, FPS du jeu, système, températures, veille, matériel, processeurs logiques), une alarme de surchauffe et le pilotage de l'éclairage ARGB - le tout depuis la zone de notification.
+> **Pilotez l'écran LCD de votre boîtier PC.** Une image en continu sur l'écran 360 × 960 du boîtier, des tableaux superposés (horloge, disques, réseau, FPS du jeu, système, températures, veille, matériel, ventilateurs, alimentation, GPU avancé, SSD, mémoire, réseau avancé, audio, processeurs logiques), une alarme de surchauffe et le pilotage de l'éclairage ARGB - le tout depuis la zone de notification.
 
 [![plateforme](https://img.shields.io/badge/plateforme-Windows%2010%2F11-blue)](https://img.shields.io/badge/plateforme-Windows%2010%2F11-blue)
 [![langage](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)
@@ -34,7 +34,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Fréquence réglable** : 0,25 s, 0,5 s ou 1 s.
 - **Cadence accélérée en jeu** : pendant une partie, l'écran est rafraîchi toutes les 100 ms pour des graphiques fluides, puis la fréquence choisie est rétablie.
 - **Alignement des tableaux** en haut ou en bas de l'écran.
-- **Tableaux activables individuellement** : chacun peut être masqué sans toucher aux autres. Le tableau **Processeurs logiques** est exclusif : le sélectionner décoche tous les autres tableaux et remplit toute la hauteur de l'écran ; cocher un autre tableau le décoche automatiquement.
+- **Tableaux activables individuellement** : chacun peut être masqué sans toucher aux autres. Les sept tableaux de capteurs avancés (Ventilateurs, Alimentation, GPU avancé, SSD, Mémoire, Réseau avancé, Audio) sont décochés par défaut pour ne pas dépasser la hauteur de l'écran ; ils s'activent dans la fenêtre de disposition. Le tableau **Processeurs logiques** est exclusif : le sélectionner décoche tous les autres tableaux et remplit toute la hauteur de l'écran ; cocher un autre tableau le décoche automatiquement.
 - **Remplissage automatique réglable** : si la pile n'occupe pas toute la hauteur, les tableaux à graphique (Réseau, FPS, Système) s'étirent pour occuper 100 % de l'écran ; dans la fenêtre de disposition, une case **Auto** à côté de Réseau et de Système permet de désactiver cet étirement pour chacun (le tableau garde alors sa taille naturelle). L'horloge se réduit au contraire si tout ne tient pas.
 - **Disposition visuelle** : une fenêtre réunit la liste de tous les tableaux (cases à cocher, plus une case « Auto » pour Réseau et Système, et le tableau exclusif « Processeurs logiques »), les actions « Choisir une image… » et « Recharger l'image », un aperçu de l'écran LCD à l'échelle - qui ne montre que les tableaux cochés, déplaçables par glisser -, un aperçu en direct de la trame réellement affichée avec la disposition en cours d'édition, l'alignement des tableaux, la fréquence de rafraîchissement et une liste déroulante « Processeurs logiques » pour choisir entre 1 colonne × 20 lignes et 2 colonnes × 10 lignes. La validation est refusée si la pile dépasse l'écran.
 - **Horloge élastique** : elle se réduit automatiquement (police comprise) pour que tous les autres tableaux visibles tiennent entièrement dans l'écran.
@@ -49,6 +49,15 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Système** : quatre courbes (CPU, RAM, disque, GPU), les valeurs courantes et le débit disque en lecture/écriture.
 - **Processus** : les trois applications les plus gourmandes en CPU, avec leur consommation CPU et leur mémoire.
 - **Températures** : CPU, GPU et SSD avec jauges colorées.
+- **Ventilateurs** : régime en tr/min du ventilateur CPU, de la pompe, du boîtier (régime maximal des ventilateurs de châssis) et du GPU, avec jauges et couleurs.
+- **Alimentation** : puissances CPU et GPU, consommation totale estimée (CPU + GPU + 60 W pour le reste), tensions CPU, GPU, +3,3 V, +5 V, +12 V et +3 V veille lorsqu'elles sont disponibles.
+- **GPU avancé** : températures cœur, hotspot, mémoire et VRM, ventilateur, charge, fréquences cœur et mémoire, et occupation de la VRAM.
+- **SSD** : température, usure (pourcentage utilisé), heures de fonctionnement et erreurs SMART signalées pour chaque disque (trois premiers affichés).
+- **Mémoire** : occupation (Go utilisés / total et pourcentage), nombre de modules, capacité, type (DDR4, DDR5…), fréquence configurée, emplacements occupés et timings (non exposés par Windows : « Timings n/d »).
+- **Réseau avancé** : interface active, adresse IP locale, passerelle, SSID et signal Wi-Fi le cas échéant, débit du lien, latence, gigue et pertes mesurées par ping ICMP vers la passerelle locale uniquement (aucun trafic Internet).
+- **Audio** : périphérique de sortie par défaut, volume et sourdine via Core Audio.
+
+<img src="docs/capteurs-avances.png" width="195" alt="Sept tableaux de capteurs avancés">
 - **Mise en veille** : délai restant avant extinction, cible et plage horaire.
 - **Matériel** : version de Windows, processeur (vitesse réelle), carte graphique (VRAM utilisée/totale), mémoire.
 - **Processeurs logiques** : tableau **plein écran exclusif** affichant une courbe 0-100 % sur les 60 dernières secondes pour chaque processeur logique (20 processeurs logiques sur ce PC), avec le taux courant de chacun et la moyenne globale. L'affichage se choisit dans une liste déroulante de la fenêtre de disposition : **1 colonne × 20 lignes** (par défaut) ou **2 colonnes × 10 lignes**. Le sélectionner décoche tous les autres tableaux ; il reste affiché pendant les parties même si le mode performance en jeu est actif.
@@ -127,7 +136,7 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 |---|---|
 | `ImagePath`, `CropPath`, `CropRect` | Image choisie et zone affichée |
 | `RefreshInterval` | Fréquence d'envoi (secondes) |
-| `PanelAlignment`, `VisiblePanels` | Alignement et tableaux affichés (dont `CpuCores`, exclusif) |
+| `PanelAlignment`, `VisiblePanels` | Alignement et tableaux affichés (dont `CpuCores`, exclusif ; les tableaux de capteurs avancés sont masqués par défaut) |
 | `CpuCoresColumns` | Disposition du tableau Processeurs logiques : 1 ou 2 colonnes |
 | `AutoHeightPanels` | Tableaux à hauteur automatique (Réseau, Système par défaut) |
 | `PanelOrder` | Ordre des tableaux |
@@ -201,7 +210,7 @@ EcranLCD/
 - **Langage** : C# 13 / .NET 10, Windows Forms (tray et menus)
 - **Rendu** : GDI+ sur un bitmap 360 × 960, encodage JPEG, composition sur un thread dédié
 - **Écran** : port série 9600 8N1 (DTR actif) ; `F0 A5 5A 0F` (numéro de série), `AA BB 64 CC DD` (mode affichage), puis JPEG en continu
-- **Capteurs** : LibreHardwareMonitor (PawnIO) pour températures, horloges CPU et mémoire GPU ; `IOCTL_DISK_PERFORMANCE` pour les disques ; `GetSystemTimes` / `GlobalMemoryStatusEx` pour CPU et RAM ; `NtQuerySystemInformation` pour l'usage de chaque processeur logique
+- **Capteurs** : LibreHardwareMonitor (PawnIO) pour températures, ventilateurs, puissances, tensions, horloges CPU et mémoire GPU, hotspot, VRAM et santé des SSD ; `Win32_PhysicalMemory` pour les modules mémoire ; `IOCTL_DISK_PERFORMANCE` pour les disques ; `GetSystemTimes` / `GlobalMemoryStatusEx` pour CPU et RAM ; `NtQuerySystemInformation` pour l'usage de chaque processeur logique ; ping ICMP de la passerelle locale pour latence, gigue et pertes ; Core Audio pour le volume et le périphérique de sortie
 - **Éclairage** : HID brut pour l'ASRock Polychrome USB (carte mère) et I2C via ADL pour le GPU ASRock
 - **FPS** : PresentMon (ETW) lancé par une copie élevée de l'application, CSV transmis par canal nommé local
 - **Persistance** : registre utilisateur, aucun fichier de configuration
@@ -210,7 +219,7 @@ EcranLCD/
 
 ## Sécurité réseau
 
-L'application n'envoie rien sur Internet et ne contacte aucun serveur local : l'éclairage ARGB est piloté directement par le matériel. Aucun socket n'est ouvert.
+L'application n'envoie rien sur Internet et ne contacte aucun serveur local : l'éclairage ARGB est piloté directement par le matériel. Le tableau Réseau avancé envoie uniquement des pings ICMP vers la passerelle locale, sur le réseau domestique, et le Wi-Fi est lu localement avec `netsh wlan show interfaces`. Aucun socket Internet n'est ouvert.
 
 Au démarrage, elle vérifie en plus que deux règles de pare-feu bloquant tout trafic entrant et sortant pour son exécutable existent (`EcranLCD - bloquer entrant` et `EcranLCD - bloquer sortant`, groupe `EcranLCD`), et les crée si besoin. La création demande l'élévation : Windows affiche une demande une seule fois par installation, puis la vérification est silencieuse.
 
