@@ -8749,7 +8749,10 @@ internal sealed class TrayContext : ApplicationContext
             Program.WriteLog("capture : impossible d'installer le raccourci F7");
         }
 
-        if (_argbMode != "On" || _argbOff)
+        // Après un changement de profil, l'état ARGB du profil chargé est réappliqué
+        // même en mode « Allumé » ; sinon le comportement de démarrage reste inchangé.
+        bool afterRestart = Environment.GetCommandLineArgs().Contains("--after-restart");
+        if (ShouldReapplyArgbAtStartup(_argbMode, _argbOff, afterRestart))
             ApplyArgbAtStartup();
         else
             StartDiskLight();
@@ -9076,6 +9079,10 @@ internal sealed class TrayContext : ApplicationContext
     }
 
     // Au démarrage : applique le choix mémorisé après le démarrage du matériel.
+    // Après un changement de profil, la couleur est réappliquée même en mode « Allumé ».
+    internal static bool ShouldReapplyArgbAtStartup(string mode, bool off, bool afterRestart) =>
+        mode != "On" || off || afterRestart;
+
     private void ApplyArgbAtStartup()
     {
         ThreadPool.QueueUserWorkItem(_ =>

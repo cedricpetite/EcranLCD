@@ -3,6 +3,12 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [Non publié]
+
+### Corrigé
+
+- **Réglages ARGB après un changement de profil** : la couleur, les couleurs de zones et l'extinction du profil chargé sont réappliquées au redémarrage, même en mode « Allumé » (le comportement du démarrage normal ne change pas).
+
 ## [1.6.0] - 2026-12-22
 
 ### Ajouté

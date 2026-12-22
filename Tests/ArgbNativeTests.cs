@@ -117,4 +117,15 @@ public class ArgbNativeTests
         Assert.Equal(0x123456, packed);
         Assert.Equal("123456", ArgbLighting.FromPacked(packed).ToString());
     }
+
+    // Après un changement de profil, la couleur mémorisée est réappliquée même en mode « Allumé ».
+    [Theory]
+    [InlineData("On", false, false, false)]
+    [InlineData("On", false, true, true)]
+    [InlineData("On", true, false, true)]
+    [InlineData("Off", false, false, true)]
+    [InlineData("Auto", false, false, true)]
+    public void ShouldReapplyArgbAtStartup_RespecteModeExtinctionEtProfil(
+        string mode, bool off, bool afterRestart, bool expected) =>
+        Assert.Equal(expected, TrayContext.ShouldReapplyArgbAtStartup(mode, off, afterRestart));
 }

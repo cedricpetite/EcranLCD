@@ -68,6 +68,9 @@ public class ProfileTests
                 key.SetValue("Theme", "Néon", RegistryValueKind.String);
                 key.SetValue("RefreshInterval", "1.5", RegistryValueKind.String);
                 key.SetValue("Enabled", 0, RegistryValueKind.DWord);
+                key.SetValue("ArgbMode", "Off", RegistryValueKind.String);
+                key.SetValue("ArgbColor", 0xFF8040, RegistryValueKind.DWord);
+                key.SetValue("ArgbZones", "board:3=008080", RegistryValueKind.String);
                 key.SetValue("ProfileName", "Jeu", RegistryValueKind.String);
             }
 
@@ -79,6 +82,9 @@ public class ProfileTests
                 Assert.Equal("Néon", snapshot.GetValue("Theme"));
                 Assert.Equal("1.5", snapshot.GetValue("RefreshInterval"));
                 Assert.Equal(0, snapshot.GetValue("Enabled"));
+                Assert.Equal("Off", snapshot.GetValue("ArgbMode"));
+                Assert.Equal(0xFF8040, snapshot.GetValue("ArgbColor"));
+                Assert.Equal("board:3=008080", snapshot.GetValue("ArgbZones"));
                 Assert.Null(snapshot.GetValue("ProfileName"));
             }
 
