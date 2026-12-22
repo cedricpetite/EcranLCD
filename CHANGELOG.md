@@ -7,7 +7,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Ajouté
 
-- **Réinitialisation des réglages** : « Profils → Réinitialiser les paramètres par défaut… » supprime tous les réglages et profils après confirmation, puis relance l'application avec l'image livrée et les options d'origine.
+- **Réinitialisation des réglages** : « Profils → Réinitialiser les paramètres par défaut… » remet les réglages actifs à leurs valeurs d'origine après confirmation et relance l'application ; les profils enregistrés sont conservés.
 - **Choisir une image…** directement dans le menu de l'icône, sans passer par la fenêtre de disposition et sans diaporama.
 - **Profils de réglages** : sous-menu « Profils » avec le profil « Par défaut » et tous les profils créés (`HKCU\Software\EcranLCD\Profiles\<nom>`). Chaque profil copie l'ensemble des valeurs du registre ; un clic enregistre le profil courant, charge le profil choisi et relance l'application. « Enregistrer les réglages actuels », « Nouveau profil… » et « Supprimer le profil actuel… » gèrent les profils ; le profil actif (`ProfileName`) est sauvegardé à la sortie et affiché dans l'infobulle.
 - **Capture d'écran F7** : option de menu « Capture F7 (cadre 360 × 960) » (`CaptureHotkeyEnabled`). F7 affiche un cadre 360 × 960 semi-transparent, déplaçable à la souris ou aux flèches ; Entrée ou un second F7 capture la zone en PNG dans `Images\Diaporama`, Échap annule. Le dossier par défaut du diaporama devient `Images\Diaporama`, si bien que les captures défilent dès que le diaporama est activé.

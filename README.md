@@ -86,7 +86,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Enregistrer les réglages actuels** met à jour le profil courant ; **Nouveau profil…** copie les réglages actuels dans un profil nommé et l'active ; **Supprimer le profil actuel…** retire le profil (« Par défaut » est conservé).
 - Le profil actif est enregistré automatiquement à la fermeture ; son nom apparaît dans l'infobulle de l'icône.
 - Un profil reprend **tous** les réglages : image et cadrage, tableau, thème, ARGB, alarme, veille, diaporama, capture F7, etc.
-- **Réinitialiser les paramètres par défaut…** supprime tous les réglages et profils après confirmation, puis relance l'application avec l'image livrée et les options d'origine.
+- **Réinitialiser les paramètres par défaut…** remet les réglages actifs à leurs valeurs d'origine après confirmation et relance l'application ; les profils enregistrés sont conservés.
 
 ### 🌡 Alarme de surchauffe
 

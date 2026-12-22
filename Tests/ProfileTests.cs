@@ -135,7 +135,7 @@ public class ProfileTests
     }
 
     [Fact]
-    public void ResetAllSettings_SupprimeReglagesEtProfils()
+    public void ResetSettingsToDefaults_ConserveLesProfils()
     {
         string root = NewRoot();
         try
@@ -146,13 +146,24 @@ public class ProfileTests
                 key.SetValue("ProfileName", "Jeu");
             }
             Program.SnapshotActiveToProfile("Jeu", root);
+            Program.SnapshotActiveToProfile("Bureau", root);
             Assert.True(Program.ProfileExists("Jeu", root));
 
-            Program.ResetAllSettings(root);
+            Program.ResetSettingsToDefaults(root);
 
-            Assert.Null(Registry.CurrentUser.OpenSubKey(root));
-            Assert.Equal(Program.DefaultProfileName, Program.LoadProfileName(root));
-            Assert.Equal(new[] { Program.DefaultProfileName }, Program.ListProfiles(root));
+            using (RegistryKey active = Registry.CurrentUser.OpenSubKey(root)!)
+            {
+                Assert.Null(active.GetValue("Theme"));
+                Assert.Equal(Program.DefaultProfileName, active.GetValue("ProfileName"));
+            }
+
+            // Les profils restent intacts, contenu compris.
+            Assert.True(Program.ProfileExists("Jeu", root));
+            Assert.True(Program.ProfileExists("Bureau", root));
+            using (RegistryKey jeu = Registry.CurrentUser.OpenSubKey(root + @"\Profiles\Jeu")!)
+                Assert.Equal("Néon", jeu.GetValue("Theme"));
+            Assert.Equal(new[] { Program.DefaultProfileName, "Bureau", "Jeu" },
+                Program.ListProfiles(root));
         }
         finally
         {

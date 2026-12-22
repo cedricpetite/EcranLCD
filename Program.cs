@@ -3518,11 +3518,15 @@ internal static class Program
         profiles?.DeleteSubKeyTree(name, throwOnMissingSubKey: false);
     }
 
-    // Réinitialisation complète : réglages actifs et profils supprimés, l'application
-    // repart avec ses valeurs d'origine au prochain démarrage.
-    internal static void ResetAllSettings(string? root = null)
+    // Réinitialisation des réglages actifs : les valeurs sont effacées et le profil
+    // « Par défaut » redevient actif, mais les profils enregistrés sont conservés.
+    internal static void ResetSettingsToDefaults(string? root = null)
     {
-        Registry.CurrentUser.DeleteSubKeyTree(ResolveSettingsPath(root), throwOnMissingSubKey: false);
+        string path = ResolveSettingsPath(root);
+        using RegistryKey active = Registry.CurrentUser.CreateSubKey(path);
+        foreach (string valueName in active.GetValueNames())
+            active.DeleteValue(valueName, throwOnMissingValue: false);
+        active.SetValue("ProfileName", DefaultProfileName, RegistryValueKind.String);
     }
 
     // Écoute le démarrage d'une nouvelle instance après un changement de profil.
@@ -9750,20 +9754,21 @@ internal sealed class TrayContext : ApplicationContext
         }
     }
 
-    // Réinitialise tous les réglages et profils, puis relance avec les valeurs d'origine.
+    // Réinitialise les réglages actifs, puis relance avec les valeurs d'origine.
     private void ResetAllSettings()
     {
         if (MessageBox.Show(
-                "Réinitialiser tous les réglages et supprimer les profils ?\n\n"
-                + "L'application redémarrera avec les paramètres d'origine : image livrée, "
-                + "thème Classique, tableaux et options par défaut.",
+                "Réinitialiser tous les réglages ?\n\n"
+                + "Les profils enregistrés sont conservés. L'application redémarrera avec "
+                + "les paramètres d'origine : image livrée, thème Classique, tableaux et "
+                + "options par défaut.",
                 "EcranLCD", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             return;
 
         try
         {
             _slideshowTimer.Stop();
-            Program.ResetAllSettings();
+            Program.ResetSettingsToDefaults();
             RestartApplication();
         }
         catch (Exception ex)
