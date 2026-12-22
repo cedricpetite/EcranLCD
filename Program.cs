@@ -8632,15 +8632,6 @@ internal sealed class TrayContext : ApplicationContext
         _startupItem.Click += (_, _) => ToggleStartup(_startupItem.Checked);
         menu.Items.Add(_startupItem);
 
-        // Fond d'écran : image fixe ou diaporama de dossier.
-        var wallpaperMenu = new ToolStripMenuItem("Fond d'écran");
-        wallpaperMenu.DropDownItems.Add(new ToolStripMenuItem("Choisir une image…",
-            null, (_, _) => ChooseImage()));
-        _slideshowItem = new ToolStripMenuItem("Diaporama d'images…") { Checked = _slideshowEnabled };
-        _slideshowItem.Click += (_, _) => OpenSlideshowForm();
-        wallpaperMenu.DropDownItems.Add(_slideshowItem);
-        menu.Items.Add(wallpaperMenu);
-
         menu.Items.Add(new ToolStripMenuItem("Disposition des tableaux…", null, (_, _) => EditLayout()));
 
         // Mode performance : pendant une partie, seuls le bandeau, les FPS, le système
@@ -8667,6 +8658,15 @@ internal sealed class TrayContext : ApplicationContext
         AddAlarmSubMenu(menu);
         AddThemeSubMenu(menu);
         AddProfileSubMenu(menu);
+
+        // Fond d'écran : image fixe ou diaporama de dossier.
+        var wallpaperMenu = new ToolStripMenuItem("Fond d'écran");
+        wallpaperMenu.DropDownItems.Add(new ToolStripMenuItem("Choisir une image…",
+            null, (_, _) => ChooseImage()));
+        _slideshowItem = new ToolStripMenuItem("Diaporama d'images…") { Checked = _slideshowEnabled };
+        _slideshowItem.Click += (_, _) => OpenSlideshowForm();
+        wallpaperMenu.DropDownItems.Add(_slideshowItem);
+        menu.Items.Add(wallpaperMenu);
 
         menu.Items.Add(new ToolStripMenuItem("Éclairage ARGB…", null, (_, _) => OpenArgbForm()));
 
