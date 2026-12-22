@@ -79,6 +79,14 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Classique**, **Néon** et **Hologramme** : palettes complètes, rayon des panneaux, transparence, épaisseur des liserés.
 - Changement à chaud depuis le menu, appliqué immédiatement à l'écran.
 
+### 🗂 Profils
+
+- **Clic droit → Profils** : « Par défaut » et un profil par jeu de réglages (`HKCU\Software\EcranLCD\Profiles\<nom>`).
+- Un clic sur un profil mémorise d'abord les réglages actifs dans le profil courant, charge le profil choisi et relance l'application.
+- **Enregistrer les réglages actuels** met à jour le profil courant ; **Nouveau profil…** copie les réglages actuels dans un profil nommé et l'active ; **Supprimer le profil actuel…** retire le profil (« Par défaut » est conservé).
+- Le profil actif est enregistré automatiquement à la fermeture ; son nom apparaît dans l'infobulle de l'icône.
+- Un profil reprend **tous** les réglages : image et cadrage, tableau, thème, ARGB, alarme, veille, diaporama, capture F7, etc.
+
 ### 🌡 Alarme de surchauffe
 
 - Déclenchement si le **CPU, le GPU ou le SSD** reste au-dessus du seuil **pendant 5 secondes**.
@@ -159,6 +167,7 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | `PanelOrder` | Ordre des tableaux |
 | `PerformanceMode` | Mode performance automatique pendant les parties |
 | `Theme` | Thème courant |
+| `ProfileName`, `Profiles\<nom>` | Profil actif et copie complète des réglages de chaque profil |
 | `MonitorSleepMinutes`, `SleepTarget`, `SleepWindow` | Délai, cible et plage de veille |
 | `AlarmEnabled`, `AlarmCpu`, `AlarmGpu`, `AlarmSsd` | Alarme de surchauffe |
 | `ArgbMode`, `ArgbOff`, `ArgbColor` | État de l'éclairage et dernière couleur choisie |

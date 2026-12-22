@@ -612,6 +612,8 @@ internal static class Program
         }
 
         using var mutex = new Mutex(true, @"Local\EcranLCD", out bool firstInstance);
+        if (!firstInstance && args.Contains("--after-restart"))
+            firstInstance = WaitForSingleInstance(mutex, TimeSpan.FromSeconds(15));
         if (!firstInstance)
             return 0;
 
@@ -3388,6 +3390,152 @@ internal static class Program
 
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValueName = "EcranLCD";
+
+    // Profils : chaque profil est une copie complète des valeurs du registre
+    // (HKCU\Software\EcranLCD\Profiles\<nom>). Les réglages actifs restent dans
+    // HKCU\Software\EcranLCD ; le nom du profil actif est mémorisé dans ProfileName.
+    internal const string DefaultProfileName = "Par défaut";
+    private const string ProfilesKeyName = "Profiles";
+
+    private static string ResolveSettingsPath(string? root) => root ?? SettingsKeyPath;
+
+    internal static string? ValidateProfileName(string? name)
+    {
+        string value = name?.Trim() ?? string.Empty;
+        if (value.Length == 0)
+            return "Indiquez un nom de profil.";
+        if (value.Length > 60)
+            return "Nom trop long (60 caractères maximum).";
+        if (value.Contains('\\'))
+            return "Le nom ne peut pas contenir de barre oblique inversée.";
+        if (value.EndsWith('.') || value.EndsWith(' '))
+            return "Le nom ne peut pas se terminer par un point ou une espace.";
+        return null;
+    }
+
+    internal static string LoadProfileName(string? root = null)
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(ResolveSettingsPath(root));
+        return key?.GetValue("ProfileName") as string is { Length: > 0 } name
+            ? name
+            : DefaultProfileName;
+    }
+
+    internal static void SaveProfileName(string name, string? root = null)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(ResolveSettingsPath(root));
+        key.SetValue("ProfileName", name, RegistryValueKind.String);
+    }
+
+    internal static bool ProfileExists(string name, string? root = null)
+    {
+        string path = ResolveSettingsPath(root);
+        using RegistryKey? profiles = Registry.CurrentUser.OpenSubKey(path + "\\" + ProfilesKeyName);
+        using RegistryKey? profile = profiles?.OpenSubKey(name);
+        return profile is not null;
+    }
+
+    internal static string[] ListProfiles(string? root = null)
+    {
+        string path = ResolveSettingsPath(root);
+        var names = new List<string> { DefaultProfileName };
+        string current = LoadProfileName(root);
+        if (!names.Contains(current, StringComparer.OrdinalIgnoreCase))
+            names.Add(current);
+        using (RegistryKey? profiles = Registry.CurrentUser.OpenSubKey(path + "\\" + ProfilesKeyName))
+        {
+            if (profiles is not null)
+            {
+                foreach (string name in profiles.GetSubKeyNames())
+                {
+                    if (!names.Contains(name, StringComparer.OrdinalIgnoreCase))
+                        names.Add(name);
+                }
+            }
+        }
+
+        return names
+            .OrderBy(name => string.Equals(name, DefaultProfileName, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(name => name, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
+    }
+
+    // Copie toutes les valeurs actives dans le profil (ProfileName exclu).
+    internal static void SnapshotActiveToProfile(string name, string? root = null)
+    {
+        string path = ResolveSettingsPath(root);
+        using RegistryKey active = Registry.CurrentUser.CreateSubKey(path);
+        using RegistryKey profile = Registry.CurrentUser.CreateSubKey(
+            path + "\\" + ProfilesKeyName + "\\" + name);
+
+        foreach (string valueName in profile.GetValueNames())
+            profile.DeleteValue(valueName, throwOnMissingValue: false);
+
+        foreach (string valueName in active.GetValueNames())
+        {
+            if (valueName == "ProfileName")
+                continue;
+            object? value = active.GetValue(valueName);
+            if (value is null)
+                continue;
+            profile.SetValue(valueName, value, active.GetValueKind(valueName));
+        }
+    }
+
+    // Remplace les valeurs actives par celles du profil (ProfileName conservé).
+    internal static bool LoadProfileIntoActive(string name, string? root = null)
+    {
+        string path = ResolveSettingsPath(root);
+        using RegistryKey? profile = Registry.CurrentUser.OpenSubKey(
+            path + "\\" + ProfilesKeyName + "\\" + name);
+        if (profile is null)
+            return false;
+
+        using RegistryKey active = Registry.CurrentUser.CreateSubKey(path);
+        foreach (string valueName in active.GetValueNames())
+        {
+            if (valueName != "ProfileName")
+                active.DeleteValue(valueName, throwOnMissingValue: false);
+        }
+
+        foreach (string valueName in profile.GetValueNames())
+        {
+            if (valueName == "ProfileName")
+                continue;
+            object? value = profile.GetValue(valueName);
+            if (value is null)
+                continue;
+            active.SetValue(valueName, value, profile.GetValueKind(valueName));
+        }
+        return true;
+    }
+
+    internal static void DeleteProfile(string name, string? root = null)
+    {
+        string path = ResolveSettingsPath(root);
+        using RegistryKey? profiles = Registry.CurrentUser.OpenSubKey(
+            path + "\\" + ProfilesKeyName, writable: true);
+        profiles?.DeleteSubKeyTree(name, throwOnMissingSubKey: false);
+    }
+
+    // Écoute le démarrage d'une nouvelle instance après un changement de profil.
+    internal static bool WaitForSingleInstance(Mutex mutex, TimeSpan timeout)
+    {
+        var watch = Stopwatch.StartNew();
+        while (watch.Elapsed < timeout)
+        {
+            try
+            {
+                if (mutex.WaitOne(200))
+                    return true;
+            }
+            catch (AbandonedMutexException)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     internal static bool IsStartupInstalled()
     {
@@ -8497,6 +8645,7 @@ internal sealed class TrayContext : ApplicationContext
         AddSleepSubMenu(menu);
         AddAlarmSubMenu(menu);
         AddThemeSubMenu(menu);
+        AddProfileSubMenu(menu);
 
         menu.Items.Add(new ToolStripMenuItem("Éclairage ARGB…", null, (_, _) => OpenArgbForm()));
 
@@ -9430,6 +9579,194 @@ internal sealed class TrayContext : ApplicationContext
         ShowBalloon("Thème : " + theme.Name, ToolTipIcon.Info);
     }
 
+    // Sous-menu des profils : un clic charge le profil, « Nouveau profil… » copie
+    // les réglages actuels dans un nouveau profil.
+    private void AddProfileSubMenu(ContextMenuStrip menu)
+    {
+        var parent = new ToolStripMenuItem("Profils");
+        parent.DropDownOpening += (_, _) => RebuildProfileMenu(parent);
+        menu.Items.Add(parent);
+        RebuildProfileMenu(parent);
+    }
+
+    private void RebuildProfileMenu(ToolStripMenuItem parent)
+    {
+        parent.DropDownItems.Clear();
+        string current = Program.LoadProfileName();
+        foreach (string name in Program.ListProfiles())
+        {
+            string profile = name;
+            var item = new ToolStripMenuItem(profile)
+            {
+                Checked = string.Equals(profile, current, StringComparison.OrdinalIgnoreCase),
+            };
+            item.Click += (_, _) => SwitchProfile(profile);
+            parent.DropDownItems.Add(item);
+        }
+
+        parent.DropDownItems.Add(new ToolStripSeparator());
+        parent.DropDownItems.Add(new ToolStripMenuItem("Enregistrer les réglages actuels",
+            null, (_, _) => SaveCurrentProfile()));
+        parent.DropDownItems.Add(new ToolStripMenuItem("Nouveau profil…",
+            null, (_, _) => CreateProfile()));
+        parent.DropDownItems.Add(new ToolStripMenuItem("Supprimer le profil actuel…",
+            null, (_, _) => DeleteCurrentProfile()));
+    }
+
+    private void SaveCurrentProfile()
+    {
+        string current = Program.LoadProfileName();
+        try
+        {
+            Program.SnapshotActiveToProfile(current);
+            ShowBalloon("Profil « " + current + " » enregistré.", ToolTipIcon.Info);
+        }
+        catch (Exception ex)
+        {
+            Program.WriteLog("profil (enregistrement) : " + ex.Message);
+            ShowBalloon("Impossible d'enregistrer le profil : " + ex.Message, ToolTipIcon.Warning);
+        }
+    }
+
+    private void CreateProfile()
+    {
+        if (FocusOpenDialog<ProfileNameForm>())
+            return;
+        using var form = new ProfileNameForm();
+        if (ShowDialogOnce(form) != DialogResult.OK)
+            return;
+
+        string name = form.ProfileName;
+        string current = Program.LoadProfileName();
+        try
+        {
+            if (string.Equals(name, current, StringComparison.OrdinalIgnoreCase))
+            {
+                Program.SnapshotActiveToProfile(current);
+                ShowBalloon("Profil « " + current + " » enregistré.", ToolTipIcon.Info);
+                return;
+            }
+
+            if (Program.ProfileExists(name)
+                && MessageBox.Show("Le profil « " + name + " » existe déjà.\n"
+                    + "Le remplacer par les réglages actuels ?", "EcranLCD",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+
+            Program.SnapshotActiveToProfile(current);
+            Program.SnapshotActiveToProfile(name);
+            Program.SaveProfileName(name);
+            ShowBalloon("Profil « " + name + " » créé et activé.", ToolTipIcon.Info);
+            UpdateTrayText();
+        }
+        catch (Exception ex)
+        {
+            Program.WriteLog("profil (création) : " + ex.Message);
+            ShowBalloon("Impossible de créer le profil : " + ex.Message, ToolTipIcon.Warning);
+        }
+    }
+
+    private void SwitchProfile(string name)
+    {
+        string current = Program.LoadProfileName();
+        try
+        {
+            if (string.Equals(name, current, StringComparison.OrdinalIgnoreCase))
+            {
+                Program.SnapshotActiveToProfile(current);
+                ShowBalloon("Profil « " + current + " » enregistré.", ToolTipIcon.Info);
+                return;
+            }
+
+            if (!Program.ProfileExists(name))
+            {
+                ShowBalloon("Profil introuvable : " + name, ToolTipIcon.Warning);
+                return;
+            }
+
+            Program.SnapshotActiveToProfile(current);
+            if (!Program.LoadProfileIntoActive(name))
+            {
+                ShowBalloon("Impossible de charger le profil « " + name + " ».", ToolTipIcon.Warning);
+                return;
+            }
+
+            Program.SaveProfileName(name);
+            RestartApplication();
+        }
+        catch (Exception ex)
+        {
+            Program.WriteLog("profil (changement) : " + ex.Message);
+            ShowBalloon("Impossible de changer de profil : " + ex.Message, ToolTipIcon.Warning);
+        }
+    }
+
+    private void DeleteCurrentProfile()
+    {
+        string current = Program.LoadProfileName();
+        if (string.Equals(current, Program.DefaultProfileName, StringComparison.OrdinalIgnoreCase))
+        {
+            ShowBalloon("Le profil « Par défaut » ne peut pas être supprimé.", ToolTipIcon.Info);
+            return;
+        }
+
+        if (MessageBox.Show("Supprimer le profil « " + current + " » ?", "EcranLCD",
+            MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+
+        try
+        {
+            Program.DeleteProfile(current);
+            if (Program.ProfileExists(Program.DefaultProfileName))
+            {
+                Program.LoadProfileIntoActive(Program.DefaultProfileName);
+                Program.SaveProfileName(Program.DefaultProfileName);
+                RestartApplication();
+                return;
+            }
+
+            // Aucun profil « Par défaut » : les réglages actuels deviennent ce profil.
+            Program.SaveProfileName(Program.DefaultProfileName);
+            Program.SnapshotActiveToProfile(Program.DefaultProfileName);
+            ShowBalloon("Profil supprimé. Réglages actuels conservés sous « Par défaut ».",
+                ToolTipIcon.Info);
+            UpdateTrayText();
+        }
+        catch (Exception ex)
+        {
+            Program.WriteLog("profil (suppression) : " + ex.Message);
+            ShowBalloon("Impossible de supprimer le profil : " + ex.Message, ToolTipIcon.Warning);
+        }
+    }
+
+    // Relance l'application pour appliquer le profil chargé dans le registre.
+    private void RestartApplication()
+    {
+        string? exe = Environment.ProcessPath;
+        try
+        {
+            if (string.IsNullOrEmpty(exe))
+                throw new InvalidOperationException("Chemin de l'application introuvable.");
+            var start = new ProcessStartInfo
+            {
+                FileName = exe,
+                UseShellExecute = false,
+                WorkingDirectory = AppContext.BaseDirectory,
+            };
+            start.ArgumentList.Add("--after-restart");
+            Process.Start(start);
+        }
+        catch (Exception ex)
+        {
+            Program.WriteLog("profil (redémarrage) : " + ex.Message);
+            MessageBox.Show("Le profil est enregistré, mais le redémarrage automatique a échoué :\n"
+                + ex.Message + "\nRedémarrez EcranLCD pour l'appliquer.", "EcranLCD",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        ExitThread();
+    }
+
     private void UpdateSleepChecks()
     {
         if (_sleepDelayItems is not null)
@@ -9502,6 +9839,7 @@ internal sealed class TrayContext : ApplicationContext
 
         var lines = new List<string>
         {
+            Row("Profil", Program.LoadProfileName()),
             Row("Écran LCD", state),
             Row("Image", Path.GetFileName(_imagePath)),
             Row("Diaporama", _slideshowEnabled
@@ -9829,6 +10167,16 @@ internal sealed class TrayContext : ApplicationContext
 
     protected override void ExitThreadCore()
     {
+        // Le profil actif garde toujours les derniers réglages.
+        try
+        {
+            Program.SnapshotActiveToProfile(Program.LoadProfileName());
+        }
+        catch (Exception ex)
+        {
+            Program.WriteLog("profil (sortie) : " + ex.Message);
+        }
+
         StopDiskLight(!_argbOff);
         _hotkeyHook.Dispose();
         _captureFrame?.Close();
@@ -10900,6 +11248,85 @@ internal sealed class CaptureFrameForm : Form
         int cy = Height / 2;
         g.DrawLine(guide, cx, cy - 24, cx, cy + 24);
         g.DrawLine(guide, cx - 24, cy, cx + 24, cy);
+    }
+}
+
+// Saisie du nom d'un nouveau profil (ou d'un profil à remplacer).
+internal sealed class ProfileNameForm : Form
+{
+    private readonly TextBox _name;
+    private readonly Label _error;
+
+    public string ProfileName => _name.Text.Trim();
+
+    public ProfileNameForm()
+    {
+        Text = "Nouveau profil";
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        AutoScaleMode = AutoScaleMode.None;
+        BackColor = Color.FromArgb(24, 24, 28);
+        ForeColor = Color.FromArgb(220, 220, 228);
+        ClientSize = new Size(380, 150);
+
+        Controls.Add(new Label
+        {
+            Text = "Nom du profil :",
+            Location = new Point(16, 16),
+            AutoSize = true,
+            ForeColor = Color.FromArgb(251, 191, 36),
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+        });
+        _name = new TextBox
+        {
+            Location = new Point(16, 42),
+            Size = new Size(348, 24),
+            BackColor = Color.FromArgb(32, 32, 38),
+            ForeColor = Color.FromArgb(220, 220, 228),
+            BorderStyle = BorderStyle.FixedSingle,
+            Font = new Font("Segoe UI", 9.5f),
+            Text = "Nouveau profil",
+        };
+        Controls.Add(_name);
+
+        _error = new Label
+        {
+            Location = new Point(16, 72),
+            Size = new Size(348, 20),
+            ForeColor = Color.FromArgb(248, 113, 113),
+            Font = new Font("Segoe UI", 8.5f),
+        };
+        Controls.Add(_error);
+
+        var validate = Ui.DialogButton("Valider", DialogResult.None, new Size(90, 30));
+        validate.Location = new Point(176, 108);
+        validate.Click += (_, _) =>
+        {
+            string? error = Program.ValidateProfileName(_name.Text);
+            if (error is not null)
+            {
+                _error.Text = error;
+                _name.Focus();
+                return;
+            }
+            DialogResult = DialogResult.OK;
+        };
+        var cancel = Ui.DialogButton("Annuler", DialogResult.Cancel, new Size(90, 30));
+        cancel.Location = new Point(274, 108);
+        Controls.Add(validate);
+        Controls.Add(cancel);
+        AcceptButton = validate;
+        CancelButton = cancel;
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        _name.SelectAll();
+        _name.Focus();
     }
 }
 
