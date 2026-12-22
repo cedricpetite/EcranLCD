@@ -2754,6 +2754,130 @@ internal static class Program
         key.SetValue("ImagePath", path, RegistryValueKind.String);
     }
 
+    // Diaporama : dossier d'images, durée d'affichage et activation, mémorisés.
+    internal const int MinSlideshowSeconds = 2;
+    internal const int MaxSlideshowSeconds = 3600;
+    internal const int DefaultSlideshowSeconds = 30;
+
+    internal static int NormalizeSlideshowSeconds(int seconds) =>
+        Math.Clamp(seconds, MinSlideshowSeconds, MaxSlideshowSeconds);
+
+    internal static string? LoadSlideshowFolder()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return key?.GetValue("SlideshowFolder") as string is { Length: > 0 } folder ? folder : null;
+    }
+
+    internal static void SaveSlideshowFolder(string? folder)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        if (string.IsNullOrWhiteSpace(folder))
+            key.DeleteValue("SlideshowFolder", false);
+        else
+            key.SetValue("SlideshowFolder", folder, RegistryValueKind.String);
+    }
+
+    internal static int LoadSlideshowSeconds()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return key?.GetValue("SlideshowSeconds") is int seconds
+            ? NormalizeSlideshowSeconds(seconds)
+            : DefaultSlideshowSeconds;
+    }
+
+    internal static void SaveSlideshowSeconds(int seconds)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("SlideshowSeconds", NormalizeSlideshowSeconds(seconds), RegistryValueKind.DWord);
+    }
+
+    internal static bool LoadSlideshowEnabled()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return key?.GetValue("SlideshowEnabled") is int value && value != 0;
+    }
+
+    internal static void SaveSlideshowEnabled(bool enabled)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("SlideshowEnabled", enabled ? 1 : 0, RegistryValueKind.DWord);
+    }
+
+    // Position suivante dans le dossier : le diaporama reprend où il s'était arrêté.
+    internal static int LoadSlideshowIndex()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return key?.GetValue("SlideshowIndex") is int index && index >= 0 ? index : 0;
+    }
+
+    internal static void SaveSlideshowIndex(int index)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("SlideshowIndex", Math.Max(0, index), RegistryValueKind.DWord);
+    }
+
+    // Images du dossier (dossier seul, sans les sous-dossiers), triées naturellement :
+    // image2.jpg avant image10.jpg.
+    internal static string[] ListSlideshowImages(string? folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+            return Array.Empty<string>();
+
+        try
+        {
+            return Directory.EnumerateFiles(folder)
+                .Where(IsSlideshowImage)
+                .OrderBy(Path.GetFileName, Comparer<string?>.Create(
+                    (left, right) => CompareSlideshowNames(left ?? string.Empty, right ?? string.Empty)))
+                .ToArray();
+        }
+        catch (Exception ex)
+        {
+            WriteLog("diaporama (dossier) : " + ex.Message);
+            return Array.Empty<string>();
+        }
+    }
+
+    internal static bool IsSlideshowImage(string path) => Path.GetExtension(path).ToLowerInvariant()
+        is ".jpg" or ".jpeg" or ".png" or ".bmp" or ".gif";
+
+    // Comparaison « naturelle » des noms de fichiers : les nombres sont comparés
+    // par leur valeur, le reste sans tenir compte de la casse.
+    internal static int CompareSlideshowNames(string left, string right)
+    {
+        int i = 0;
+        int j = 0;
+        while (i < left.Length && j < right.Length)
+        {
+            if (char.IsAsciiDigit(left[i]) && char.IsAsciiDigit(right[j]))
+            {
+                int startLeft = i;
+                int startRight = j;
+                while (i < left.Length && char.IsAsciiDigit(left[i]))
+                    i++;
+                while (j < right.Length && char.IsAsciiDigit(right[j]))
+                    j++;
+
+                string a = left[startLeft..i].TrimStart('0');
+                string b = right[startRight..j].TrimStart('0');
+                if (a.Length != b.Length)
+                    return a.Length - b.Length;
+                int digits = string.CompareOrdinal(a, b);
+                if (digits != 0)
+                    return digits;
+                continue;
+            }
+
+            int letters = char.ToUpperInvariant(left[i]).CompareTo(char.ToUpperInvariant(right[j]));
+            if (letters != 0)
+                return letters;
+            i++;
+            j++;
+        }
+
+        return (left.Length - i) - (right.Length - j);
+    }
+
     // Zone de l'image choisie (fractions), mémorisée avec le chemin de l'image.
     internal static ImageCrop? LoadImageCrop(string path)
     {
@@ -8177,6 +8301,12 @@ internal sealed class TrayContext : ApplicationContext
     private DateTime _hoverSince;
     private Point _hoverAnchor;
     private readonly Dictionary<Type, Form> _openDialogs = new();
+    private readonly ToolStripMenuItem _slideshowItem;
+    private readonly System.Windows.Forms.Timer _slideshowTimer;
+    private string? _slideshowFolder;
+    private int _slideshowSeconds;
+    private bool _slideshowEnabled;
+    private int _slideshowIndex;
 
     // Une seule fenêtre ouverte par type : un nouveau clic ramène celle déjà
     // affichée au premier plan (le menu de la zone de notification reste actif
@@ -8223,6 +8353,10 @@ internal sealed class TrayContext : ApplicationContext
         _argbMode = Program.LoadArgbMode();
         _argbOff = Program.LoadArgbOff();
         _diskActivityEnabled = Program.LoadDiskActivityLight();
+        _slideshowFolder = Program.LoadSlideshowFolder();
+        _slideshowSeconds = Program.LoadSlideshowSeconds();
+        _slideshowEnabled = Program.LoadSlideshowEnabled();
+        _slideshowIndex = Program.LoadSlideshowIndex();
         _marshal = new Control();
         _ = _marshal.Handle;
 
@@ -8318,6 +8452,10 @@ internal sealed class TrayContext : ApplicationContext
 
         menu.Items.Add(new ToolStripMenuItem("Éclairage ARGB…", null, (_, _) => OpenArgbForm()));
 
+        _slideshowItem = new ToolStripMenuItem("Diaporama d'images…") { Checked = _slideshowEnabled };
+        _slideshowItem.Click += (_, _) => OpenSlideshowForm();
+        menu.Items.Add(_slideshowItem);
+
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("Quitter", null, (_, _) => ExitThread()));
 
@@ -8362,6 +8500,24 @@ internal sealed class TrayContext : ApplicationContext
         _lcd.Start();
         _renderer.Start();
         _idle.Start();
+
+        // Reprend le diaporama mémorisé si son dossier contient encore des images.
+        _slideshowTimer = new System.Windows.Forms.Timer { Interval = _slideshowSeconds * 1000 };
+        _slideshowTimer.Tick += (_, _) => ShowNextSlide();
+        if (_slideshowEnabled)
+        {
+            if (Program.ListSlideshowImages(_slideshowFolder).Length > 0)
+            {
+                _slideshowTimer.Start();
+                ShowNextSlide();
+            }
+            else
+            {
+                _slideshowEnabled = false;
+                Program.SaveSlideshowEnabled(false);
+                _slideshowItem.Checked = false;
+            }
+        }
 
         if (_argbMode != "On" || _argbOff)
             ApplyArgbAtStartup();
@@ -8755,6 +8911,7 @@ internal sealed class TrayContext : ApplicationContext
     {
         try
         {
+            StopSlideshow(false);
             _renderer.SetSource(Program.LoadPanelImage(_imagePath, Program.LoadImageCrop(_imagePath)));
             ShowBalloon("Image rechargée.", ToolTipIcon.Info);
         }
@@ -8763,6 +8920,114 @@ internal sealed class TrayContext : ApplicationContext
             MessageBox.Show("Impossible de charger l'image :\n" + ex.Message, "EcranLCD",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
+    }
+
+    // Ouvre la fenêtre du diaporama : dossier, durée d'affichage et activation.
+    internal void OpenSlideshowForm()
+    {
+        if (FocusOpenDialog<SlideshowForm>())
+            return;
+        using var form = new SlideshowForm(_slideshowFolder, _slideshowSeconds, _slideshowEnabled);
+        if (ShowDialogOnce(form) != DialogResult.OK)
+            return;
+        ConfigureSlideshow(form.Folder, form.Seconds, form.SlideshowEnabled);
+    }
+
+    private void ConfigureSlideshow(string? folder, int seconds, bool enabled)
+    {
+        _slideshowFolder = folder;
+        _slideshowSeconds = Program.NormalizeSlideshowSeconds(seconds);
+        Program.SaveSlideshowFolder(folder);
+        Program.SaveSlideshowSeconds(_slideshowSeconds);
+
+        if (!enabled || string.IsNullOrWhiteSpace(folder))
+        {
+            StopSlideshow(true);
+            ShowBalloon("Diaporama arrêté.", ToolTipIcon.Info);
+            return;
+        }
+
+        string[] images = Program.ListSlideshowImages(folder);
+        if (images.Length == 0)
+        {
+            StopSlideshow(true);
+            ShowBalloon("Diaporama impossible : aucun fichier image dans ce dossier.",
+                ToolTipIcon.Warning);
+            return;
+        }
+
+        _slideshowEnabled = true;
+        Program.SaveSlideshowEnabled(true);
+        _slideshowIndex = 0;
+        Program.SaveSlideshowIndex(0);
+        _slideshowTimer.Interval = _slideshowSeconds * 1000;
+        _slideshowTimer.Start();
+        _slideshowItem.Checked = true;
+        ShowNextSlide();
+        ShowBalloon("Diaporama démarré : " + images.Length + (images.Length > 1 ? " images" : " image")
+            + " toutes les " + _slideshowSeconds + " s.", ToolTipIcon.Info);
+    }
+
+    // Arrête le diaporama ; l'image choisie via le menu est alors réaffichée.
+    private void StopSlideshow(bool restoreImage)
+    {
+        _slideshowTimer.Stop();
+        _slideshowItem.Checked = false;
+        if (!_slideshowEnabled)
+            return;
+
+        _slideshowEnabled = false;
+        Program.SaveSlideshowEnabled(false);
+        if (!restoreImage)
+            return;
+
+        try
+        {
+            _renderer.SetSource(Program.LoadPanelImage(_imagePath, Program.LoadImageCrop(_imagePath)));
+        }
+        catch (Exception ex)
+        {
+            Program.WriteLog("diaporama (retour à l'image) : " + ex.Message);
+        }
+    }
+
+    // Affiche l'image suivante du dossier ; une image illisible est ignorée.
+    private void ShowNextSlide()
+    {
+        if (!_slideshowEnabled)
+            return;
+
+        string[] images = Program.ListSlideshowImages(_slideshowFolder);
+        if (images.Length == 0)
+        {
+            StopSlideshow(true);
+            ShowBalloon("Diaporama arrêté : le dossier ne contient plus d'image.",
+                ToolTipIcon.Warning);
+            return;
+        }
+
+        int start = _slideshowIndex % images.Length;
+        for (int attempt = 0; attempt < images.Length; attempt++)
+        {
+            int index = (start + attempt) % images.Length;
+            string path = images[index];
+            try
+            {
+                // Chaque image garde son propre cadrage mémorisé, sinon recadrage centré.
+                _renderer.SetSource(Program.LoadPanelImage(path, Program.LoadImageCrop(path)));
+                _slideshowIndex = (index + 1) % images.Length;
+                Program.SaveSlideshowIndex(_slideshowIndex);
+                return;
+            }
+            catch (Exception ex)
+            {
+                Program.WriteLog("diaporama (" + Path.GetFileName(path) + ") : " + ex.Message);
+            }
+        }
+
+        StopSlideshow(true);
+        ShowBalloon("Diaporama arrêté : aucune image lisible dans le dossier.",
+            ToolTipIcon.Warning);
     }
 
     // Pendant une partie, l'écran est rafraîchi beaucoup plus souvent (graphiques fluides),
@@ -9117,6 +9382,9 @@ internal sealed class TrayContext : ApplicationContext
         {
             Row("Écran LCD", state),
             Row("Image", Path.GetFileName(_imagePath)),
+            Row("Diaporama", _slideshowEnabled
+                ? "toutes les " + _slideshowSeconds + " s"
+                : "désactivé"),
             Row("Fréquence", _intervalSeconds.ToString("0.##") + " s"),
             Row("Alignement", Program.Alignment == Program.PanelAlignment.Bottom ? "en bas" : "en haut"),
             Row("Tableaux", panels),
@@ -9399,6 +9667,7 @@ internal sealed class TrayContext : ApplicationContext
         }
 
         _renderer.SetSource(replacement);
+        StopSlideshow(false);
 
         _imagePath = dialog.FileName;
         Program.SaveImagePath(_imagePath);
@@ -9439,6 +9708,8 @@ internal sealed class TrayContext : ApplicationContext
     protected override void ExitThreadCore()
     {
         StopDiskLight(!_argbOff);
+        _slideshowTimer.Stop();
+        _slideshowTimer.Dispose();
         _idle.Stop();
         _idle.Dispose();
         _argbTimer?.Stop();
@@ -10206,6 +10477,180 @@ internal sealed class LivePreview : Control
             _frame?.Dispose();
         }
         base.Dispose(disposing);
+    }
+}
+
+// Fenêtre du diaporama : dossier d'images, durée d'affichage et activation.
+internal sealed class SlideshowForm : Form
+{
+    private readonly TextBox _folderText;
+    private readonly Label _count;
+    private readonly NumericUpDown _seconds;
+    private readonly CheckBox _enabled;
+    private readonly Button _validate;
+    private string? _folder;
+    private int _imageCount;
+
+    public SlideshowForm(string? folder, int seconds, bool enabled)
+    {
+        _folder = folder;
+        Text = "Diaporama d'images";
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        AutoScaleMode = AutoScaleMode.None;
+        BackColor = Color.FromArgb(24, 24, 28);
+        ForeColor = Color.FromArgb(220, 220, 228);
+        ClientSize = new Size(480, 268);
+
+        Controls.Add(Section("Dossier d'images", 12));
+        _folderText = new TextBox
+        {
+            Location = new Point(16, 32),
+            Size = new Size(330, 24),
+            ReadOnly = true,
+            BackColor = Color.FromArgb(32, 32, 38),
+            ForeColor = Color.FromArgb(220, 220, 228),
+            BorderStyle = BorderStyle.FixedSingle,
+            Font = new Font("Segoe UI", 9f),
+        };
+        Controls.Add(_folderText);
+
+        var browse = new Button
+        {
+            Text = "Parcourir…",
+            Location = new Point(354, 31),
+            Size = new Size(110, 26),
+            FlatStyle = FlatStyle.Flat,
+            UseVisualStyleBackColor = false,
+            BackColor = Color.FromArgb(45, 45, 54),
+            ForeColor = Color.FromArgb(220, 220, 228),
+        };
+        browse.Click += (_, _) => Browse();
+        Controls.Add(browse);
+
+        _count = new Label
+        {
+            Location = new Point(16, 62),
+            AutoSize = true,
+            ForeColor = Color.FromArgb(170, 170, 180),
+            Font = new Font("Segoe UI", 8.5f),
+        };
+        Controls.Add(_count);
+
+        Controls.Add(Section("Durée d'affichage", 94));
+        _seconds = new NumericUpDown
+        {
+            Location = new Point(16, 114),
+            Size = new Size(90, 24),
+            Minimum = Program.MinSlideshowSeconds,
+            Maximum = Program.MaxSlideshowSeconds,
+            Value = Program.NormalizeSlideshowSeconds(seconds),
+            BackColor = Color.FromArgb(32, 32, 38),
+            ForeColor = Color.FromArgb(220, 220, 228),
+            BorderStyle = BorderStyle.FixedSingle,
+            Font = new Font("Segoe UI", 9f),
+        };
+        Controls.Add(_seconds);
+        Controls.Add(new Label
+        {
+            Text = "secondes par image",
+            Location = new Point(114, 118),
+            AutoSize = true,
+            ForeColor = Color.FromArgb(220, 220, 228),
+            Font = new Font("Segoe UI", 9f),
+        });
+
+        _enabled = new CheckBox
+        {
+            Text = "Activer le diaporama",
+            Location = new Point(16, 152),
+            AutoSize = true,
+            Checked = enabled,
+            ForeColor = Color.FromArgb(220, 220, 228),
+            Font = new Font("Segoe UI", 9f),
+        };
+        _enabled.CheckedChanged += (_, _) => UpdateValidate();
+        Controls.Add(_enabled);
+
+        Controls.Add(new Label
+        {
+            Text = "Le diaporama remplace l'image affichée tant qu'il est actif.\n"
+                + "Chaque image garde son propre cadrage.",
+            Location = new Point(16, 178),
+            AutoSize = true,
+            ForeColor = Color.FromArgb(150, 150, 160),
+            Font = new Font("Segoe UI", 8.5f),
+        });
+
+        _validate = Ui.DialogButton("Valider", DialogResult.OK, new Size(90, 30));
+        _validate.Location = new Point(276, 224);
+        var cancel = Ui.DialogButton("Annuler", DialogResult.Cancel, new Size(90, 30));
+        cancel.Location = new Point(374, 224);
+        Controls.Add(_validate);
+        Controls.Add(cancel);
+        AcceptButton = _validate;
+        CancelButton = cancel;
+
+        UpdateFolderText();
+    }
+
+    public string? Folder => _folder;
+
+    public int Seconds => (int)_seconds.Value;
+
+    public bool SlideshowEnabled => _enabled.Checked;
+
+    private void Browse()
+    {
+        string pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+        using var dialog = new FolderBrowserDialog
+        {
+            Description = "Choisir le dossier des images du diaporama",
+            UseDescriptionForTitle = true,
+            ShowNewFolderButton = false,
+            SelectedPath = _folder is not null && Directory.Exists(_folder) ? _folder : pictures,
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        _folder = dialog.SelectedPath;
+        UpdateFolderText();
+    }
+
+    private void UpdateFolderText()
+    {
+        _folderText.Text = _folder ?? "(aucun dossier choisi)";
+        _imageCount = Program.ListSlideshowImages(_folder).Length;
+        _count.Text = _imageCount switch
+        {
+            0 => "Aucune image trouvée dans ce dossier.",
+            1 => "1 image trouvée.",
+            _ => _imageCount + " images trouvées.",
+        };
+        _count.ForeColor = _imageCount > 0
+            ? Color.FromArgb(134, 239, 172)
+            : Color.FromArgb(170, 170, 180);
+        UpdateValidate();
+    }
+
+    private void UpdateValidate() => _validate.Enabled = !_enabled.Checked || _imageCount > 0;
+
+    private static Label Section(string text, int y) => new()
+    {
+        Text = text,
+        Location = new Point(16, y),
+        AutoSize = true,
+        ForeColor = Color.FromArgb(251, 191, 36),
+        Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+    };
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        Activate();
     }
 }
 

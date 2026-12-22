@@ -110,10 +110,17 @@ L'éclairage est piloté directement par l'application, sans logiciel tiers : **
 - **Fenêtre de cadrage aux proportions exactes de l'écran** : déplacement à la souris, zoom à la molette, validation.
 - Le cadrage est mémorisé et réappliqué au démarrage.
 
+### 🎞 Diaporama
+
+- Clic droit → **Diaporama d'images…** : choix d'un dossier, durée par image réglable de 2 s à 1 h, activation immédiate.
+- Les images du dossier (JPEG, PNG, BMP, GIF) défilent dans l'ordre naturel des noms : `image2` avant `image10`.
+- Le diaporama reprend au démarrage et à la position mémorisée ; une image illisible est ignorée.
+- Le cadrage mémorisé de chaque image est respecté ; choisir une image via le menu arrête le diaporama.
+
 ### 🖱 Zone de notification
 
 - Menu complet au clic droit, icône d'état (allumée / éteinte).
-- **Récapitulatif au survol** : écran, image, fréquence, alignement, tableaux, veille, alarme, thème, RGB et démarrage automatique.
+- **Récapitulatif au survol** : écran, image, diaporama, fréquence, alignement, tableaux, veille, alarme, thème, RGB et démarrage automatique.
 - **Démarrage automatique avec Windows** en un clic.
 
 ---
@@ -136,6 +143,7 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | Valeur | Rôle |
 |---|---|
 | `ImagePath`, `CropPath`, `CropRect` | Image choisie et zone affichée |
+| `SlideshowFolder`, `SlideshowSeconds`, `SlideshowEnabled`, `SlideshowIndex` | Diaporama : dossier, durée par image, activation et position |
 | `RefreshInterval` | Fréquence d'envoi (secondes) |
 | `PanelAlignment`, `VisiblePanels` | Alignement et tableaux affichés (dont `CpuCores`, exclusif ; les tableaux de capteurs avancés sont masqués par défaut) |
 | `CpuCoresColumns` | Disposition du tableau Processeurs logiques : 1 ou 2 colonnes |
