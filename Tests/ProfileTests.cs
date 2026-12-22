@@ -133,4 +133,31 @@ public class ProfileTests
             Registry.CurrentUser.DeleteSubKeyTree(@"Software\EcranLCD-Tests", false);
         }
     }
+
+    [Fact]
+    public void ResetAllSettings_SupprimeReglagesEtProfils()
+    {
+        string root = NewRoot();
+        try
+        {
+            using (RegistryKey key = Registry.CurrentUser.CreateSubKey(root))
+            {
+                key.SetValue("Theme", "Néon");
+                key.SetValue("ProfileName", "Jeu");
+            }
+            Program.SnapshotActiveToProfile("Jeu", root);
+            Assert.True(Program.ProfileExists("Jeu", root));
+
+            Program.ResetAllSettings(root);
+
+            Assert.Null(Registry.CurrentUser.OpenSubKey(root));
+            Assert.Equal(Program.DefaultProfileName, Program.LoadProfileName(root));
+            Assert.Equal(new[] { Program.DefaultProfileName }, Program.ListProfiles(root));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, false);
+            Registry.CurrentUser.DeleteSubKeyTree(@"Software\EcranLCD-Tests", false);
+        }
+    }
 }

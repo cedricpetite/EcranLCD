@@ -3518,6 +3518,13 @@ internal static class Program
         profiles?.DeleteSubKeyTree(name, throwOnMissingSubKey: false);
     }
 
+    // Réinitialisation complète : réglages actifs et profils supprimés, l'application
+    // repart avec ses valeurs d'origine au prochain démarrage.
+    internal static void ResetAllSettings(string? root = null)
+    {
+        Registry.CurrentUser.DeleteSubKeyTree(ResolveSettingsPath(root), throwOnMissingSubKey: false);
+    }
+
     // Écoute le démarrage d'une nouvelle instance après un changement de profil.
     internal static bool WaitForSingleInstance(Mutex mutex, TimeSpan timeout)
     {
@@ -8620,6 +8627,7 @@ internal sealed class TrayContext : ApplicationContext
         };
         _startupItem.Click += (_, _) => ToggleStartup(_startupItem.Checked);
         menu.Items.Add(_startupItem);
+        menu.Items.Add(new ToolStripMenuItem("Choisir une image…", null, (_, _) => ChooseImage()));
         menu.Items.Add(new ToolStripMenuItem("Disposition des tableaux…", null, (_, _) => EditLayout()));
 
         // Mode performance : pendant une partie, seuls le bandeau, les FPS, le système
@@ -9611,6 +9619,9 @@ internal sealed class TrayContext : ApplicationContext
             null, (_, _) => CreateProfile()));
         parent.DropDownItems.Add(new ToolStripMenuItem("Supprimer le profil actuel…",
             null, (_, _) => DeleteCurrentProfile()));
+        parent.DropDownItems.Add(new ToolStripSeparator());
+        parent.DropDownItems.Add(new ToolStripMenuItem("Réinitialiser les paramètres par défaut…",
+            null, (_, _) => ResetAllSettings()));
     }
 
     private void SaveCurrentProfile()
@@ -9736,6 +9747,30 @@ internal sealed class TrayContext : ApplicationContext
         {
             Program.WriteLog("profil (suppression) : " + ex.Message);
             ShowBalloon("Impossible de supprimer le profil : " + ex.Message, ToolTipIcon.Warning);
+        }
+    }
+
+    // Réinitialise tous les réglages et profils, puis relance avec les valeurs d'origine.
+    private void ResetAllSettings()
+    {
+        if (MessageBox.Show(
+                "Réinitialiser tous les réglages et supprimer les profils ?\n\n"
+                + "L'application redémarrera avec les paramètres d'origine : image livrée, "
+                + "thème Classique, tableaux et options par défaut.",
+                "EcranLCD", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            return;
+
+        try
+        {
+            _slideshowTimer.Stop();
+            Program.ResetAllSettings();
+            RestartApplication();
+        }
+        catch (Exception ex)
+        {
+            Program.WriteLog("profil (réinitialisation) : " + ex.Message);
+            ShowBalloon("Impossible de réinitialiser les réglages : " + ex.Message,
+                ToolTipIcon.Warning);
         }
     }
 

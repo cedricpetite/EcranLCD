@@ -86,6 +86,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Enregistrer les réglages actuels** met à jour le profil courant ; **Nouveau profil…** copie les réglages actuels dans un profil nommé et l'active ; **Supprimer le profil actuel…** retire le profil (« Par défaut » est conservé).
 - Le profil actif est enregistré automatiquement à la fermeture ; son nom apparaît dans l'infobulle de l'icône.
 - Un profil reprend **tous** les réglages : image et cadrage, tableau, thème, ARGB, alarme, veille, diaporama, capture F7, etc.
+- **Réinitialiser les paramètres par défaut…** supprime tous les réglages et profils après confirmation, puis relance l'application avec l'image livrée et les options d'origine.
 
 ### 🌡 Alarme de surchauffe
 
@@ -114,7 +115,8 @@ L'éclairage est piloté directement par l'application, sans logiciel tiers : **
 
 ### 🖼 Image et cadrage
 
-- Choix d'un JPEG / PNG / BMP depuis le menu.
+- Clic droit sur l'icône → **Choisir une image…** (ou depuis la fenêtre **Disposition des tableaux…**).
+- Choix d'un JPEG / PNG / BMP ; choisir une image arrête le diaporama en cours.
 - **Fenêtre de cadrage aux proportions exactes de l'écran** : déplacement à la souris, zoom à la molette, validation.
 - Le cadrage est mémorisé et réappliqué au démarrage.
 
@@ -144,7 +146,7 @@ L'éclairage est piloté directement par l'application, sans logiciel tiers : **
 
 1. Récupérez `EcranLCD.exe` (voir [Compilation](#compilation)).
 2. Lancez-le : l'icône apparaît dans la zone de notification.
-3. Clic droit → **Disposition des tableaux…** → **Choisir une image…** pour votre fond d'écran.
+3. Clic droit → **Choisir une image…** pour votre fond d'écran (ou **Disposition des tableaux…** pour tout régler).
 4. Clic droit → **Lancer au démarrage de Windows** si vous le souhaitez.
 
 > **Astuce** : laissez la souris sur l'icône une demi-seconde pour voir d'un coup d'œil tous vos réglages.
