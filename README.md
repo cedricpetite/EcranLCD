@@ -110,10 +110,17 @@ L'éclairage est piloté directement par l'application, sans logiciel tiers : **
 - **Fenêtre de cadrage aux proportions exactes de l'écran** : déplacement à la souris, zoom à la molette, validation.
 - Le cadrage est mémorisé et réappliqué au démarrage.
 
+### 📸 Capture d'écran F7
+
+- Clic droit → **Capture F7 (cadre 360 × 960)** pour activer ou désactiver la touche.
+- F7 affiche un cadre 360 × 960 déplaçable sur tout l'écran (glisser à la souris ou flèches).
+- **Entrée** ou un second **F7** capture la zone ; **Échap** annule.
+- La capture est enregistrée en PNG dans `Images\Diaporama`. Les flèches ajustent le cadre au pixel près.
+
 ### 🎞 Diaporama
 
-- Clic droit → **Diaporama d'images…** : choix d'un dossier, durée par image réglable de 2 s à 1 h, activation immédiate.
-- Les images du dossier (JPEG, PNG, BMP, GIF) défilent dans l'ordre naturel des noms : `image2` avant `image10`.
+- Clic droit → **Diaporama d'images…** : dossier (par défaut `Images\Diaporama`), durée par image réglable de 2 s à 1 h, activation immédiate.
+- Les images du dossier (JPEG, PNG, BMP, GIF), captures F7 comprises, défilent dans l'ordre naturel des noms : `image2` avant `image10`.
 - Le diaporama reprend au démarrage et à la position mémorisée ; une image illisible est ignorée.
 - Le cadrage mémorisé de chaque image est respecté ; choisir une image via le menu arrête le diaporama.
 
@@ -143,7 +150,8 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | Valeur | Rôle |
 |---|---|
 | `ImagePath`, `CropPath`, `CropRect` | Image choisie et zone affichée |
-| `SlideshowFolder`, `SlideshowSeconds`, `SlideshowEnabled`, `SlideshowIndex` | Diaporama : dossier, durée par image, activation et position |
+| `SlideshowFolder`, `SlideshowSeconds`, `SlideshowEnabled`, `SlideshowIndex` | Diaporama : dossier (`Images\Diaporama` par défaut), durée par image, activation et position |
+| `CaptureHotkeyEnabled` | Activation de la capture d'écran par F7 |
 | `RefreshInterval` | Fréquence d'envoi (secondes) |
 | `PanelAlignment`, `VisiblePanels` | Alignement et tableaux affichés (dont `CpuCores`, exclusif ; les tableaux de capteurs avancés sont masqués par défaut) |
 | `CpuCoresColumns` | Disposition du tableau Processeurs logiques : 1 ou 2 colonnes |

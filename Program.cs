@@ -2762,10 +2762,16 @@ internal static class Program
     internal static int NormalizeSlideshowSeconds(int seconds) =>
         Math.Clamp(seconds, MinSlideshowSeconds, MaxSlideshowSeconds);
 
-    internal static string? LoadSlideshowFolder()
+    // Dossier par défaut des captures et du diaporama : Images\Diaporama.
+    internal static string DefaultSlideshowFolder => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Diaporama");
+
+    internal static string LoadSlideshowFolder()
     {
         using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
-        return key?.GetValue("SlideshowFolder") as string is { Length: > 0 } folder ? folder : null;
+        return key?.GetValue("SlideshowFolder") as string is { Length: > 0 } folder
+            ? folder
+            : DefaultSlideshowFolder;
     }
 
     internal static void SaveSlideshowFolder(string? folder)
@@ -2775,6 +2781,38 @@ internal static class Program
             key.DeleteValue("SlideshowFolder", false);
         else
             key.SetValue("SlideshowFolder", folder, RegistryValueKind.String);
+    }
+
+    // Capture d'écran F7 (cadre 360 × 960 déplaçable), désactivée par défaut.
+    internal static bool LoadCaptureHotkeyEnabled()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return key?.GetValue("CaptureHotkeyEnabled") is int value && value != 0;
+    }
+
+    internal static void SaveCaptureHotkeyEnabled(bool enabled)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("CaptureHotkeyEnabled", enabled ? 1 : 0, RegistryValueKind.DWord);
+    }
+
+    // Nom de fichier unique : Capture_AAAA-MM-JJ_HH-MM-SS.png (suffixe _2, _3… si besoin).
+    internal static string NextCapturePath(string folder, DateTime time)
+    {
+        string stem = "Capture_" + time.ToString("yyyy-MM-dd_HH-mm-ss", CultureInfo.InvariantCulture);
+        string path = Path.Combine(folder, stem + ".png");
+        for (int suffix = 2; File.Exists(path); suffix++)
+            path = Path.Combine(folder, stem + "_" + suffix + ".png");
+        return path;
+    }
+
+    // Enregistre la capture en PNG 360 × 960 dans le dossier du diaporama.
+    internal static string SaveCaptureImage(Bitmap bitmap, string folder)
+    {
+        Directory.CreateDirectory(folder);
+        string path = NextCapturePath(folder, DateTime.Now);
+        bitmap.Save(path, ImageFormat.Png);
+        return path;
     }
 
     internal static int LoadSlideshowSeconds()
@@ -8303,10 +8341,17 @@ internal sealed class TrayContext : ApplicationContext
     private readonly Dictionary<Type, Form> _openDialogs = new();
     private readonly ToolStripMenuItem _slideshowItem;
     private readonly System.Windows.Forms.Timer _slideshowTimer;
-    private string? _slideshowFolder;
+    private string _slideshowFolder;
     private int _slideshowSeconds;
     private bool _slideshowEnabled;
     private int _slideshowIndex;
+
+    // Capture d'écran F7 : cadre 360 × 960 déplaçable, enregistré dans Images\Diaporama.
+    private const uint VkF7 = 0x76;
+    private readonly GlobalKeyHook _hotkeyHook;
+    private readonly ToolStripMenuItem _captureItem;
+    private bool _captureHotkeyEnabled;
+    private CaptureFrameForm? _captureFrame;
 
     // Une seule fenêtre ouverte par type : un nouveau clic ramène celle déjà
     // affichée au premier plan (le menu de la zone de notification reste actif
@@ -8357,6 +8402,9 @@ internal sealed class TrayContext : ApplicationContext
         _slideshowSeconds = Program.LoadSlideshowSeconds();
         _slideshowEnabled = Program.LoadSlideshowEnabled();
         _slideshowIndex = Program.LoadSlideshowIndex();
+        _captureHotkeyEnabled = Program.LoadCaptureHotkeyEnabled();
+        _hotkeyHook = new GlobalKeyHook(VkF7);
+        _hotkeyHook.Pressed += () => Post(HandleCaptureHotkey);
         _marshal = new Control();
         _ = _marshal.Handle;
 
@@ -8456,6 +8504,14 @@ internal sealed class TrayContext : ApplicationContext
         _slideshowItem.Click += (_, _) => OpenSlideshowForm();
         menu.Items.Add(_slideshowItem);
 
+        _captureItem = new ToolStripMenuItem("Capture F7 (cadre 360 × 960)")
+        {
+            CheckOnClick = true,
+            Checked = _captureHotkeyEnabled,
+        };
+        _captureItem.Click += (_, _) => ToggleCaptureHotkey(_captureItem.Checked);
+        menu.Items.Add(_captureItem);
+
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("Quitter", null, (_, _) => ExitThread()));
 
@@ -8517,6 +8573,14 @@ internal sealed class TrayContext : ApplicationContext
                 Program.SaveSlideshowEnabled(false);
                 _slideshowItem.Checked = false;
             }
+        }
+
+        if (_captureHotkeyEnabled && !_hotkeyHook.Install())
+        {
+            _captureHotkeyEnabled = false;
+            _captureItem.Checked = false;
+            Program.SaveCaptureHotkeyEnabled(false);
+            Program.WriteLog("capture : impossible d'installer le raccourci F7");
         }
 
         if (_argbMode != "On" || _argbOff)
@@ -8935,19 +8999,19 @@ internal sealed class TrayContext : ApplicationContext
 
     private void ConfigureSlideshow(string? folder, int seconds, bool enabled)
     {
-        _slideshowFolder = folder;
+        _slideshowFolder = string.IsNullOrWhiteSpace(folder) ? Program.DefaultSlideshowFolder : folder;
         _slideshowSeconds = Program.NormalizeSlideshowSeconds(seconds);
-        Program.SaveSlideshowFolder(folder);
+        Program.SaveSlideshowFolder(_slideshowFolder);
         Program.SaveSlideshowSeconds(_slideshowSeconds);
 
-        if (!enabled || string.IsNullOrWhiteSpace(folder))
+        if (!enabled)
         {
             StopSlideshow(true);
             ShowBalloon("Diaporama arrêté.", ToolTipIcon.Info);
             return;
         }
 
-        string[] images = Program.ListSlideshowImages(folder);
+        string[] images = Program.ListSlideshowImages(_slideshowFolder);
         if (images.Length == 0)
         {
             StopSlideshow(true);
@@ -9028,6 +9092,64 @@ internal sealed class TrayContext : ApplicationContext
         StopSlideshow(true);
         ShowBalloon("Diaporama arrêté : aucune image lisible dans le dossier.",
             ToolTipIcon.Warning);
+    }
+
+    // Active ou désactive la touche F7 (cadre de capture 360 × 960).
+    private void ToggleCaptureHotkey(bool enabled)
+    {
+        if (enabled)
+        {
+            if (!_hotkeyHook.Install())
+            {
+                _captureHotkeyEnabled = false;
+                _captureItem.Checked = false;
+                Program.SaveCaptureHotkeyEnabled(false);
+                ShowBalloon("Impossible d'activer la capture F7.", ToolTipIcon.Warning);
+                return;
+            }
+
+            _captureHotkeyEnabled = true;
+            Program.SaveCaptureHotkeyEnabled(true);
+            ShowBalloon("Capture activée : appuyez sur F7 pour placer le cadre 360 × 960.",
+                ToolTipIcon.Info);
+            return;
+        }
+
+        _hotkeyHook.Uninstall();
+        _captureHotkeyEnabled = false;
+        Program.SaveCaptureHotkeyEnabled(false);
+        if (_captureFrame is { IsDisposed: false } frame)
+            frame.Close();
+        ShowBalloon("Capture F7 désactivée.", ToolTipIcon.Info);
+    }
+
+    // F7 : ouvre le cadre déplaçable, ou capture s'il est déjà affiché.
+    private void HandleCaptureHotkey()
+    {
+        if (!_captureHotkeyEnabled)
+            return;
+
+        if (_captureFrame is { IsDisposed: false } open)
+        {
+            open.CaptureNow();
+            return;
+        }
+
+        var frame = new CaptureFrameForm();
+        frame.Captured += path =>
+        {
+            if (ReferenceEquals(_captureFrame, frame))
+                _captureFrame = null;
+            ShowBalloon("Capture enregistrée : " + Path.GetFileName(path), ToolTipIcon.Info);
+        };
+        frame.FormClosed += (_, _) =>
+        {
+            if (ReferenceEquals(_captureFrame, frame))
+                _captureFrame = null;
+        };
+        _captureFrame = frame;
+        frame.Show();
+        frame.Activate();
     }
 
     // Pendant une partie, l'écran est rafraîchi beaucoup plus souvent (graphiques fluides),
@@ -9708,6 +9830,8 @@ internal sealed class TrayContext : ApplicationContext
     protected override void ExitThreadCore()
     {
         StopDiskLight(!_argbOff);
+        _hotkeyHook.Dispose();
+        _captureFrame?.Close();
         _slideshowTimer.Stop();
         _slideshowTimer.Dispose();
         _idle.Stop();
@@ -10480,6 +10604,305 @@ internal sealed class LivePreview : Control
     }
 }
 
+// Crochet clavier global (WH_KEYBOARD_LL) : la touche F7 fonctionne même si un
+// autre programme l'a déjà enregistrée comme raccourci global.
+internal sealed class GlobalKeyHook : IDisposable
+{
+    private const int WhKeyboardLl = 13;
+    private const int WmKeyDown = 0x0100;
+    private const int WmKeyUp = 0x0101;
+    private const int WmSysKeyDown = 0x0104;
+    private const int WmSysKeyUp = 0x0105;
+
+    private delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+    private readonly uint _virtualKey;
+    private readonly HookProc _callback;
+    private IntPtr _hook;
+    private bool _down;
+
+    public event Action? Pressed;
+
+    public GlobalKeyHook(uint virtualKey)
+    {
+        _virtualKey = virtualKey;
+        _callback = OnKey;
+    }
+
+    public bool IsInstalled => _hook != IntPtr.Zero;
+
+    public bool Install()
+    {
+        if (_hook != IntPtr.Zero)
+            return true;
+        _down = false;
+        _hook = SetWindowsHookEx(WhKeyboardLl, _callback, GetModuleHandle(null), 0);
+        return _hook != IntPtr.Zero;
+    }
+
+    public void Uninstall()
+    {
+        if (_hook == IntPtr.Zero)
+            return;
+        UnhookWindowsHookEx(_hook);
+        _hook = IntPtr.Zero;
+        _down = false;
+    }
+
+    private IntPtr OnKey(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0 && Marshal.ReadInt32(lParam) == (int)_virtualKey)
+        {
+            int message = (int)wParam;
+            if (message is WmKeyDown or WmSysKeyDown)
+            {
+                // Ignore la répétition automatique de la touche maintenue.
+                bool repeat = _down;
+                _down = true;
+                if (!repeat)
+                    Pressed?.Invoke();
+                return (IntPtr)1;
+            }
+            if (message is WmKeyUp or WmSysKeyUp)
+            {
+                _down = false;
+                return (IntPtr)1;
+            }
+        }
+        return CallNextHookEx(_hook, nCode, wParam, lParam);
+    }
+
+    public void Dispose() => Uninstall();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetWindowsHookEx(int idHook, HookProc lpfn, IntPtr hMod, uint threadId);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool UnhookWindowsHookEx(IntPtr hook);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CallNextHookEx(IntPtr hook, int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetModuleHandle(string? moduleName);
+}
+
+// Cadre 360 × 960 déplaçable sur tout l'écran ; la capture est enregistrée
+// en PNG dans le dossier par défaut du diaporama (Images\Diaporama).
+internal sealed class CaptureFrameForm : Form
+{
+    private bool _dragging;
+    private Point _dragCursor;
+    private Point _dragOrigin;
+    private bool _busy;
+
+    public event Action<string>? Captured;
+
+    public CaptureFrameForm()
+    {
+        Text = "Capture 360 × 960";
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        TopMost = true;
+        StartPosition = FormStartPosition.Manual;
+        AutoScaleMode = AutoScaleMode.None;
+        KeyPreview = true;
+        BackColor = Color.FromArgb(8, 14, 28);
+        Opacity = 0.4;
+        Cursor = Cursors.SizeAll;
+        DoubleBuffered = true;
+
+        Size = new Size(Program.PanelWidth, Program.PanelHeight);
+        Rectangle work = Screen.FromPoint(Cursor.Position).WorkingArea;
+        Location = ClampToDesktop(new Point(
+            work.Left + (work.Width - Program.PanelWidth) / 2,
+            work.Top + (work.Height - Program.PanelHeight) / 2));
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        ForceForeground(Handle);
+        Activate();
+        Focus();
+    }
+
+    // Prend le premier plan malgré le verrouillage de Windows (F7 vient d'un crochet).
+    private static void ForceForeground(IntPtr window)
+    {
+        IntPtr foreground = GetForegroundWindow();
+        uint foregroundThread = foreground == IntPtr.Zero
+            ? 0
+            : GetWindowThreadProcessId(foreground, out _);
+        uint currentThread = GetCurrentThreadId();
+        bool attached = foregroundThread != 0 && foregroundThread != currentThread
+            && AttachThreadInput(currentThread, foregroundThread, true);
+        try
+        {
+            ShowWindow(window, 5);
+            BringWindowToTop(window);
+            SetForegroundWindow(window);
+        }
+        finally
+        {
+            if (attached)
+                AttachThreadInput(currentThread, foregroundThread, false);
+        }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+
+    [DllImport("user32.dll")]
+    private static extern bool AttachThreadInput(uint attach, uint attachTo, bool value);
+
+    [DllImport("user32.dll")]
+    private static extern bool BringWindowToTop(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr window, int command);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        switch (keyData)
+        {
+            case Keys.Enter:
+                CaptureNow();
+                return true;
+            case Keys.Escape:
+                Close();
+                return true;
+            case Keys.Left:
+                MoveBy(-1, 0);
+                return true;
+            case Keys.Right:
+                MoveBy(1, 0);
+                return true;
+            case Keys.Up:
+                MoveBy(0, -1);
+                return true;
+            case Keys.Down:
+                MoveBy(0, 1);
+                return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left)
+            return;
+        _dragging = true;
+        _dragCursor = Cursor.Position;
+        _dragOrigin = Location;
+        Capture = true;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (!_dragging)
+            return;
+        Point cursor = Cursor.Position;
+        Location = ClampToDesktop(new Point(
+            _dragOrigin.X + cursor.X - _dragCursor.X,
+            _dragOrigin.Y + cursor.Y - _dragCursor.Y));
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        _dragging = false;
+        Capture = false;
+    }
+
+    private void MoveBy(int dx, int dy) =>
+        Location = ClampToDesktop(new Point(Left + dx, Top + dy));
+
+    private static Point ClampToDesktop(Point location)
+    {
+        Rectangle bounds = SystemInformation.VirtualScreen;
+        int maxX = Math.Max(bounds.Left, bounds.Right - Program.PanelWidth);
+        int maxY = Math.Max(bounds.Top, bounds.Bottom - Program.PanelHeight);
+        return new Point(
+            Math.Clamp(location.X, bounds.Left, maxX),
+            Math.Clamp(location.Y, bounds.Top, maxY));
+    }
+
+    // Masque le cadre, capture la zone 360 × 960 puis enregistre le PNG.
+    public void CaptureNow()
+    {
+        if (_busy || IsDisposed)
+            return;
+        _busy = true;
+
+        Rectangle area = new(Location, new Size(Width, Height));
+        Hide();
+        Application.DoEvents();
+        Thread.Sleep(150);
+        Application.DoEvents();
+
+        Bitmap? bitmap = null;
+        try
+        {
+            bitmap = new Bitmap(Width, Height, PixelFormat.Format24bppRgb);
+            using (Graphics g = Graphics.FromImage(bitmap))
+                g.CopyFromScreen(area.Location, Point.Empty, area.Size, CopyPixelOperation.SourceCopy);
+
+            string path = Program.SaveCaptureImage(bitmap, Program.DefaultSlideshowFolder);
+            Captured?.Invoke(path);
+            Close();
+        }
+        catch (Exception ex)
+        {
+            _busy = false;
+            Show();
+            Activate();
+            MessageBox.Show(this, "Capture impossible :\n" + ex.Message, "EcranLCD",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            bitmap?.Dispose();
+        }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        Graphics g = e.Graphics;
+
+        using (var border = new Pen(Color.FromArgb(251, 191, 36), 4f))
+            g.DrawRectangle(border, 2, 2, Width - 5, Height - 5);
+
+        using (var bar = new SolidBrush(Color.FromArgb(230, 18, 24, 38)))
+            g.FillRectangle(bar, 4, 4, Width - 8, 62);
+        using (var title = new SolidBrush(Color.FromArgb(250, 204, 21)))
+        using (var titleFont = new Font("Segoe UI", 11f, FontStyle.Bold))
+            g.DrawString("Capture 360 × 960", titleFont, title, 14, 10);
+        using (var info = new SolidBrush(Color.FromArgb(235, 235, 240)))
+            g.DrawString("Glisser : déplacer · Entrée ou F7 : capturer · Échap : annuler",
+                Ui.Small, info, 14, 36);
+
+        // Repères centraux discrets pour viser la zone.
+        using var guide = new Pen(Color.FromArgb(120, 251, 191, 36)) { DashStyle = DashStyle.Dash };
+        int cx = Width / 2;
+        int cy = Height / 2;
+        g.DrawLine(guide, cx, cy - 24, cx, cy + 24);
+        g.DrawLine(guide, cx - 24, cy, cx + 24, cy);
+    }
+}
+
 // Fenêtre du diaporama : dossier d'images, durée d'affichage et activation.
 internal sealed class SlideshowForm : Form
 {
@@ -10488,12 +10911,12 @@ internal sealed class SlideshowForm : Form
     private readonly NumericUpDown _seconds;
     private readonly CheckBox _enabled;
     private readonly Button _validate;
-    private string? _folder;
+    private string _folder;
     private int _imageCount;
 
-    public SlideshowForm(string? folder, int seconds, bool enabled)
+    public SlideshowForm(string folder, int seconds, bool enabled)
     {
-        _folder = folder;
+        _folder = string.IsNullOrWhiteSpace(folder) ? Program.DefaultSlideshowFolder : folder;
         Text = "Diaporama d'images";
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -10577,7 +11000,7 @@ internal sealed class SlideshowForm : Form
 
         Controls.Add(new Label
         {
-            Text = "Le diaporama remplace l'image affichée tant qu'il est actif.\n"
+            Text = "Dossier par défaut : Images\\Diaporama (captures F7).\n"
                 + "Chaque image garde son propre cadrage.",
             Location = new Point(16, 178),
             AutoSize = true,
@@ -10597,7 +11020,7 @@ internal sealed class SlideshowForm : Form
         UpdateFolderText();
     }
 
-    public string? Folder => _folder;
+    public string Folder => _folder;
 
     public int Seconds => (int)_seconds.Value;
 
@@ -10605,13 +11028,12 @@ internal sealed class SlideshowForm : Form
 
     private void Browse()
     {
-        string pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
         using var dialog = new FolderBrowserDialog
         {
             Description = "Choisir le dossier des images du diaporama",
             UseDescriptionForTitle = true,
             ShowNewFolderButton = false,
-            SelectedPath = _folder is not null && Directory.Exists(_folder) ? _folder : pictures,
+            SelectedPath = Directory.Exists(_folder) ? _folder : Program.DefaultSlideshowFolder,
         };
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
@@ -10622,7 +11044,7 @@ internal sealed class SlideshowForm : Form
 
     private void UpdateFolderText()
     {
-        _folderText.Text = _folder ?? "(aucun dossier choisi)";
+        _folderText.Text = _folder;
         _imageCount = Program.ListSlideshowImages(_folder).Length;
         _count.Text = _imageCount switch
         {

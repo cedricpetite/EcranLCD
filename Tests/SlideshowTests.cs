@@ -77,4 +77,60 @@ public class SlideshowTests
     {
         Assert.Equal(expected, Program.NormalizeSlideshowSeconds(seconds));
     }
+
+    [Fact]
+    public void DefaultSlideshowFolder_PointeVersImagesDiaporama()
+    {
+        string pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+        Assert.Equal(Path.Combine(pictures, "Diaporama"), Program.DefaultSlideshowFolder);
+        Assert.Equal("Diaporama", Path.GetFileName(Program.DefaultSlideshowFolder));
+    }
+
+    [Fact]
+    public void NextCapturePath_NommeParDateEtAjouteUnSuffixeUnique()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "EcranLCD-capture-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var time = new DateTime(2026, 12, 22, 10, 45, 30);
+            string first = Program.NextCapturePath(folder, time);
+            Assert.Equal("Capture_2026-12-22_10-45-30.png", Path.GetFileName(first));
+
+            File.WriteAllText(first, string.Empty);
+            string second = Program.NextCapturePath(folder, time);
+            Assert.Equal("Capture_2026-12-22_10-45-30_2.png", Path.GetFileName(second));
+
+            File.WriteAllText(second, string.Empty);
+            string third = Program.NextCapturePath(folder, time);
+            Assert.Equal("Capture_2026-12-22_10-45-30_3.png", Path.GetFileName(third));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SaveCaptureImage_CreeLeDossierEtEnregistreUnPng360x960()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "EcranLCD-capture-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var bitmap = new Bitmap(Program.PanelWidth, Program.PanelHeight);
+            string path = Program.SaveCaptureImage(bitmap, folder);
+
+            Assert.True(File.Exists(path));
+            Assert.Equal(".png", Path.GetExtension(path));
+            Assert.StartsWith(folder, path);
+            using var loaded = new Bitmap(path);
+            Assert.Equal(360, loaded.Width);
+            Assert.Equal(960, loaded.Height);
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+                Directory.Delete(folder, recursive: true);
+        }
+    }
 }
