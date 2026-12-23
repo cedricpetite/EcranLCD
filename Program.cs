@@ -558,7 +558,8 @@ internal static class Program
             try
             {
                 string? error = null;
-                using var light = new ArgbLighting.DiskLight();
+                ArgbZone.TryParse(Program.LoadDiskLightZone(), out ArgbZone zone);
+                using var light = new ArgbLighting.DiskLight(zone);
                 light.Error += message => error = message;
                 light.Start();
                 int duration = int.TryParse(Environment.GetEnvironmentVariable("ECRANLCD_DISK_LIGHT_MS"),
@@ -569,7 +570,7 @@ internal static class Program
                 light.Stop(true);
                 if (error is not null)
                     throw new ArgbException(error);
-                File.WriteAllText(target, "OK : voyant disque terminé, couleurs GPU restaurées.");
+                File.WriteAllText(target, "OK : voyant disque terminé, couleurs de la zone restaurées.");
                 return 0;
             }
             catch (Exception ex)
@@ -2993,7 +2994,7 @@ internal static class Program
         key?.DeleteValue("ArgbZones", false);
     }
 
-    // Voyant d'activité disque sur la zone « Top Side » des GPU ASRock compatibles.
+    // Voyant d'activité disque sur la zone ARGB choisie (Top Side du GPU par défaut).
     internal static bool LoadDiskActivityLight()
     {
         using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
@@ -3004,6 +3005,20 @@ internal static class Program
     {
         using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
         key.SetValue("DiskActivityLight", enabled ? 1 : 0, RegistryValueKind.DWord);
+    }
+
+    // Zone utilisée par le voyant d'activité disque (par défaut le « Top Side » du GPU).
+    internal static string LoadDiskLightZone()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return ArgbLighting.NormalizeDiskLightZone(key?.GetValue("DiskLightZone") as string);
+    }
+
+    internal static void SaveDiskLightZone(string zoneId)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("DiskLightZone", ArgbLighting.NormalizeDiskLightZone(zoneId),
+            RegistryValueKind.String);
     }
 
     // Alarme de surchauffe : activée ou non, et seuil de déclenchement (60-100 °C).
@@ -6737,7 +6752,7 @@ internal readonly record struct ArgbZone(bool IsBoard, int Index)
     internal static string GpuLabel(int channel) => channel switch
     {
         AsrockGpuProtocol.ArgbHeaderChannel => "En-tête ARGB",
-        AsrockGpuProtocol.TopSideChannel => "Top Side (voyant disque)",
+        AsrockGpuProtocol.TopSideChannel => "Top Side",
         AsrockGpuProtocol.FanChannel => "Ventilateur",
         _ => "Canal " + channel.ToString(CultureInfo.InvariantCulture),
     };
@@ -7466,13 +7481,6 @@ internal sealed class AsrockGpuController : IDisposable
             AsrockGpuProtocol.SpeedDefault, AsrockGpuProtocol.BrightnessDefault, color);
     }
 
-    internal void SetTopSide(RgbColor color)
-    {
-        if (!HasChannel(AsrockGpuProtocol.TopSideChannel))
-            throw new ArgbException("Le canal « Top Side » est introuvable sur le GPU ASRock.");
-        SetChannelColor(AsrockGpuProtocol.TopSideChannel, color);
-    }
-
     // Couleur générale en mode Direct (une seule trame pour tous les canaux),
     // puis couleurs propres aux canaux en mode Static.
     internal void ApplyColors(RgbColor? defaultColor, IReadOnlyDictionary<int, RgbColor>? zoneColors = null)
@@ -7524,8 +7532,14 @@ internal static class ArgbLighting
     internal static RgbColor FromPacked(int value) =>
         new((byte)((value >> 16) & 0xFF), (byte)((value >> 8) & 0xFF), (byte)(value & 0xFF));
 
-    // Zone du voyant d'activité disque (canal Top Side du GPU).
+    // Zone du voyant d'activité disque (canal Top Side du GPU par défaut).
     internal const string DiskLightZoneId = "gpu:6";
+
+    // Zone retenue pour le voyant disque : identifiant connu, sinon Top Side du GPU.
+    internal static string NormalizeDiskLightZone(string? id) =>
+        ArgbZone.TryParse(id, out ArgbZone zone) && ArgbZone.Catalog.Contains(zone)
+            ? zone.Id
+            : DiskLightZoneId;
 
     // Analyse la valeur ArgbZones du registre : « board:2=FF0000;gpu:6=00FF00 ».
     // Les entrées mal formées ou les zones inconnues sont ignorées.
@@ -7576,10 +7590,10 @@ internal static class ArgbLighting
         return defaultPacked;
     }
 
-    // Couleur de repos du voyant disque : couleur propre au Top Side si définie,
+    // Couleur de repos du voyant disque : couleur propre à la zone si définie,
     // sinon couleur générale.
-    internal static int? DiskLightIdlePacked() =>
-        EffectivePacked(Program.LoadArgbColor(), Program.LoadArgbZoneColors(), DiskLightZoneId);
+    internal static int? DiskLightIdlePacked(string zoneId) =>
+        EffectivePacked(Program.LoadArgbColor(), Program.LoadArgbZoneColors(), zoneId);
 
     internal static bool HasSavedColors() =>
         Program.LoadArgbColor() is not null || Program.LoadArgbZoneColors().Count > 0;
@@ -7906,25 +7920,40 @@ internal static class ArgbLighting
         return FromPacked(idlePacked);
     }
 
-    // Voyant d'activité sur le « Top Side » du GPU. Seul le canal Top Side est
-    // écrit en mode Static ; les autres zones conservent leur couleur.
+    // Voyant d'activité sur la zone choisie (Top Side du GPU par défaut). Seule
+    // cette zone est écrite en mode Static ; les autres conservent leur couleur.
     internal sealed class DiskLight : IDisposable
     {
         private readonly DiskActivityMeter _meter = new();
         private readonly CancellationTokenSource _cancel = new();
         private readonly Thread _thread;
+        private readonly ArgbZone _zone;
         private RgbColor _idleColor = null!;
         private AsrockGpuController? _gpu;
+        private PolychromeUsbController? _board;
         private bool _restore;
 
         public event Action<string>? Error;
 
-        public DiskLight()
+        public DiskLight(ArgbZone zone)
         {
+            _zone = zone;
             _thread = new Thread(Run) { IsBackground = true, Name = "DiskActivityLight" };
         }
 
         public void Start() => _thread.Start();
+
+        // Écrit la couleur sur la seule zone surveillée, en série avec les réglages manuels.
+        private void Write(RgbColor color)
+        {
+            lock (Sync)
+            {
+                if (_zone.IsBoard)
+                    _board!.SetZoneColor(_zone.Index, color);
+                else
+                    _gpu!.SetChannelColor(_zone.Index, color);
+            }
+        }
 
         private void Run()
         {
@@ -7932,11 +7961,19 @@ internal static class ArgbLighting
             {
                 lock (Sync)
                 {
-                    int packed = DiskLightIdlePacked()
+                    int packed = DiskLightIdlePacked(_zone.Id)
                         ?? throw new ArgbException("Choisissez d'abord une couleur ARGB pour le voyant disque.");
                     _idleColor = FromPacked(packed);
-                    _gpu = AsrockGpuController.Open();
-                    _gpu.SetTopSide(_idleColor);
+                    if (_zone.IsBoard)
+                    {
+                        _board = PolychromeUsbController.Open();
+                        _board.SetZoneColor(_zone.Index, _idleColor);
+                    }
+                    else
+                    {
+                        _gpu = AsrockGpuController.Open();
+                        _gpu.SetChannelColor(_zone.Index, _idleColor);
+                    }
                 }
 
                 RgbColor visible = _idleColor;
@@ -7962,8 +7999,7 @@ internal static class ArgbLighting
                     int packed = ToPacked(visible);
                     if (packed != lastPacked)
                     {
-                        lock (Sync)
-                            _gpu!.SetTopSide(visible);
+                        Write(visible);
                         lastPacked = packed;
                     }
                     Thread.Sleep(50);
@@ -7979,12 +8015,11 @@ internal static class ArgbLighting
             }
             finally
             {
-                if (_restore && _gpu is not null)
+                if (_restore && (_board is not null || _gpu is not null))
                 {
                     try
                     {
-                        lock (Sync)
-                            _gpu.SetTopSide(_idleColor);
+                        Write(_idleColor);
                     }
                     catch (Exception ex)
                     {
@@ -7992,6 +8027,7 @@ internal static class ArgbLighting
                     }
                 }
                 _gpu?.Dispose();
+                _board?.Dispose();
                 _meter.Dispose();
             }
         }
@@ -8807,12 +8843,16 @@ internal sealed class TrayContext : ApplicationContext
     private void StartDiskLight()
     {
         if (!_diskActivityEnabled || _argbOff || _argbMode == "Off"
-            || (_argbMode == "Auto" && Program.IsWithinArgbAutoWindow())
-            || Program.LoadArgbColor() is null)
+            || (_argbMode == "Auto" && Program.IsWithinArgbAutoWindow()))
+            return;
+
+        string zoneId = Program.LoadDiskLightZone();
+        if (!ArgbZone.TryParse(zoneId, out ArgbZone zone)
+            || ArgbLighting.DiskLightIdlePacked(zone.Id) is null)
             return;
 
         StopDiskLight(false);
-        var light = new ArgbLighting.DiskLight();
+        var light = new ArgbLighting.DiskLight(zone);
         light.Error += OnDiskLightError;
         lock (_diskLightGate)
             _diskLight = light;
@@ -8862,6 +8902,25 @@ internal sealed class TrayContext : ApplicationContext
             ? "Voyant disque activé : couleur choisie au repos, jaune en lecture, rouge en écriture, violet pour les deux."
             : "Voyant d'activité disque désactivé.", ToolTipIcon.Info);
     }
+
+    // Zone du voyant disque : le voyant repart sur la nouvelle zone s'il est actif.
+    internal void SetDiskLightZone(string zoneId)
+    {
+        if (_argbBusy)
+        {
+            NotifyArgbState();
+            return;
+        }
+        Program.SaveDiskLightZone(zoneId);
+        if (_diskActivityEnabled)
+        {
+            StopDiskLight(true);
+            StartDiskLight();
+        }
+        NotifyArgbState();
+    }
+
+    internal string DiskLightZone => Program.LoadDiskLightZone();
 
     // Choix de la fenêtre ARGB : Allumé, Éteint ou Automatique.
     internal void SetArgbMode(string mode)
@@ -11563,10 +11622,12 @@ internal sealed class ArgbForm : Form
     private readonly RadioButton _auto;
     private readonly CheckBox _noColor;
     private readonly CheckBox _diskLight;
+    private readonly ComboBox _diskZone;
     private readonly FlowLayoutPanel _zonePanel;
     private readonly Button _zoneReset;
     private readonly List<(ArgbZone Zone, Button Button, Label State)> _zoneRows = new();
     private readonly List<(Button Button, Color Color)> _swatches = new();
+    private bool _updating;
 
     public ArgbForm(TrayContext owner)
     {
@@ -11580,7 +11641,7 @@ internal sealed class ArgbForm : Form
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.FromArgb(24, 24, 28);
         ForeColor = Color.FromArgb(220, 220, 228);
-        ClientSize = new Size(420, 560);
+        ClientSize = new Size(420, 592);
 
         Controls.Add(Section("Mode", 12));
         var modeRow = new FlowLayoutPanel
@@ -11658,20 +11719,39 @@ internal sealed class ArgbForm : Form
 
         _diskLight = new CheckBox
         {
-            Text = "Voyant disque GPU (jaune : lecture, rouge : écriture)",
+            Text = "Voyant d'activité disque (jaune : lecture, rouge : écriture)",
             Location = new Point(16, 154),
             AutoSize = true,
             ForeColor = Color.FromArgb(220, 220, 228),
             Font = new Font("Segoe UI", 8.5f),
         };
-        tip.SetToolTip(_diskLight, "Zone « Top Side » : couleur choisie au repos, jaune en lecture, rouge en écriture, violet pour les deux.");
+        tip.SetToolTip(_diskLight, "Couleur choisie au repos sur la zone sélectionnée, jaune en lecture, rouge en écriture, violet pour les deux.");
         _diskLight.Click += (_, _) => _owner.SetDiskActivityEnabled(_diskLight.Checked);
         Controls.Add(_diskLight);
 
-        Controls.Add(Section("Zones", 180));
+        _diskZone = new ComboBox
+        {
+            Location = new Point(16, 178),
+            Size = new Size(388, 24),
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            BackColor = Color.FromArgb(45, 45, 54),
+            ForeColor = Color.FromArgb(220, 220, 228),
+            FlatStyle = FlatStyle.Flat,
+        };
+        tip.SetToolTip(_diskZone, "Zone utilisée par le voyant d'activité disque.");
+        foreach (ArgbZone zone in ArgbZone.Catalog)
+            _diskZone.Items.Add(new ZoneChoice(zone.Id, zone.DisplayName));
+        _diskZone.SelectedIndexChanged += (_, _) =>
+        {
+            if (!_updating && _diskZone.SelectedItem is ZoneChoice choice)
+                _owner.SetDiskLightZone(choice.Id);
+        };
+        Controls.Add(_diskZone);
+
+        Controls.Add(Section("Zones", 210));
         _zonePanel = new FlowLayoutPanel
         {
-            Location = new Point(16, 200),
+            Location = new Point(16, 230),
             Size = new Size(388, 316),
             AutoScroll = true,
             FlowDirection = FlowDirection.TopDown,
@@ -11685,7 +11765,7 @@ internal sealed class ArgbForm : Form
         _zoneReset = new Button
         {
             Text = "Retirer les couleurs de zones",
-            Location = new Point(16, 524),
+            Location = new Point(16, 554),
             Size = new Size(190, 26),
             FlatStyle = FlatStyle.Flat,
             UseVisualStyleBackColor = false,
@@ -11696,7 +11776,7 @@ internal sealed class ArgbForm : Form
         Controls.Add(_zoneReset);
 
         var close = Ui.DialogButton("Fermer", DialogResult.OK, new Size(90, 30));
-        close.Location = new Point(314, 524);
+        close.Location = new Point(314, 554);
         Controls.Add(close);
         AcceptButton = close;
         CancelButton = close;
@@ -11771,6 +11851,12 @@ internal sealed class ArgbForm : Form
         return "≈ " + best;
     }
 
+    // Élément de la liste des zones : identifiant et libellé.
+    private sealed record ZoneChoice(string Id, string Text)
+    {
+        public override string ToString() => Text;
+    }
+
     private static Label Section(string text, int y) => new()
     {
         Text = text,
@@ -11812,6 +11898,17 @@ internal sealed class ArgbForm : Form
         _noColor.Checked = current is null;
         _diskLight.Checked = _owner.DiskActivityEnabled;
 
+        var zones = Program.LoadArgbZoneColors();
+        string diskZoneId = _owner.DiskLightZone;
+        _updating = true;
+        for (int i = 0; i < _diskZone.Items.Count; i++)
+        {
+            if (_diskZone.Items[i] is ZoneChoice choice && choice.Id == diskZoneId)
+                _diskZone.SelectedIndex = i;
+        }
+        _updating = false;
+        bool diskZoneReady = ArgbLighting.EffectivePacked(current, zones, diskZoneId) is not null;
+
         foreach ((Button button, Color color) in _swatches)
         {
             int packed = (color.R << 16) | (color.G << 8) | color.B;
@@ -11823,13 +11920,13 @@ internal sealed class ArgbForm : Form
         bool enabled = !_owner.ArgbBusy;
         _on.Enabled = _off.Enabled = _auto.Enabled = enabled;
         _noColor.Enabled = enabled;
-        _diskLight.Enabled = enabled && current is not null;
+        _diskLight.Enabled = enabled && diskZoneReady;
+        _diskZone.Enabled = enabled && _owner.DiskActivityEnabled;
         _zonePanel.Enabled = enabled;
         _zoneReset.Enabled = enabled;
         foreach ((Button button, _) in _swatches)
             button.Enabled = enabled;
 
-        var zones = Program.LoadArgbZoneColors();
         foreach ((ArgbZone zone, Button button, Label state) in _zoneRows)
         {
             int? packed = ArgbLighting.EffectivePacked(current, zones, zone.Id);

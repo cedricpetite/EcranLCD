@@ -31,7 +31,7 @@ public class ArgbZoneTests
     public void Labels_CorrespondentAuMateriel()
     {
         Assert.Equal("En-tête ARGB 1", ArgbZone.BoardLabel(2));
-        Assert.Equal("Top Side (voyant disque)", ArgbZone.GpuLabel(6));
+        Assert.Equal("Top Side", ArgbZone.GpuLabel(6));
         Assert.Equal("En-tête ARGB", ArgbZone.GpuLabel(3));
         Assert.Equal("Zone 9", ArgbZone.BoardLabel(9));
     }

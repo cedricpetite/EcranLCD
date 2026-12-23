@@ -138,4 +138,15 @@ public class ArgbNativeTests
     [InlineData(0xF00000, "≈ Rouge")]
     public void ArgbColorName_NommeLaCouleur(int packed, string expected) =>
         Assert.Equal(expected, ArgbForm.ArgbColorName(packed));
+
+    // Zone du voyant disque : identifiant connu conservé, sinon Top Side du GPU.
+    [Theory]
+    [InlineData("gpu:6", "gpu:6")]
+    [InlineData("gpu:3", "gpu:3")]
+    [InlineData("board:2", "board:2")]
+    [InlineData("gpu:9", "gpu:6")]
+    [InlineData("", "gpu:6")]
+    [InlineData(null, "gpu:6")]
+    public void NormalizeDiskLightZone_GardeUneZoneConnue(string? id, string expected) =>
+        Assert.Equal(expected, ArgbLighting.NormalizeDiskLightZone(id));
 }
