@@ -8632,8 +8632,6 @@ internal sealed class TrayContext : ApplicationContext
         _startupItem.Click += (_, _) => ToggleStartup(_startupItem.Checked);
         menu.Items.Add(_startupItem);
 
-        menu.Items.Add(new ToolStripMenuItem("Disposition des tableaux…", null, (_, _) => EditLayout()));
-
         // Mode performance : pendant une partie, seuls le bandeau, les FPS, le système
         // et les températures restent affichés.
         var performanceItem = new ToolStripMenuItem("Mode performance en jeu")
@@ -8669,6 +8667,7 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(wallpaperMenu);
 
         menu.Items.Add(new ToolStripMenuItem("Éclairage ARGB…", null, (_, _) => OpenArgbForm()));
+        menu.Items.Add(new ToolStripMenuItem("Disposition des tableaux…", null, (_, _) => EditLayout()));
 
         _captureItem = new ToolStripMenuItem("Capture F7 (cadre 360 × 960)")
         {
