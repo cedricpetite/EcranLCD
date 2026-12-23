@@ -11564,10 +11564,9 @@ internal sealed class ArgbForm : Form
     private readonly RadioButton _auto;
     private readonly CheckBox _noColor;
     private readonly CheckBox _diskLight;
-    private readonly ComboBox _zoneCombo;
-    private readonly Button _zoneColor;
+    private readonly FlowLayoutPanel _zonePanel;
     private readonly Button _zoneReset;
-    private readonly Label _zoneState;
+    private readonly List<(ArgbZone Zone, Button Button, Label State)> _zoneRows = new();
     private readonly List<(Button Button, Color Color)> _swatches = new();
 
     public ArgbForm(TrayContext owner)
@@ -11582,7 +11581,7 @@ internal sealed class ArgbForm : Form
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.FromArgb(24, 24, 28);
         ForeColor = Color.FromArgb(220, 220, 228);
-        ClientSize = new Size(420, 300);
+        ClientSize = new Size(420, 548);
 
         Controls.Add(Section("Mode", 12));
         var modeRow = new FlowLayoutPanel
@@ -11670,56 +11669,24 @@ internal sealed class ArgbForm : Form
         _diskLight.Click += (_, _) => _owner.SetDiskActivityEnabled(_diskLight.Checked);
         Controls.Add(_diskLight);
 
-        Controls.Add(Section("Zone", 180));
-        _zoneCombo = new ComboBox
+        Controls.Add(Section("Zones", 180));
+        _zonePanel = new FlowLayoutPanel
         {
             Location = new Point(16, 200),
-            Size = new Size(280, 24),
-            DropDownStyle = ComboBoxStyle.DropDownList,
-            BackColor = Color.FromArgb(45, 45, 54),
-            ForeColor = Color.FromArgb(220, 220, 228),
-            FlatStyle = FlatStyle.Flat,
+            Size = new Size(388, 300),
+            AutoScroll = true,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            BackColor = Color.FromArgb(18, 18, 22),
         };
         foreach (ArgbZone zone in ArgbZone.Catalog)
-            _zoneCombo.Items.Add(new ZoneChoice(zone.Id, zone.DisplayName));
-        _zoneCombo.SelectedIndex = 0;
-        _zoneCombo.SelectedIndexChanged += (_, _) => RefreshState();
-        Controls.Add(_zoneCombo);
-
-        _zoneColor = new Button
-        {
-            Text = "Couleur…",
-            Location = new Point(306, 199),
-            Size = new Size(98, 26),
-            FlatStyle = FlatStyle.Flat,
-            UseVisualStyleBackColor = false,
-            BackColor = Color.FromArgb(45, 45, 54),
-            ForeColor = Color.FromArgb(220, 220, 228),
-        };
-        _zoneColor.Click += (_, _) =>
-        {
-            if (_zoneCombo.SelectedItem is not ZoneChoice choice)
-                return;
-            if (choice.Id.Length == 0)
-                _owner.ChooseArgbColor();
-            else
-                _owner.ChooseArgbZoneColor(choice.Id);
-        };
-        Controls.Add(_zoneColor);
-
-        _zoneState = new Label
-        {
-            Location = new Point(16, 228),
-            AutoSize = true,
-            ForeColor = Color.FromArgb(170, 170, 180),
-            Font = new Font("Segoe UI", 8.5f),
-        };
-        Controls.Add(_zoneState);
+            _zonePanel.Controls.Add(CreateZoneRow(zone));
+        Controls.Add(_zonePanel);
 
         _zoneReset = new Button
         {
             Text = "Retirer les couleurs de zones",
-            Location = new Point(16, 248),
+            Location = new Point(16, 508),
             Size = new Size(190, 26),
             FlatStyle = FlatStyle.Flat,
             UseVisualStyleBackColor = false,
@@ -11730,10 +11697,79 @@ internal sealed class ArgbForm : Form
         Controls.Add(_zoneReset);
 
         var close = Ui.DialogButton("Fermer", DialogResult.OK, new Size(90, 30));
-        close.Location = new Point(314, 260);
+        close.Location = new Point(314, 508);
         Controls.Add(close);
         AcceptButton = close;
         CancelButton = close;
+    }
+
+    // Une ligne par zone : nom de la zone, bouton de couleur et nom de la couleur.
+    private Control CreateZoneRow(ArgbZone zone)
+    {
+        var row = new Panel
+        {
+            Size = new Size(356, 26),
+            Margin = new Padding(0, 1, 0, 1),
+            BackColor = Color.Transparent,
+        };
+        row.Controls.Add(new Label
+        {
+            Text = zone.DisplayName,
+            Location = new Point(4, 5),
+            Size = new Size(150, 18),
+            ForeColor = Color.FromArgb(210, 210, 220),
+            Font = new Font("Segoe UI", 8.5f),
+        });
+
+        var button = new Button
+        {
+            Location = new Point(158, 2),
+            Size = new Size(72, 22),
+            FlatStyle = FlatStyle.Flat,
+            UseVisualStyleBackColor = false,
+            BackColor = Color.FromArgb(45, 45, 54),
+            ForeColor = Color.FromArgb(220, 220, 228),
+            Font = new Font("Consolas", 8f),
+            Text = "Couleur…",
+        };
+        button.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 80);
+        button.Click += (_, _) => _owner.ChooseArgbZoneColor(zone.Id);
+        row.Controls.Add(button);
+
+        var state = new Label
+        {
+            Location = new Point(236, 5),
+            Size = new Size(114, 18),
+            ForeColor = Color.FromArgb(170, 170, 180),
+            Font = new Font("Segoe UI", 8.5f),
+        };
+        row.Controls.Add(state);
+
+        _zoneRows.Add((zone, button, state));
+        return row;
+    }
+
+    // Nom de la couleur : nom exact de la palette, sinon teinte la plus proche.
+    internal static string ArgbColorName(int packed)
+    {
+        Color color = Color.FromArgb((packed >> 16) & 0xFF, (packed >> 8) & 0xFF, packed & 0xFF);
+        string best = "Couleur";
+        int bestDistance = int.MaxValue;
+        foreach ((string name, Color preset) in TrayContext.ArgbColorPresets)
+        {
+            int dr = preset.R - color.R;
+            int dg = preset.G - color.G;
+            int db = preset.B - color.B;
+            int distance = dr * dr + dg * dg + db * db;
+            if (distance == 0)
+                return name;
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                best = name;
+            }
+        }
+        return "≈ " + best;
     }
 
     private static Label Section(string text, int y) => new()
@@ -11789,27 +11825,32 @@ internal sealed class ArgbForm : Form
         _on.Enabled = _off.Enabled = _auto.Enabled = enabled;
         _noColor.Enabled = enabled;
         _diskLight.Enabled = enabled && current is not null;
-        _zoneCombo.Enabled = enabled;
-        _zoneColor.Enabled = enabled;
+        _zonePanel.Enabled = enabled;
         _zoneReset.Enabled = enabled;
         foreach ((Button button, _) in _swatches)
             button.Enabled = enabled;
 
-        if (_zoneCombo.SelectedItem is ZoneChoice choice)
+        var zones = Program.LoadArgbZoneColors();
+        foreach ((ArgbZone zone, Button button, Label state) in _zoneRows)
         {
-            var zones = Program.LoadArgbZoneColors();
-            int? packed = choice.Id.Length == 0 ? current
-                : ArgbLighting.EffectivePacked(current, zones, choice.Id);
-            _zoneState.Text = packed is int value
-                ? "Couleur : #" + value.ToString("X6", System.Globalization.CultureInfo.InvariantCulture)
-                    + (choice.Id.Length == 0 ? " (générale)" : " (zone)")
-                : "Aucune couleur définie pour cette zone.";
+            int? packed = ArgbLighting.EffectivePacked(current, zones, zone.Id);
+            bool own = zones.ContainsKey(zone.Id);
+            button.Enabled = enabled;
+            if (packed is int value)
+            {
+                Color color = Color.FromArgb((value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF);
+                button.BackColor = color;
+                button.ForeColor = color.GetBrightness() > 0.55f ? Color.Black : Color.White;
+                button.Text = "#" + value.ToString("X6", System.Globalization.CultureInfo.InvariantCulture);
+                state.Text = ArgbColorName(value) + (own ? "" : " (générale)");
+            }
+            else
+            {
+                button.BackColor = Color.FromArgb(45, 45, 54);
+                button.ForeColor = Color.FromArgb(220, 220, 228);
+                button.Text = "Couleur…";
+                state.Text = "Aucune";
+            }
         }
-    }
-
-    // Élément de la liste des zones : identifiant vide pour la couleur générale.
-    private sealed record ZoneChoice(string Id, string Text)
-    {
-        public override string ToString() => Text;
     }
 }

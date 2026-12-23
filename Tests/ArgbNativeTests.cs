@@ -128,4 +128,14 @@ public class ArgbNativeTests
     public void ShouldReapplyArgbAtStartup_RespecteModeExtinctionEtProfil(
         string mode, bool off, bool afterRestart, bool expected) =>
         Assert.Equal(expected, TrayContext.ShouldReapplyArgbAtStartup(mode, off, afterRestart));
+
+    // Nom affiché à côté de chaque zone de la fenêtre ARGB.
+    [Theory]
+    [InlineData(0xFF0000, "Rouge")]
+    [InlineData(0x00FF00, "Vert")]
+    [InlineData(0x00FFFF, "Cyan")]
+    [InlineData(0xFFFFFF, "Blanc")]
+    [InlineData(0xF00000, "≈ Rouge")]
+    public void ArgbColorName_NommeLaCouleur(int packed, string expected) =>
+        Assert.Equal(expected, ArgbForm.ArgbColorName(packed));
 }
