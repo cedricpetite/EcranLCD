@@ -7,7 +7,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Modifié
 
-- **Fenêtre Éclairage ARGB** : toutes les zones de la carte mère et du GPU sont listées en permanence, chacune avec un bouton « Couleur… » et le nom de la couleur choisie à côté (nom de la palette le plus proche pour une teinte personnalisée). Une zone sans couleur propre affiche la couleur générale avec la mention « (générale) ».
+- **Fenêtre Éclairage ARGB** : toutes les zones de la carte mère et du GPU sont listées en permanence, sans ascenseur, chacune avec un bouton « Couleur… » et le nom de la couleur choisie à côté (nom de la palette le plus proche pour une teinte personnalisée). Une zone sans couleur propre affiche la couleur générale avec la mention « (générale) ».
 
 ### Corrigé
 
