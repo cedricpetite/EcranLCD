@@ -76,7 +76,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 
 ### 🎨 Thèmes
 
-- **Classique**, **Néon** et **Hologramme** : palettes complètes, rayon des panneaux, transparence, épaisseur des liserés.
+- **Classique**, **Néon**, **Néon rose** et **Hologramme** : palettes complètes, rayon des panneaux, transparence, épaisseur des liserés. « Néon rose » reprend le rose magenta et le bleu électrique du boîtier.
 - Changement à chaud depuis le menu, appliqué immédiatement à l'écran.
 
 ### 🗂 Profils

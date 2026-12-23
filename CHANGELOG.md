@@ -20,6 +20,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Ajouté
 
+- **Thème « Néon rose »** : nouvelle palette rose magenta et bleu électrique inspirée de l'éclairage du boîtier, avec liserés magenta et accents bleus, violets et cyan.
 - **Réinitialisation des réglages** : « Profils → Réinitialiser les paramètres par défaut… » remet les réglages actifs à leurs valeurs d'origine après confirmation et relance l'application ; les profils enregistrés sont conservés.
 - **Menu Fond d'écran** : « Choisir une image… » et « Diaporama d'images… » sont regroupés dans le sous-menu « Fond d'écran » du menu de l'icône.
 - **Profils de réglages** : sous-menu « Profils » avec le profil « Par défaut » et tous les profils créés (`HKCU\Software\EcranLCD\Profiles\<nom>`). Chaque profil copie l'ensemble des valeurs du registre ; un clic enregistre le profil courant, charge le profil choisi et relance l'application. « Enregistrer les réglages actuels », « Nouveau profil… » et « Supprimer le profil actuel… » gèrent les profils ; le profil actif (`ProfileName`) est sauvegardé à la sortie et affiché dans l'infobulle.

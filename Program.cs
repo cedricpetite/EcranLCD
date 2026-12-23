@@ -23,7 +23,7 @@ using Microsoft.Win32;
 
 namespace EcranLCD;
 
-// Palette et style des tableaux. Trois thèmes complets, interchangeables à chaud.
+// Palette et style des tableaux. Quatre thèmes complets, interchangeables à chaud.
 internal sealed class Theme
 {
     internal static readonly Theme Classique = new(
@@ -44,6 +44,15 @@ internal sealed class Theme
         Color.FromArgb(0, 255, 220), Color.FromArgb(0, 255, 180),
         Color.FromArgb(255, 0, 200), 22);
 
+    internal static readonly Theme NeonRose = new(
+        "Néon rose", 8f, Color.FromArgb(14, 6, 24), 230,
+        Color.FromArgb(255, 0, 170), 150, 1.5f,
+        Color.FromArgb(214, 170, 226), Color.FromArgb(255, 240, 252), Color.FromArgb(248, 226, 246),
+        Color.FromArgb(255, 0, 170), Color.FromArgb(0, 170, 255),
+        Color.FromArgb(170, 90, 255), Color.FromArgb(255, 80, 200), Color.FromArgb(80, 160, 255),
+        Color.FromArgb(190, 90, 255), Color.FromArgb(0, 200, 255),
+        Color.FromArgb(110, 30, 130), 28);
+
     internal static readonly Theme Hologramme = new(
         "Hologramme", 20f, Color.FromArgb(240, 248, 255), 228,
         Color.FromArgb(40, 90, 140), 100, 1f,
@@ -53,7 +62,7 @@ internal sealed class Theme
         Color.FromArgb(0, 150, 160), Color.FromArgb(0, 150, 110),
         Color.FromArgb(30, 60, 90), 30);
 
-    internal static readonly Theme[] All = { Classique, Neon, Hologramme };
+    internal static readonly Theme[] All = { Classique, Neon, NeonRose, Hologramme };
 
     private static Theme _current = Classique;
 

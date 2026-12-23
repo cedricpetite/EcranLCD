@@ -7,6 +7,7 @@ public class ThemeTests
     public void Find_TrouveParNom()
     {
         Assert.Same(Theme.Neon, Theme.Find("Néon"));
+        Assert.Same(Theme.NeonRose, Theme.Find("Néon rose"));
         Assert.Same(Theme.Hologramme, Theme.Find("Hologramme"));
     }
 
