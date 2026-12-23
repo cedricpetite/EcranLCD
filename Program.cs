@@ -6771,6 +6771,14 @@ internal readonly record struct ArgbZone(bool IsBoard, int Index)
         }
     }
 
+    // Zones inutiles sur ce boîtier, masquées dans les listes de la fenêtre ARGB.
+    private static readonly int[] HiddenBoardZones = { 0, 1, 5 };
+
+    internal static bool IsHiddenFromUi(ArgbZone zone) =>
+        zone.IsBoard && HiddenBoardZones.Contains(zone.Index);
+
+    internal static IEnumerable<ArgbZone> UiCatalog => Catalog.Where(zone => !IsHiddenFromUi(zone));
+
     internal static bool TryParse(string? id, out ArgbZone zone)
     {
         zone = default;
@@ -11739,7 +11747,7 @@ internal sealed class ArgbForm : Form
             FlatStyle = FlatStyle.Flat,
         };
         tip.SetToolTip(_diskZone, "Zone utilisée par le voyant d'activité disque.");
-        foreach (ArgbZone zone in ArgbZone.Catalog)
+        foreach (ArgbZone zone in ArgbZone.UiCatalog)
             _diskZone.Items.Add(new ZoneChoice(zone.Id, zone.DisplayName));
         _diskZone.SelectedIndexChanged += (_, _) =>
         {
@@ -11758,7 +11766,7 @@ internal sealed class ArgbForm : Form
             WrapContents = false,
             BackColor = Color.FromArgb(18, 18, 22),
         };
-        foreach (ArgbZone zone in ArgbZone.Catalog)
+        foreach (ArgbZone zone in ArgbZone.UiCatalog)
             _zonePanel.Controls.Add(CreateZoneRow(zone));
         Controls.Add(_zonePanel);
 

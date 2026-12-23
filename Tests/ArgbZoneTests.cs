@@ -50,6 +50,19 @@ public class ArgbZoneTests
     }
 
     [Fact]
+    public void UiCatalog_MasqueLesZonesInutiles()
+    {
+        var zones = ArgbZone.UiCatalog.Select(zone => zone.Id).ToArray();
+
+        Assert.Equal(8, zones.Length);
+        Assert.DoesNotContain("board:0", zones);
+        Assert.DoesNotContain("board:1", zones);
+        Assert.DoesNotContain("board:5", zones);
+        Assert.Contains("board:2", zones);
+        Assert.Contains("gpu:6", zones);
+    }
+
+    [Fact]
     public void ParseZoneColors_LitLesEntreesValidesEtIgnoreLesAutres()
     {
         var colors = ArgbLighting.ParseZoneColors(
