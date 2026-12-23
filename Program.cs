@@ -11649,7 +11649,7 @@ internal sealed class ArgbForm : Form
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.FromArgb(24, 24, 28);
         ForeColor = Color.FromArgb(220, 220, 228);
-        ClientSize = new Size(420, 592);
+        ClientSize = new Size(420, 504);
 
         Controls.Add(Section("Mode", 12));
         var modeRow = new FlowLayoutPanel
@@ -11760,7 +11760,7 @@ internal sealed class ArgbForm : Form
         _zonePanel = new FlowLayoutPanel
         {
             Location = new Point(16, 230),
-            Size = new Size(388, 316),
+            Size = new Size(388, 228),
             AutoScroll = true,
             FlowDirection = FlowDirection.TopDown,
             WrapContents = false,
@@ -11773,7 +11773,7 @@ internal sealed class ArgbForm : Form
         _zoneReset = new Button
         {
             Text = "Retirer les couleurs de zones",
-            Location = new Point(16, 554),
+            Location = new Point(16, 466),
             Size = new Size(190, 26),
             FlatStyle = FlatStyle.Flat,
             UseVisualStyleBackColor = false,
@@ -11784,7 +11784,7 @@ internal sealed class ArgbForm : Form
         Controls.Add(_zoneReset);
 
         var close = Ui.DialogButton("Fermer", DialogResult.OK, new Size(90, 30));
-        close.Location = new Point(314, 554);
+        close.Location = new Point(314, 466);
         Controls.Add(close);
         AcceptButton = close;
         CancelButton = close;
