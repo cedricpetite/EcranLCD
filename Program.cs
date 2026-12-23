@@ -6740,12 +6740,12 @@ internal readonly record struct ArgbZone(bool IsBoard, int Index)
     {
         0 => "En-tête RGB 1",
         1 => "En-tête RGB 2",
-        2 => "En-tête ARGB 1",
-        3 => "En-tête ARGB 2",
+        2 => "Cpu",
+        3 => "Général",
         4 => "PCH",
         5 => "Capot E/S",
         6 => "PCB",
-        7 => "En-tête ARGB 3 / Audio",
+        7 => "Alimentation",
         _ => "Zone " + type.ToString(CultureInfo.InvariantCulture),
     };
 

@@ -7,6 +7,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Modifié
 
+- **Noms des zones ARGB** : les zones de la carte mère affichées s'appellent Cpu, Général, PCH, PCB et Alimentation (les autres zones restent inchangées).
 - **Listes de zones ARGB allégées** : les en-têtes RGB 1 et 2 et le capot E/S, inutilisés sur ce boîtier, sont masqués dans la liste des zones et dans le choix de zone du voyant disque.
 - **Zone du voyant d'activité disque au choix** : la fenêtre Éclairage ARGB propose une liste déroulante de toutes les zones (carte mère et GPU) pour le voyant disque, mémorisée dans `DiskLightZone` (`gpu:6`, « Top Side », par défaut). La couleur de repos suit la couleur propre à la zone si elle existe, sinon la couleur générale.
 - **Fenêtre Éclairage ARGB** : toutes les zones de la carte mère et du GPU sont listées en permanence, sans ascenseur, chacune avec un bouton « Couleur… » et le nom de la couleur choisie à côté (nom de la palette le plus proche pour une teinte personnalisée). Une zone sans couleur propre affiche la couleur générale avec la mention « (générale) ».
