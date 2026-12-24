@@ -1663,7 +1663,26 @@ internal static class Program
 
         lock (FpsWatermarkGate)
         {
+            string text = fps.ToString("0", CultureInfo.InvariantCulture);
+            using var center = new StringFormat
+            {
+                Alignment = StringAlignment.Center,
+                LineAlignment = StringAlignment.Center,
+                FormatFlags = StringFormatFlags.NoWrap,
+            };
+            // Le nombre reste sur une seule ligne et occupe au plus la largeur du
+            // graphique : sa taille suit la hauteur disponible puis la largeur.
             int size = Math.Max(16, (int)Math.Round(graphHeight * 0.45f));
+            float maxWidth = Math.Max(1f, graph.Width - 12f);
+            for (int attempt = 0; attempt < 8; attempt++)
+            {
+                using var probe = new Font("Segoe UI", size, FontStyle.Bold, GraphicsUnit.Pixel);
+                float width = g.MeasureString(text, probe, PointF.Empty, center).Width;
+                if (width <= maxWidth)
+                    break;
+                int reduced = (int)Math.Floor(size * (maxWidth / width) * 0.98f);
+                size = Math.Max(10, Math.Min(size - 1, reduced));
+            }
             if (_fpsWatermarkFont is null || _fpsWatermarkSize != size)
             {
                 _fpsWatermarkFont?.Dispose();
@@ -1672,13 +1691,7 @@ internal static class Program
             }
 
             using var brush = new SolidBrush(Color.FromArgb(130, 251, 191, 36));
-            using var center = new StringFormat
-            {
-                Alignment = StringAlignment.Center,
-                LineAlignment = StringAlignment.Center,
-            };
-            g.DrawString(fps.ToString("0", CultureInfo.InvariantCulture),
-                _fpsWatermarkFont, brush, graph, center);
+            g.DrawString(text, _fpsWatermarkFont, brush, graph, center);
         }
     }
 

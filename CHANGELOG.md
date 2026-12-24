@@ -7,6 +7,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Modifié
 
+- **Tableau FPS du jeu** : le grand nombre de FPS reste sur une seule ligne en mode performance ; sa taille s'ajuste pour occuper au plus la largeur de l'écran au lieu de déborder caractère par caractère.
 - **Tableau Ventilateurs** : la ligne CPU est retirée ; la pompe et le boîtier lisaient des canaux inversés et affichent désormais les bonnes vitesses (canaux 2 et 3 échangés).
 - **Choix de l'image remis dans le menu** : « Choisir une image… » est de retour dans « Fond d'écran » et retiré de « Disposition des tableaux… », avec « Recharger l'image » supprimé. Le filtre propose d'abord toutes les images (PNG, JPEG, BMP, GIF), PNG compris, et non plus les seuls JPEG.
 - **Noms des zones ARGB** : les zones de la carte mère affichées s'appellent Cpu, Général, PCH, PCB et Alimentation (les autres zones restent inchangées).

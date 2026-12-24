@@ -45,7 +45,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Horloge** : heure courante, en grand.
 - **Disques** : lettre, nom, espace total / utilisé / libre pour chaque disque fixe ou amovible - l'espace libre passe en rouge quand il devient critique (moins de 10 % ou moins de 5 Go).
 - **Réseau** : débits montant et descendant lissés sur 2 secondes, avec les courbes des 60 dernières secondes dont la couleur évolue avec le débit (jusqu'à 100 Mo/s en réception et 150 Mo/s en émission).
-- **FPS du jeu** : images par seconde du jeu au premier plan, avec la courbe des 60 dernières secondes et le nombre d'images affiché en grand, en jaune translucide, au centre du graphique - affiché uniquement en mode performance.
+- **FPS du jeu** : images par seconde du jeu au premier plan, avec la courbe des 60 dernières secondes et le nombre d'images affiché en grand, en jaune translucide, au centre du graphique - affiché uniquement en mode performance. Le nombre reste sur une seule ligne et sa taille s'ajuste pour occuper la largeur de l'écran.
 - **Système** : quatre courbes (CPU, RAM, disque, GPU), les valeurs courantes et le débit disque en lecture/écriture.
 - **Processus** : les trois applications les plus gourmandes en CPU, avec leur consommation CPU et leur mémoire.
 - **Températures** : CPU, GPU et SSD avec jauges colorées.
