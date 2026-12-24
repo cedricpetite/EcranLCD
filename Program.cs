@@ -8712,6 +8712,8 @@ internal sealed class TrayContext : ApplicationContext
 
         // Fond d'écran : image fixe ou diaporama de dossier.
         var wallpaperMenu = new ToolStripMenuItem("Fond d'écran");
+        wallpaperMenu.DropDownItems.Add(new ToolStripMenuItem("Choisir une image…",
+            null, (_, _) => ChooseImage()));
         _slideshowItem = new ToolStripMenuItem("Diaporama d'images…") { Checked = _slideshowEnabled };
         _slideshowItem.Click += (_, _) => OpenSlideshowForm();
         wallpaperMenu.DropDownItems.Add(_slideshowItem);
@@ -9217,21 +9219,6 @@ internal sealed class TrayContext : ApplicationContext
         UpdateTrayText();
     }
 
-    private void ReloadImage()
-    {
-        try
-        {
-            StopSlideshow(false);
-            _renderer.SetSource(Program.LoadPanelImage(_imagePath, Program.LoadImageCrop(_imagePath)));
-            ShowBalloon("Image rechargée.", ToolTipIcon.Info);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show("Impossible de charger l'image :\n" + ex.Message, "EcranLCD",
-                MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
-    }
-
     // Ouvre la fenêtre du diaporama : dossier, durée d'affichage et activation.
     internal void OpenSlideshowForm()
     {
@@ -9436,8 +9423,7 @@ internal sealed class TrayContext : ApplicationContext
     {
         if (FocusOpenDialog<LayoutForm>())
             return;
-        using var form = new LayoutForm(_renderer.PreviewLayout, _intervalSeconds,
-            ChooseImage, ReloadImage);
+        using var form = new LayoutForm(_renderer.PreviewLayout, _intervalSeconds);
         if (ShowDialogOnce(form) != DialogResult.OK)
             return;
 
@@ -10345,7 +10331,7 @@ internal sealed class LayoutForm : Form
 
     public LayoutForm(Func<Program.PanelKind, Program.PanelKind[], Program.PanelAlignment,
         Program.PanelKind, int, Bitmap?> preview,
-        double interval, Action chooseImage, Action reloadImage)
+        double interval)
     {
         Text = "Disposition des tableaux";
         FormBorderStyle = FormBorderStyle.FixedSingle;
@@ -10363,8 +10349,6 @@ internal sealed class LayoutForm : Form
 
         _editor = new LayoutEditor { Dock = DockStyle.Fill };
         _editor.Changed += (_, _) => UpdateValidate();
-        _editor.ChooseImageRequested += (_, _) => chooseImage();
-        _editor.ReloadImageRequested += (_, _) => reloadImage();
 
         var previewTitle = new Label
         {
@@ -10539,10 +10523,6 @@ internal sealed class LayoutEditor : Control
     private RectangleF _screen;
 
     public event EventHandler? Changed;
-
-    // Actions du menu de l'image, proposées sous la liste.
-    public event EventHandler? ChooseImageRequested;
-    public event EventHandler? ReloadImageRequested;
 
     public LayoutEditor()
     {
@@ -10825,29 +10805,10 @@ internal sealed class LayoutEditor : Control
                 g.DrawString("Auto", Ui.Small, autoText, autoBox.Right + 4, y + 1);
             }
         }
-
-        // Actions de l'image, sous la liste.
-        for (int i = 0; i < 2; i++)
-        {
-            RectangleF button = ButtonRect(i);
-            using (var fill = new SolidBrush(Color.FromArgb(32, 32, 38)))
-                g.FillRectangle(fill, button);
-            using (var border = new Pen(Color.FromArgb(80, 80, 92)))
-                g.DrawRectangle(border, button.X, button.Y, button.Width, button.Height);
-            using var text = new SolidBrush(Color.FromArgb(220, 220, 228));
-            g.DrawString(i == 0 ? "Choisir une image…" : "Recharger l'image", Ui.Small, text,
-                button.X + 8, button.Y + 5);
-        }
     }
 
     private static RectangleF AutoBoxRect(float y) =>
         new(ListWidth - AutoZoneWidth + 12, y + 4, 11, 11);
-
-    private RectangleF ButtonRect(int index)
-    {
-        float y = MarginPx + _order.Count * RowHeight + 12 + index * 34;
-        return new RectangleF(8, y, ListWidth - 24, 26);
-    }
 
     private void DrawBlock(Graphics g, RectangleF block, Program.PanelKind kind, bool dragging)
     {
@@ -10908,17 +10869,6 @@ internal sealed class LayoutEditor : Control
                     ToggleAutoHeight(kind);
                 else
                     Toggle(row);
-                return;
-            }
-
-            for (int i = 0; i < 2; i++)
-            {
-                if (!ButtonRect(i).Contains(e.X, e.Y))
-                    continue;
-                if (i == 0)
-                    ChooseImageRequested?.Invoke(this, EventArgs.Empty);
-                else
-                    ReloadImageRequested?.Invoke(this, EventArgs.Empty);
                 return;
             }
             return;

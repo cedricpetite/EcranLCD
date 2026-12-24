@@ -36,7 +36,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Alignement des tableaux** en haut ou en bas de l'écran.
 - **Tableaux activables individuellement** : chacun peut être masqué sans toucher aux autres. Les sept tableaux de capteurs avancés (Ventilateurs, Alimentation, GPU avancé, SSD, Mémoire, Réseau avancé, Audio) sont décochés par défaut pour ne pas dépasser la hauteur de l'écran ; ils s'activent dans la fenêtre de disposition. Le tableau **Processeurs logiques** est exclusif : le sélectionner décoche tous les autres tableaux et remplit toute la hauteur de l'écran ; cocher un autre tableau le décoche automatiquement.
 - **Remplissage automatique réglable** : si la pile n'occupe pas toute la hauteur, les tableaux à graphique (Réseau, FPS, Système) s'étirent pour occuper 100 % de l'écran ; dans la fenêtre de disposition, une case **Auto** à côté de Réseau et de Système permet de désactiver cet étirement pour chacun (le tableau garde alors sa taille naturelle). L'horloge se réduit au contraire si tout ne tient pas.
-- **Disposition visuelle** : une fenêtre réunit la liste de tous les tableaux (cases à cocher, plus une case « Auto » pour Réseau et Système, et le tableau exclusif « Processeurs logiques »), les actions « Choisir une image… » et « Recharger l'image », un aperçu de l'écran LCD à l'échelle - qui ne montre que les tableaux cochés, déplaçables par glisser -, un aperçu en direct de la trame réellement affichée avec la disposition en cours d'édition, l'alignement des tableaux, la fréquence de rafraîchissement et une liste déroulante « Processeurs logiques » pour choisir entre 1 colonne × 20 lignes et 2 colonnes × 10 lignes. La validation est refusée si la pile dépasse l'écran.
+- **Disposition visuelle** : une fenêtre réunit la liste de tous les tableaux (cases à cocher, plus une case « Auto » pour Réseau et Système, et le tableau exclusif « Processeurs logiques »), un aperçu de l'écran LCD à l'échelle - qui ne montre que les tableaux cochés, déplaçables par glisser -, un aperçu en direct de la trame réellement affichée avec la disposition en cours d'édition, l'alignement des tableaux, la fréquence de rafraîchissement et une liste déroulante « Processeurs logiques » pour choisir entre 1 colonne × 20 lignes et 2 colonnes × 10 lignes. La validation est refusée si la pile dépasse l'écran.
 - **Horloge élastique** : elle se réduit automatiquement (police comprise) pour que tous les autres tableaux visibles tiennent entièrement dans l'écran.
 - **Extinction de l'écran** d'un clic (l'image noire remplace l'affichage).
 
@@ -115,7 +115,7 @@ L'éclairage est piloté directement par l'application, sans logiciel tiers : **
 
 ### 🖼 Image et cadrage
 
-- Clic droit sur l'icône → **Disposition des tableaux… → Choisir une image…**.
+- Clic droit sur l'icône → **Fond d'écran → Choisir une image…**.
 - Choix d'un PNG, JPEG, BMP ou GIF (par défaut tous les formats sont visibles, PNG compris) ; choisir une image arrête le diaporama en cours.
 - **Fenêtre de cadrage aux proportions exactes de l'écran** : déplacement à la souris, zoom à la molette, validation.
 - Le cadrage est mémorisé et réappliqué au démarrage.
@@ -132,7 +132,7 @@ L'éclairage est piloté directement par l'application, sans logiciel tiers : **
 - Clic droit → **Fond d'écran → Diaporama d'images…** : dossier (par défaut `Images\Diaporama`), durée par image réglable de 2 s à 1 h, activation immédiate.
 - Les images du dossier (JPEG, PNG, BMP, GIF), captures F7 comprises, défilent dans l'ordre naturel des noms : `image2` avant `image10`.
 - Le diaporama reprend au démarrage et à la position mémorisée ; une image illisible est ignorée.
-- Le cadrage mémorisé de chaque image est respecté ; choisir une image via **Disposition des tableaux…** arrête le diaporama.
+- Le cadrage mémorisé de chaque image est respecté ; choisir une image via le menu arrête le diaporama.
 
 ### 🖱 Zone de notification
 
@@ -146,7 +146,7 @@ L'éclairage est piloté directement par l'application, sans logiciel tiers : **
 
 1. Récupérez `EcranLCD.exe` (voir [Compilation](#compilation)).
 2. Lancez-le : l'icône apparaît dans la zone de notification.
-3. Clic droit → **Disposition des tableaux… → Choisir une image…** pour votre fond d'écran (la même fenêtre règle aussi les tableaux).
+3. Clic droit → **Fond d'écran → Choisir une image…** pour votre fond d'écran (ou **Disposition des tableaux…** pour tout régler).
 4. Clic droit → **Lancer au démarrage de Windows** si vous le souhaitez.
 
 > **Astuce** : laissez la souris sur l'icône une demi-seconde pour voir d'un coup d'œil tous vos réglages.

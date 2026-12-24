@@ -7,7 +7,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Modifié
 
-- **Choix de l'image simplifié** : l'entrée en double « Fond d'écran → Choisir une image… » est retirée ; le choix se fait uniquement via « Disposition des tableaux… → Choisir une image… ». Le filtre propose d'abord toutes les images (PNG, JPEG, BMP, GIF), PNG compris, et non plus les seuls JPEG.
+- **Choix de l'image remis dans le menu** : « Choisir une image… » est de retour dans « Fond d'écran » et retiré de « Disposition des tableaux… », avec « Recharger l'image » supprimé. Le filtre propose d'abord toutes les images (PNG, JPEG, BMP, GIF), PNG compris, et non plus les seuls JPEG.
 - **Noms des zones ARGB** : les zones de la carte mère affichées s'appellent Cpu, Général, PCH, PCB et Alimentation (les autres zones restent inchangées).
 - **Listes de zones ARGB allégées** : les en-têtes RGB 1 et 2 et le capot E/S, inutilisés sur ce boîtier, sont masqués dans la liste des zones et dans le choix de zone du voyant disque.
 - **Zone du voyant d'activité disque au choix** : la fenêtre Éclairage ARGB propose une liste déroulante de toutes les zones (carte mère et GPU) pour le voyant disque, mémorisée dans `DiskLightZone` (`gpu:6`, « Top Side », par défaut). La couleur de repos suit la couleur propre à la zone si elle existe, sinon la couleur générale.
