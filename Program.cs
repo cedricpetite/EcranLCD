@@ -8712,8 +8712,6 @@ internal sealed class TrayContext : ApplicationContext
 
         // Fond d'écran : image fixe ou diaporama de dossier.
         var wallpaperMenu = new ToolStripMenuItem("Fond d'écran");
-        wallpaperMenu.DropDownItems.Add(new ToolStripMenuItem("Choisir une image…",
-            null, (_, _) => ChooseImage()));
         _slideshowItem = new ToolStripMenuItem("Diaporama d'images…") { Checked = _slideshowEnabled };
         _slideshowItem.Click += (_, _) => OpenSlideshowForm();
         wallpaperMenu.DropDownItems.Add(_slideshowItem);
@@ -10201,15 +10199,17 @@ internal sealed class TrayContext : ApplicationContext
             _renderer.RemakeBase();
     }
 
-    // Ouvre une boîte de dialogue Windows standard pour choisir un JPEG.
+    // Ouvre une boîte de dialogue Windows standard pour choisir une image.
     private void ChooseImage()
     {
         string? folder = Path.GetDirectoryName(_imagePath);
         using var dialog = new OpenFileDialog
         {
             Title = "Choisir l'image de l'écran LCD",
-            Filter = "Images JPEG (*.jpg;*.jpeg)|*.jpg;*.jpeg"
-                + "|Toutes les images|*.jpg;*.jpeg;*.png;*.bmp;*.gif"
+            Filter = "Toutes les images (*.png;*.jpg;*.jpeg;*.bmp;*.gif)"
+                + "|*.png;*.jpg;*.jpeg;*.bmp;*.gif"
+                + "|Images PNG (*.png)|*.png"
+                + "|Images JPEG (*.jpg;*.jpeg)|*.jpg;*.jpeg"
                 + "|Tous les fichiers|*.*",
             CheckFileExists = true,
             InitialDirectory = Directory.Exists(folder)
