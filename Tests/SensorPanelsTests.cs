@@ -39,8 +39,8 @@ public class SensorPanelsTests
 
     [Theory]
     [InlineData(1, "CPU")]
-    [InlineData(2, "Pompe")]
-    [InlineData(3, "Boîtier 1")]
+    [InlineData(2, "Boîtier 1")]
+    [InlineData(3, "Pompe")]
     [InlineData(7, "Boîtier 5")]
     [InlineData(9, "Ventilateur 9")]
     public void FanLabel_CorrespondAuxEnTetesDeLaCarteMere(int index, string expected)

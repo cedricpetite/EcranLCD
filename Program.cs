@@ -963,7 +963,7 @@ internal static class Program
     private const float SleepPanelHeight = 64f;
     private const float HardwarePanelHeight = 116f;
     private const float ProcessesPanelHeight = 104f;
-    private const float FansPanelHeight = 112f;
+    private const float FansPanelHeight = 91f;
     private const float PowerPanelHeight = 104f;
     private const float GpuAdvancedPanelHeight = 132f;
     private const float StoragePanelHeight = 100f;
@@ -1917,7 +1917,7 @@ internal static class Program
     }
 
 
-    // Panneau « Ventilateurs » : CPU, pompe, boîtier et GPU (tr/min).
+    // Panneau « Ventilateurs » : pompe, boîtier et GPU (tr/min).
     private static void DrawFansPanel(Graphics g, float top)
     {
         var panel = new RectangleF(PanelLeft, top, PanelWidthPx, FansPanelHeight);
@@ -1951,8 +1951,8 @@ internal static class Program
 
         (string Label, double? Rpm)[] rows =
         {
-            ("CPU", Rpm("CPU")), ("Pompe", Rpm("Pompe")),
-            ("Boîtier", caseRpm), ("GPU", Rpm("GPU")),
+            ("Pompe", Rpm("Pompe")), ("Boîtier", caseRpm),
+            ("GPU", Rpm("GPU")),
         };
 
         for (int i = 0; i < rows.Length; i++)
@@ -4279,12 +4279,12 @@ internal static class ThermalInfo
         cpu <= 0 && gpu <= 0 ? 0 : cpu + gpu + 60;
 
     // Correspondance des canaux du SuperIO Nuvoton avec les en-têtes de la
-    // carte mère ASRock (CPU_FAN1, CPU_FAN2/WP, CHA_FAN1 à CHA_FAN5/WP).
+    // carte mère ASRock (CPU_FAN1, CHA_FAN1/WP, CPU_FAN2/WP, CHA_FAN2 à CHA_FAN5/WP).
     internal static string FanLabel(int index) => index switch
     {
         1 => "CPU",
-        2 => "Pompe",
-        3 => "Boîtier 1",
+        2 => "Boîtier 1",
+        3 => "Pompe",
         4 => "Boîtier 2",
         5 => "Boîtier 3",
         6 => "Boîtier 4",

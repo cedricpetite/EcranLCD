@@ -7,6 +7,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Modifié
 
+- **Tableau Ventilateurs** : la ligne CPU est retirée ; la pompe et le boîtier lisaient des canaux inversés et affichent désormais les bonnes vitesses (canaux 2 et 3 échangés).
 - **Choix de l'image remis dans le menu** : « Choisir une image… » est de retour dans « Fond d'écran » et retiré de « Disposition des tableaux… », avec « Recharger l'image » supprimé. Le filtre propose d'abord toutes les images (PNG, JPEG, BMP, GIF), PNG compris, et non plus les seuls JPEG.
 - **Noms des zones ARGB** : les zones de la carte mère affichées s'appellent Cpu, Général, PCH, PCB et Alimentation (les autres zones restent inchangées).
 - **Listes de zones ARGB allégées** : les en-têtes RGB 1 et 2 et le capot E/S, inutilisés sur ce boîtier, sont masqués dans la liste des zones et dans le choix de zone du voyant disque.
