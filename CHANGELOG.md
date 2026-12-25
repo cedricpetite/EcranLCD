@@ -17,6 +17,11 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 ### Corrigé
 
+- **Capteurs et réseau** : la température SSD suit le relevé courant au lieu de conserver son maximum historique ; le lissage réseau sur 2 s ne compte plus un delta hors fenêtre. Le tableau Réseau avancé réinitialise ses mesures au changement d'interface ou de passerelle, et son ping ICMP passe par WMI pour rester compatible avec les règles pare-feu de l'application. Le timeout de `netsh` interrompt désormais réellement un processus Wi-Fi bloqué.
+- **Capture FPS** : PresentMon et le mode performance s'arrêtent quand le jeu est fermé ou quitte le premier plan. `SnippingTool` n'est plus détecté comme un jeu.
+- **Éclairage ARGB** : le voyant disque accepte une couleur propre à sa zone sans couleur générale, redémarre après un échec ARGB si l'état précédent le permet, et ne peut plus être interrompu par le bouton de couleur personnalisé pendant une opération. La case « Ne plus imposer de couleur au démarrage » tient aussi compte des couleurs de zones.
+- **Ressources et affichage** : handles disques, processus, objets WMI, `ToolTip` et `StringFormat` sont désormais libérés. Le compteur de SSD supplémentaires n'écrase plus l'en-tête des erreurs.
+- **Nettoyage** : suppression de `GlobalKeyHook.IsInstalled`, de `PolychromeProtocol.Commit` et des données mémoire inutilisées `Manufacturer` / `PartNumber`, sans changement de comportement.
 - **Réglages ARGB après un changement de profil** : la couleur, les couleurs de zones et l'extinction du profil chargé sont réappliquées au redémarrage, même en mode « Allumé » (le comportement du démarrage normal ne change pas).
 
 ## [1.6.0] - 2026-12-22

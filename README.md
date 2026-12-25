@@ -54,7 +54,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **GPU avancé** : températures cœur, hotspot, mémoire et VRM, ventilateur, charge, fréquences cœur et mémoire, et occupation de la VRAM.
 - **SSD** : température, usure (pourcentage utilisé), heures de fonctionnement et erreurs SMART signalées pour chaque disque (trois premiers affichés).
 - **Mémoire** : occupation (Go utilisés / total et pourcentage), nombre de modules, capacité, type (DDR4, DDR5…), fréquence configurée, emplacements occupés et timings (non exposés par Windows : « Timings n/d »).
-- **Réseau avancé** : interface active, adresse IP locale, passerelle, SSID et signal Wi-Fi le cas échéant, débit du lien, latence, gigue et pertes mesurées par ping ICMP vers la passerelle locale uniquement (aucun trafic Internet).
+- **Réseau avancé** : interface active, adresse IP locale, passerelle, SSID et signal Wi-Fi le cas échéant, débit du lien, latence, gigue et pertes mesurées par ping ICMP WMI vers la passerelle locale uniquement (aucun trafic Internet). Le ping passe par WMI pour rester compatible avec les règles pare-feu de l'application ; l'historique est réinitialisé quand l'interface ou la passerelle change.
 - **Audio** : périphérique de sortie par défaut, volume et sourdine via Core Audio.
 
 <img src="docs/capteurs-avances.png" width="195" alt="Sept tableaux de capteurs avancés">
@@ -64,15 +64,15 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 
 ### 🎮 FPS du jeu
 
-- **Mode performance en jeu** : pendant une partie, les tableaux Horloge, Disques, Réseau, Matériel et Mise en veille sont masqués automatiquement et un bandeau « MODE PERFORMANCE ACTIVE » apparaît au-dessus des FPS, du système et des températures - les tableaux FPS et Système s'étirent alors pour remplir tout l'écran. La configuration normale revient à la fermeture du jeu (réglage « Mode performance en jeu » dans le menu, actif par défaut). Si le tableau **Processeurs logiques** est sélectionné, il reste seul affiché plein écran et la cadence accélérée en jeu s'applique à ses courbes.
+- **Mode performance en jeu** : pendant une partie, les tableaux Horloge, Disques, Réseau, Matériel et Mise en veille sont masqués automatiquement et un bandeau « MODE PERFORMANCE ACTIVE » apparaît au-dessus des FPS, du système et des températures - les tableaux FPS et Système s'étirent alors pour remplir tout l'écran. La configuration normale revient à la fermeture du jeu ou quand il quitte le plein écran (réglage « Mode performance en jeu » dans le menu, actif par défaut). Si le tableau **Processeurs logiques** est sélectionné, il reste seul affiché plein écran et la cadence accélérée en jeu s'applique à ses courbes.
 
 - **Mesure automatique** des images par seconde du jeu au premier plan (fenêtre plein écran) : FPS glissant sur la dernière seconde, rafraîchi à la cadence de l'écran, avec un graphique sur 60 secondes dont l'échelle part de 0-200 FPS et s'agrandit automatiquement par pas de 50 FPS si le jeu dépasse (la courbe reste bornée au panneau).
-- **Affichage lié à la partie** : le tableau apparaît quand un jeu plein écran est lancé et disparaît quand il est fermé - le graphique repart de zéro à chaque nouveau jeu.
+- **Affichage lié à la partie** : le tableau apparaît quand un jeu plein écran est lancé et disparaît quand il est fermé ou passe au second plan - le graphique repart de zéro à chaque nouveau jeu.
 - **Courbe colorée selon les FPS** : verte (≥ 60, fluide), ambre (30 à 60), rouge (< 30, saccadé) - segment par segment - et le nombre d'images par seconde est affiché en grand, en jaune translucide, au centre du graphique.
 - **Statistiques de la partie** sous le graphique : moyenne, 1 % low, 0,1 % low et minimum, calculés sur les temps de frame réels.
 - Capture par **PresentMon** (ETW, aucune injection dans le jeu, compatible avec tous les GPU et anti-triches).
 - Le tableau FPS est **réservé au mode performance** : il apparaît pendant une partie avec le bandeau, le système et les températures, et la première capture demande l'**élévation** (une demande UAC par session), ensuite silencieuse.
-- La capture tourne dans une copie élevée de l'application et transmet ses données par un canal local ; **rien n'est écrit sur le disque** et elle s'arrête avec l'application.
+- La capture tourne dans une copie élevée de l'application et transmet ses données par un canal local ; **rien n'est écrit sur le disque** et elle s'arrête avec le jeu, la sortie du plein écran ou l'application.
 
 ### 🎨 Thèmes
 
@@ -103,7 +103,7 @@ Tous les réglages sont réunis dans la fenêtre **Éclairage ARGB…** (clic dr
 - **Mode** : allumé, éteint, ou automatique (**AUTO** : extinction de 21 h à 7 h, rallumage le reste du temps).
 - **Couleur** : palette de neuf teintes pures (rouge, orange, ambre, vert, cyan, bleu, violet, rose, blanc) ou sélecteur complet, appliquée à tous les appareils.
 - **Couleur par zone** : la fenêtre liste les zones utiles de la carte mère (Cpu, Général, PCH, PCB, Alimentation ; les en-têtes RGB 1 et 2 et le capot E/S, inutilisés sur ce boîtier, sont masqués) et les canaux du GPU (en-tête ARGB, Top Side, ventilateur). Chaque ligne a un bouton « Couleur… » qui applique une teinte à cette seule zone, et le nom de la couleur choisie s'affiche à côté. Une zone sans couleur propre affiche la couleur générale avec la mention « (générale) » ; « Retirer les couleurs de zones » revient à la couleur générale. La couleur générale remplace toutes les couleurs de zones. La dernière couleur choisie est réappliquée au démarrage et au rallumage (« Ne plus imposer de couleur au démarrage » laisse l'éclairage en l'état).
-- **Voyant d'activité disque** : une liste déroulante choisit la zone utilisée (par défaut le canal « Top Side » du GPU ; toutes les zones de la carte mère et du GPU sont proposées). Cette zone garde **la couleur choisie au repos**, devient **jaune en lecture**, **rouge en écriture** et **violette lorsque les deux activités ont lieu ensemble**. Tous les disques physiques sont surveillés ; seule la zone choisie est réécrite, les autres zones conservent leur couleur. L'option est désactivée par défaut.
+- **Voyant d'activité disque** : une liste déroulante choisit la zone utilisée (par défaut le canal « Top Side » du GPU ; toutes les zones de la carte mère et du GPU sont proposées). Cette zone garde **la couleur choisie au repos**, devient **jaune en lecture**, **rouge en écriture** et **violette lorsque les deux activités ont lieu ensemble**. Une couleur générale ou une couleur propre à la zone suffit pour l'activer. Tous les disques physiques sont surveillés ; seule la zone choisie est réécrite, les autres zones conservent leur couleur. L'option est désactivée par défaut.
 
 L'éclairage est piloté directement par l'application, sans logiciel tiers : **carte mère ASRock Polychrome USB** en HID brut (zones en mode Static, extinction par le mode Off natif, permutation rouge/vert propre au contrôleur) et **GPU ASRock** en I2C via la bibliothèque ADL du pilote AMD (mode Direct pour la couleur globale, Static pour le seul canal « Top Side »). La couleur active est mémorisée avant extinction pour être restaurée au rallumage.
 

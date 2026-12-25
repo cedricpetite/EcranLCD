@@ -371,7 +371,8 @@ internal static class Program
         }
 
         // Aperçu hors écran : enregistre la composition en PNG (mise au point).
-        if (args.Contains("--preview"))        {
+        if (args.Contains("--preview"))
+        {
             string target = Environment.GetEnvironmentVariable("ECRANLCD_PREVIEW_PATH")
                 is { Length: > 0 } custom
                 ? custom
@@ -848,7 +849,8 @@ internal static class Program
     private static readonly SolidBrush LowSpaceBrush = new(Color.FromArgb(239, 68, 68));
 
     // Bandeau rouge d'alerte quand un composant dépasse le seuil d'alarme pendant 5 s.
-    private static void DrawOverheatBanner(Graphics g, ThermalInfo.OverheatInfo overheat)    {
+    private static void DrawOverheatBanner(Graphics g, ThermalInfo.OverheatInfo overheat)
+    {
         var panel = new RectangleF(12, 360, PanelWidth - 24, 200);
         using (GraphicsPath path = RoundedRect(panel, 16f))
         {
@@ -858,7 +860,7 @@ internal static class Program
             g.DrawPath(border, path);
         }
 
-        var center = new StringFormat
+        using var center = new StringFormat
         {
             Alignment = StringAlignment.Center,
             LineAlignment = StringAlignment.Center,
@@ -1188,10 +1190,10 @@ internal static class Program
         float total = heights.Values.Sum() + gaps;
         float available = StackAvailableHeight;
 
-        if (total > available && heights.ContainsKey(PanelKind.Clock))
+        if (total > available && heights.TryGetValue(PanelKind.Clock, out float clockHeight))
         {
             heights[PanelKind.Clock] = Math.Max(ClockMinHeight,
-                heights[PanelKind.Clock] - (total - available));
+                clockHeight - (total - available));
             total = heights.Values.Sum() + gaps;
         }
 
@@ -1325,7 +1327,7 @@ internal static class Program
         titleBrush.Color = Theme.Current.Accent2;
         SolidBrush smallBrush = Ui.ScaleBrush;
 
-        var center = new StringFormat
+        using var center = new StringFormat
         {
             Alignment = StringAlignment.Center,
             LineAlignment = StringAlignment.Center,
@@ -1399,13 +1401,13 @@ internal static class Program
         SolidBrush usedBrush = Ui.Accent2;
         SolidBrush freeBrush = Ui.Accent3;
 
-        var right = new StringFormat
+        using var right = new StringFormat
         {
             Alignment = StringAlignment.Far,
             LineAlignment = StringAlignment.Center,
             Trimming = StringTrimming.EllipsisCharacter,
         };
-        var near = new StringFormat
+        using var near = new StringFormat
         {
             Alignment = StringAlignment.Near,
             LineAlignment = StringAlignment.Center,
@@ -1456,8 +1458,8 @@ internal static class Program
         SolidBrush upBrush = Ui.MutableAlt;
         SolidBrush scaleBrush = Ui.ScaleBrush;
 
-        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
-        var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+        using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+        using var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
 
         g.DrawString("Réseau", titleFont, headerBrush, new RectangleF(20, top + 6, 80, 18), near);
 
@@ -1531,7 +1533,7 @@ internal static class Program
         SolidBrush headerBrush = Ui.Header;
         SolidBrush scaleBrush = Ui.ScaleBrush;
 
-        var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+        using var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
 
         g.DrawString("FPS du jeu", titleFont, headerBrush, new RectangleF(20, top + 6, 80, 18), near);
         g.DrawString(FpsSampler.GameName, scaleFont, scaleBrush,
@@ -1721,8 +1723,8 @@ internal static class Program
         SolidBrush gpuBrush = Ui.Gpu;
         SolidBrush scaleBrush = Ui.ScaleBrush;
 
-        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
-        var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+        using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+        using var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
 
         g.DrawString("Système", titleFont, headerBrush, new RectangleF(20, top + 6, 90, 18), near);
 
@@ -1786,7 +1788,7 @@ internal static class Program
         SolidBrush emptyBrush = Ui.Empty;
         SolidBrush trackBrush = Ui.Track;
 
-        var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+        using var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
 
         g.DrawString("Températures", titleFont, headerBrush,
             new RectangleF(20, top + 7, 110, 16), near);
@@ -1838,8 +1840,8 @@ internal static class Program
         SolidBrush headerBrush = Ui.Header;
         SolidBrush trackBrush = Ui.Track;
 
-        var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
-        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+        using var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+        using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
 
         g.DrawString("Mise en veille", titleFont, headerBrush,
             new RectangleF(20, top + 6, 150, 16), near);
@@ -1909,7 +1911,7 @@ internal static class Program
         Font lineFont = Ui.Regular12;
         SolidBrush headerBrush = Ui.Header;
         SolidBrush textBrush = Ui.Value;
-        var near = new StringFormat
+        using var near = new StringFormat
         {
             Alignment = StringAlignment.Near,
             LineAlignment = StringAlignment.Center,
@@ -1943,8 +1945,8 @@ internal static class Program
         SolidBrush emptyBrush = Ui.Empty;
         SolidBrush trackBrush = Ui.Track;
 
-        var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
-        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+        using var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+        using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
 
         g.DrawString("Ventilateurs", titleFont, headerBrush,
             new RectangleF(20, top + 6, 150, 16), near);
@@ -2012,8 +2014,8 @@ internal static class Program
         SolidBrush headerBrush = Ui.Header;
         SolidBrush emptyBrush = Ui.Empty;
 
-        var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
-        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+        using var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+        using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
 
         g.DrawString("Alimentation", titleFont, headerBrush,
             new RectangleF(20, top + 6, 150, 16), near);
@@ -2078,8 +2080,8 @@ internal static class Program
         SolidBrush emptyBrush = Ui.Empty;
         SolidBrush trackBrush = Ui.Track;
 
-        var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
-        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+        using var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+        using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
 
         g.DrawString("GPU avancé", titleFont, headerBrush,
             new RectangleF(20, top + 6, 150, 16), near);
@@ -2156,13 +2158,13 @@ internal static class Program
         SolidBrush headerBrush = Ui.Header;
         SolidBrush emptyBrush = Ui.Empty;
 
-        var near = new StringFormat
+        using var near = new StringFormat
         {
             Alignment = StringAlignment.Near,
             LineAlignment = StringAlignment.Center,
             Trimming = StringTrimming.EllipsisCharacter,
         };
-        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+        using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
 
         g.DrawString("SSD", titleFont, headerBrush, new RectangleF(20, top + 6, 60, 16), near);
         g.DrawString("Temp", Ui.Small, Ui.ScaleBrush, new RectangleF(140, top + 7, 44, 14), right);
@@ -2180,7 +2182,7 @@ internal static class Program
 
         if (storages.Count > 3)
             g.DrawString("+" + (storages.Count - 3), Ui.Small, Ui.ScaleBrush,
-                new RectangleF(310, top + 7, 30, 14), right);
+                new RectangleF(80, top + 7, 50, 14), near);
 
         int count = Math.Min(3, storages.Count);
         for (int i = 0; i < count; i++)
@@ -2236,13 +2238,13 @@ internal static class Program
         SolidBrush emptyBrush = Ui.Empty;
         SolidBrush trackBrush = Ui.Track;
 
-        var near = new StringFormat
+        using var near = new StringFormat
         {
             Alignment = StringAlignment.Near,
             LineAlignment = StringAlignment.Center,
             Trimming = StringTrimming.EllipsisCharacter,
         };
-        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+        using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
 
         g.DrawString("Mémoire", titleFont, headerBrush, new RectangleF(20, top + 6, 100, 16), near);
 
@@ -2309,13 +2311,13 @@ internal static class Program
         SolidBrush headerBrush = Ui.Header;
         SolidBrush emptyBrush = Ui.Empty;
 
-        var near = new StringFormat
+        using var near = new StringFormat
         {
             Alignment = StringAlignment.Near,
             LineAlignment = StringAlignment.Center,
             Trimming = StringTrimming.EllipsisCharacter,
         };
-        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+        using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
 
         NetworkAdvancedInfo.Snapshot snapshot = NetworkAdvancedInfo.Current;
         g.DrawString("Réseau avancé", titleFont, headerBrush,
@@ -2369,13 +2371,13 @@ internal static class Program
         SolidBrush emptyBrush = Ui.Empty;
         SolidBrush trackBrush = Ui.Track;
 
-        var near = new StringFormat
+        using var near = new StringFormat
         {
             Alignment = StringAlignment.Near,
             LineAlignment = StringAlignment.Center,
             Trimming = StringTrimming.EllipsisCharacter,
         };
-        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+        using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
 
         AudioInfo.Snapshot audio = AudioInfo.Current;
         g.DrawString("Audio", titleFont, headerBrush, new RectangleF(20, top + 6, 80, 16), near);
@@ -2428,13 +2430,13 @@ internal static class Program
         SolidBrush cpuBrush = Ui.Cpu;
         SolidBrush ramBrush = Ui.Ram;
 
-        var right = new StringFormat
+        using var right = new StringFormat
         {
             Alignment = StringAlignment.Far,
             LineAlignment = StringAlignment.Center,
             Trimming = StringTrimming.EllipsisCharacter,
         };
-        var near = new StringFormat
+        using var near = new StringFormat
         {
             Alignment = StringAlignment.Near,
             LineAlignment = StringAlignment.Center,
@@ -2478,8 +2480,8 @@ internal static class Program
         SolidBrush labelBrush = Ui.Primary;
         SolidBrush valueBrush = Ui.Value;
 
-        var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
-        var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+        using var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+        using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
 
         int coreCount = Math.Max(1, cores?.CoreCount ?? Environment.ProcessorCount);
         int columns = Math.Clamp(Program.CpuCoresColumns, Program.MinCpuCoresColumns,
@@ -3322,7 +3324,7 @@ internal static class Program
         key.SetValue("SleepWindow", window.ToString(), RegistryValueKind.String);
     }
 
-    // Thème d'affichage mémorisé (Classique, Néon, Hologramme).
+    // Thème d'affichage mémorisé (Classique, Néon, Néon rose, Hologramme).
     internal static string LoadThemeName()
     {
         using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
@@ -4332,6 +4334,7 @@ internal static class ThermalInfo
             double gpuLoadCore = 0;
             bool gpuLoadCoreFound = false;
             double gpuLoadMax = 0;
+            double ssdTemp = 0;
             double cpuPower = 0;
             double gpuPower = 0;
             double cpuVoltage = 0;
@@ -4529,8 +4532,9 @@ internal static class ThermalInfo
                             _cpuTemp = cpuTemp;
                         break;
                     case HardwareType.Storage:
+                        // Maximum des SSD de ce relevé, sans conserver le maximum historique.
                         if (storageTemp > 0)
-                            _ssdTemp = Math.Max(_ssdTemp, storageTemp);
+                            ssdTemp = Math.Max(ssdTemp, storageTemp);
                         if (storageWear < 0 && storageLife >= 0)
                             storageWear = 100 - storageLife;
                         if (storageTemp > 0 || storageWear >= 0 || storageHours >= 0)
@@ -4571,6 +4575,7 @@ internal static class ThermalInfo
                 }
             }
 
+            _ssdTemp = ssdTemp;
             if (cpuPower > 0)
                 CpuPowerWatts = cpuPower;
             if (cpuVoltage > 0)
@@ -4742,8 +4747,7 @@ internal static class ThermalInfo
 // Modules mémoire et occupation courante (WMI Win32_PhysicalMemory).
 internal static class MemoryInfo
 {
-    internal sealed record Module(string Slot, long CapacityBytes, int SpeedMt, int SmbiosType,
-        string Manufacturer, string PartNumber);
+    internal sealed record Module(string Slot, long CapacityBytes, int SpeedMt, int SmbiosType);
 
     private static readonly object Gate = new();
     private static Module[]? _modules;
@@ -4774,9 +4778,10 @@ internal static class MemoryInfo
             try
             {
                 using var searcher = new ManagementObjectSearcher(
-                    "SELECT Capacity, Speed, ConfiguredClockSpeed, Manufacturer, PartNumber, " +
+                    "SELECT Capacity, Speed, ConfiguredClockSpeed, " +
                     "DeviceLocator, BankLabel, SMBIOSMemoryType FROM Win32_PhysicalMemory");
-                foreach (ManagementObject item in searcher.Get())
+                using ManagementObjectCollection results = searcher.Get();
+                foreach (ManagementObject item in results)
                 {
                     using (item)
                     {
@@ -4787,8 +4792,7 @@ internal static class MemoryInfo
                         string slot = Text(item["DeviceLocator"]);
                         if (slot.Length == 0)
                             slot = Text(item["BankLabel"]);
-                        modules.Add(new Module(slot, capacity, speed, Int(item["SMBIOSMemoryType"]),
-                            Text(item["Manufacturer"]), Text(item["PartNumber"])));
+                        modules.Add(new Module(slot, capacity, speed, Int(item["SMBIOSMemoryType"])));
                     }
                 }
             }
@@ -4802,7 +4806,8 @@ internal static class MemoryInfo
             {
                 using var arraySearcher = new ManagementObjectSearcher(
                     "SELECT MemoryDevices FROM Win32_PhysicalMemoryArray");
-                foreach (ManagementObject item in arraySearcher.Get())
+                using ManagementObjectCollection results = arraySearcher.Get();
+                foreach (ManagementObject item in results)
                 {
                     using (item)
                         slotCount = Math.Max(slotCount, Int(item["MemoryDevices"]));
@@ -4908,11 +4913,11 @@ internal static class NetworkAdvancedInfo
         if (now - _lastPing >= PingIntervalMs && Interlocked.Exchange(ref _pingBusy, 1) == 0)
         {
             _lastPing = now;
-            _ = Task.Run(async () =>
+            _ = Task.Run(() =>
             {
                 try
                 {
-                    await PingGateway();
+                    PingGateway();
                 }
                 finally
                 {
@@ -4928,7 +4933,7 @@ internal static class NetworkAdvancedInfo
         RefreshInfo();
         try
         {
-            PingGateway().GetAwaiter().GetResult();
+            PingGateway();
         }
         catch
         {
@@ -4964,6 +4969,7 @@ internal static class NetworkAdvancedInfo
                     _linkMbps = 0;
                     _ssid = "";
                     _signal = -1;
+                    _history.Clear();
                 }
                 Publish();
                 return;
@@ -4999,6 +5005,12 @@ internal static class NetworkAdvancedInfo
 
             lock (Gate)
             {
+                bool endpointChanged = !string.Equals(_interfaceName, net.Name, StringComparison.Ordinal)
+                    || !string.Equals(_localIp, localIp, StringComparison.Ordinal)
+                    || !string.Equals(_gateway, gateway, StringComparison.Ordinal);
+                if (endpointChanged)
+                    _history.Clear();
+
                 _interfaceName = net.Name;
                 _kind = kind;
                 _localIp = localIp;
@@ -5029,8 +5041,31 @@ internal static class NetworkAdvancedInfo
             using Process? process = Process.Start(start);
             if (process is null)
                 return ("", -1);
-            string output = process.StandardOutput.ReadToEnd();
-            process.WaitForExit(1500);
+            Task<string> outputTask = process.StandardOutput.ReadToEndAsync();
+            if (!process.WaitForExit(1500))
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch
+                {
+                    // processus déjà terminé
+                }
+                if (process.WaitForExit(1000))
+                {
+                    try
+                    {
+                        outputTask.GetAwaiter().GetResult();
+                    }
+                    catch
+                    {
+                        // flux interrompu par l'arrêt forcé
+                    }
+                }
+                return ("", -1);
+            }
+            string output = outputTask.GetAwaiter().GetResult();
 
             string ssid = "";
             int signal = -1;
@@ -5063,7 +5098,7 @@ internal static class NetworkAdvancedInfo
         }
     }
 
-    private static async Task PingGateway()
+    private static void PingGateway()
     {
         string gateway;
         lock (Gate)
@@ -5071,12 +5106,24 @@ internal static class NetworkAdvancedInfo
         if (gateway.Length == 0)
             return;
 
-        double? sample;
+        double? sample = null;
         try
         {
-            using var ping = new Ping();
-            PingReply reply = await ping.SendPingAsync(gateway, 500);
-            sample = reply.Status == IPStatus.Success ? reply.RoundtripTime : null;
+            // WMI exécute le ping hors du processus bloqué par les règles pare-feu
+            // de l'application. Seule la passerelle locale est interrogée.
+            string address = gateway.Replace("'", "''");
+            using var searcher = new ManagementObjectSearcher("root\\cimv2",
+                "SELECT ResponseTime, StatusCode FROM Win32_PingStatus WHERE Address = '"
+                + address + "' AND Timeout = 500");
+            using ManagementObjectCollection results = searcher.Get();
+            foreach (ManagementObject result in results)
+            {
+                using (result)
+                {
+                    if (Convert.ToUInt32(result["StatusCode"], CultureInfo.InvariantCulture) == 0)
+                        sample = Convert.ToDouble(result["ResponseTime"], CultureInfo.InvariantCulture);
+                }
+            }
         }
         catch
         {
@@ -5100,7 +5147,8 @@ internal static class NetworkAdvancedInfo
         {
             samples = _history.ToArray();
             (double latency, double jitter, double loss) = ComputeStats(samples);
-            snapshot = new Snapshot(true, _interfaceName, _kind, _localIp, _gateway, _linkMbps,
+            bool available = _interfaceName.Length > 0;
+            snapshot = new Snapshot(available, _interfaceName, _kind, _localIp, _gateway, _linkMbps,
                 _ssid, _signal, latency, jitter, loss, samples.Length);
         }
         _current = snapshot;
@@ -5456,8 +5504,12 @@ internal static class HardwareInfo
             int cores = 0;
             using (var searcher = new ManagementObjectSearcher("SELECT NumberOfCores FROM Win32_Processor"))
             {
-                foreach (ManagementObject obj in searcher.Get())
-                    cores += (int)ToUInt(obj["NumberOfCores"]);
+                using ManagementObjectCollection results = searcher.Get();
+                foreach (ManagementObject obj in results)
+                {
+                    using (obj)
+                        cores += (int)ToUInt(obj["NumberOfCores"]);
+                }
             }
             _cpuCores = cores;
         }
@@ -5473,10 +5525,14 @@ internal static class HardwareInfo
         {
             var names = new List<string>();
             using var searcher = new ManagementObjectSearcher("SELECT Name FROM Win32_VideoController");
-            foreach (ManagementObject obj in searcher.Get())
+            using ManagementObjectCollection results = searcher.Get();
+            foreach (ManagementObject obj in results)
             {
-                if (obj["Name"] is string name && name.Length > 0 && !names.Contains(name))
-                    names.Add(name);
+                using (obj)
+                {
+                    if (obj["Name"] is string name && name.Length > 0 && !names.Contains(name))
+                        names.Add(name);
+                }
             }
 
             if (names.Count > 0)
@@ -5499,15 +5555,19 @@ internal static class HardwareInfo
             using (var searcher = new ManagementObjectSearcher(
                 "SELECT Manufacturer,Capacity,Speed,ConfiguredClockSpeed FROM Win32_PhysicalMemory"))
             {
-                foreach (ManagementObject obj in searcher.Get())
+                using ManagementObjectCollection results = searcher.Get();
+                foreach (ManagementObject obj in results)
                 {
-                    total += ToULong(obj["Capacity"]);
-                    if (obj["Manufacturer"] is string maker && maker.Trim().Length > 0)
-                        manufacturer = maker.Trim();
+                    using (obj)
+                    {
+                        total += ToULong(obj["Capacity"]);
+                        if (obj["Manufacturer"] is string maker && maker.Trim().Length > 0)
+                            manufacturer = maker.Trim();
 
-                    uint configured = ToUInt(obj["ConfiguredClockSpeed"]);
-                    uint nominal = ToUInt(obj["Speed"]);
-                    speed = Math.Max(speed, configured > 0 ? configured : nominal);
+                        uint configured = ToUInt(obj["ConfiguredClockSpeed"]);
+                        uint nominal = ToUInt(obj["Speed"]);
+                        speed = Math.Max(speed, configured > 0 ? configured : nominal);
+                    }
                 }
             }
 
@@ -5688,7 +5748,8 @@ internal sealed class TrafficSampler
         {
             long windowRx = 0;
             long windowTx = 0;
-            foreach ((long _, long entryRx, long entryTx) in _recent)
+            // Le delta porté par l'échantillon le plus ancien précède la fenêtre.
+            foreach ((long _, long entryRx, long entryTx) in _recent.Skip(1))
             {
                 windowRx += entryRx;
                 windowTx += entryTx;
@@ -5791,6 +5852,7 @@ internal static class FpsSampler
         "explorer", "dwm", "LockApp", "ShellExperienceHost", "StartMenuExperienceHost",
         "SearchHost", "TextInputHost", "ApplicationFrameHost",
         "chrome", "msedge", "firefox", "opera", "brave", "vlc", "mpv", "potplayermini64",
+        "SnippingTool",
     };
 
     private static double _now;
@@ -5862,8 +5924,12 @@ internal static class FpsSampler
         if (pid != 0 && (pid != _watchPid || !_gameActive))
             StartWatching(pid, name);
 
-        if (!IsWatchedGameAlive())
+        // Le jeu n'est plus au premier plan ou son processus est terminé :
+        // le mode performance et la capture doivent s'arrêter avec lui.
+        if (pid == 0 || !IsWatchedGameAlive())
         {
+            if (_gameActive || _watchPid != 0)
+                StopCapture();
             _watchPid = 0;
             _gameActive = false;
         }
@@ -6048,7 +6114,8 @@ internal static class FpsSampler
         string name;
         try
         {
-            name = Process.GetProcessById((int)pid).ProcessName;
+            using Process process = Process.GetProcessById((int)pid);
+            name = process.ProcessName;
         }
         catch
         {
@@ -6310,21 +6377,25 @@ internal static class FpsCapture
         {
             using var searcher = new ManagementObjectSearcher(
                 "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = 'PresentMon.exe'");
-            foreach (ManagementObject process in searcher.Get())
+            using ManagementObjectCollection results = searcher.Get();
+            foreach (ManagementObject item in results)
             {
-                if (process["CommandLine"] is not string command
-                    || !command.Contains("--session_name EcranLCD", StringComparison.Ordinal))
-                    continue;
-                try
+                using (item)
                 {
-                    int pid = Convert.ToInt32(process["ProcessId"], CultureInfo.InvariantCulture);
-                    using Process stale = Process.GetProcessById(pid);
-                    stale.Kill();
-                    Program.WriteLog("FPS : PresentMon orphelin arrêté (" + pid + ")");
-                }
-                catch
-                {
-                    // déjà terminé
+                    if (item["CommandLine"] is not string command
+                        || !command.Contains("--session_name EcranLCD", StringComparison.Ordinal))
+                        continue;
+                    try
+                    {
+                        int pid = Convert.ToInt32(item["ProcessId"], CultureInfo.InvariantCulture);
+                        using Process stale = Process.GetProcessById(pid);
+                        stale.Kill();
+                        Program.WriteLog("FPS : PresentMon orphelin arrêté (" + pid + ")");
+                    }
+                    catch
+                    {
+                        // déjà terminé
+                    }
                 }
             }
         }
@@ -6713,6 +6784,7 @@ internal sealed class Renderer : IDisposable
             _base = null;
         }
         _source?.Dispose();
+        _system.Dispose();
         _cores.Dispose();
         lock (_gate)
         {
@@ -6839,7 +6911,6 @@ internal static class PolychromeProtocol
 {
     internal const byte SetZone = 0x10;
     internal const byte ReadZoneConfig = 0x11;
-    internal const byte Commit = 0x12;
     internal const byte ReadHeader = 0x14;
     internal const byte WriteHeaderCommand = 0x15;
     internal const byte ModeOff = 0x00;
@@ -8915,7 +8986,7 @@ internal sealed class TrayContext : ApplicationContext
             NotifyArgbState();
             return;
         }
-        if (enabled && Program.LoadArgbColor() is null)
+        if (enabled && ArgbLighting.DiskLightIdlePacked(Program.LoadDiskLightZone()) is null)
         {
             ShowBalloon("Choisissez d'abord une couleur ARGB pour le voyant disque.", ToolTipIcon.Info);
             NotifyArgbState();
@@ -9024,6 +9095,11 @@ internal sealed class TrayContext : ApplicationContext
     // Applique une couleur unie à tous les appareils ARGB.
     internal void ApplyArgbColor(Color color)
     {
+        if (_argbBusy)
+        {
+            NotifyArgbState();
+            return;
+        }
         StopDiskLight(false);
         RunArgbOperation(
             "Changement de la couleur ARGB…",
@@ -9043,6 +9119,11 @@ internal sealed class TrayContext : ApplicationContext
     // Applique une couleur à une seule zone : les autres zones gardent leur couleur.
     internal void ApplyArgbZoneColor(string zoneId, Color color)
     {
+        if (_argbBusy)
+        {
+            NotifyArgbState();
+            return;
+        }
         if (!ArgbZone.TryParse(zoneId, out ArgbZone zone))
             return;
         StopDiskLight(false);
@@ -9110,6 +9191,8 @@ internal sealed class TrayContext : ApplicationContext
                 {
                     // Évite de réessayer toutes les 30 s et d'enchaîner les notifications.
                     _argbRetryAfter = DateTime.Now.AddMinutes(5);
+                    // L'état précédent reste actif : ne laisse pas le voyant arrêté.
+                    StartDiskLight();
                 }
 
                 NotifyArgbState();
@@ -10906,11 +10989,7 @@ internal sealed class LayoutEditor : Control
     internal void Toggle(int index)
     {
         Program.PanelKind kind = _order[index];
-        if (_enabled.Contains(kind))
-        {
-            _enabled.Remove(kind);
-        }
-        else
+        if (!_enabled.Remove(kind))
         {
             if (kind == Program.PanelKind.CpuCores)
                 _enabled.Clear();
@@ -11066,8 +11145,6 @@ internal sealed class GlobalKeyHook : IDisposable
         _virtualKey = virtualKey;
         _callback = OnKey;
     }
-
-    public bool IsInstalled => _hook != IntPtr.Zero;
 
     public bool Install()
     {
@@ -11607,6 +11684,8 @@ internal sealed class ArgbForm : Form
     private readonly Button _zoneReset;
     private readonly List<(ArgbZone Zone, Button Button, Label State)> _zoneRows = new();
     private readonly List<(Button Button, Color Color)> _swatches = new();
+    private readonly Button _customColor;
+    private readonly ToolTip _tip;
     private bool _updating;
 
     public ArgbForm(TrayContext owner)
@@ -11648,7 +11727,7 @@ internal sealed class ArgbForm : Form
             BackColor = Color.Transparent,
             WrapContents = false,
         };
-        var tip = new ToolTip();
+        _tip = new ToolTip();
         foreach ((string name, Color value) in TrayContext.ArgbColorPresets)
         {
             Color color = value;
@@ -11662,12 +11741,12 @@ internal sealed class ArgbForm : Form
             };
             button.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 80);
             button.Click += (_, _) => _owner.ApplyArgbColor(color);
-            tip.SetToolTip(button, name);
+            _tip.SetToolTip(button, name);
             colorRow.Controls.Add(button);
             _swatches.Add((button, color));
         }
 
-        var custom = new Button
+        _customColor = new Button
         {
             Text = "…",
             Size = new Size(34, 24),
@@ -11677,8 +11756,8 @@ internal sealed class ArgbForm : Form
             BackColor = Color.FromArgb(45, 45, 54),
             ForeColor = Color.FromArgb(220, 220, 228),
         };
-        custom.Click += (_, _) => _owner.ChooseArgbColor();
-        colorRow.Controls.Add(custom);
+        _customColor.Click += (_, _) => _owner.ChooseArgbColor();
+        colorRow.Controls.Add(_customColor);
         Controls.Add(colorRow);
 
         _noColor = new CheckBox
@@ -11705,7 +11784,7 @@ internal sealed class ArgbForm : Form
             ForeColor = Color.FromArgb(220, 220, 228),
             Font = new Font("Segoe UI", 8.5f),
         };
-        tip.SetToolTip(_diskLight, "Couleur choisie au repos sur la zone sélectionnée, jaune en lecture, rouge en écriture, violet pour les deux.");
+        _tip.SetToolTip(_diskLight, "Couleur choisie au repos sur la zone sélectionnée, jaune en lecture, rouge en écriture, violet pour les deux.");
         _diskLight.Click += (_, _) => _owner.SetDiskActivityEnabled(_diskLight.Checked);
         Controls.Add(_diskLight);
 
@@ -11718,7 +11797,7 @@ internal sealed class ArgbForm : Form
             ForeColor = Color.FromArgb(220, 220, 228),
             FlatStyle = FlatStyle.Flat,
         };
-        tip.SetToolTip(_diskZone, "Zone utilisée par le voyant d'activité disque.");
+        _tip.SetToolTip(_diskZone, "Zone utilisée par le voyant d'activité disque.");
         foreach (ArgbZone zone in ArgbZone.UiCatalog)
             _diskZone.Items.Add(new ZoneChoice(zone.Id, zone.DisplayName));
         _diskZone.SelectedIndexChanged += (_, _) =>
@@ -11763,7 +11842,7 @@ internal sealed class ArgbForm : Form
     }
 
     // Une ligne par zone : nom de la zone, bouton de couleur et nom de la couleur.
-    private Control CreateZoneRow(ArgbZone zone)
+    private Panel CreateZoneRow(ArgbZone zone)
     {
         var row = new Panel
         {
@@ -11864,6 +11943,7 @@ internal sealed class ArgbForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         _owner.ArgbStateChanged -= RefreshState;
+        _tip.Dispose();
         base.OnFormClosed(e);
     }
 
@@ -11875,10 +11955,10 @@ internal sealed class ArgbForm : Form
         _auto.Checked = _owner.ArgbMode == "Auto";
 
         int? current = Program.LoadArgbColor();
-        _noColor.Checked = current is null;
         _diskLight.Checked = _owner.DiskActivityEnabled;
 
         var zones = Program.LoadArgbZoneColors();
+        _noColor.Checked = current is null && zones.Count == 0;
         string diskZoneId = _owner.DiskLightZone;
         _updating = true;
         for (int i = 0; i < _diskZone.Items.Count; i++)
@@ -11906,6 +11986,7 @@ internal sealed class ArgbForm : Form
         _zoneReset.Enabled = enabled;
         foreach ((Button button, _) in _swatches)
             button.Enabled = enabled;
+        _customColor.Enabled = enabled;
 
         foreach ((ArgbZone zone, Button button, Label state) in _zoneRows)
         {
