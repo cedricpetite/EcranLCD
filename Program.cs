@@ -3893,9 +3893,9 @@ internal sealed class DiskActivityMeter : IDisposable
     private readonly List<long> _lastIdle = new();
     private readonly List<long> _lastRead = new();
     private readonly List<long> _lastWritten = new();
-    private readonly IntPtr _buffer;
-    private long _stamp;
-    private bool _primed;
+    private readonly List<long> _lastStamps = new();
+    private IntPtr _buffer;
+    private bool _disposed;
 
     // Débits cumulés de tous les disques physiques (octets par seconde).
     public double ReadNow { get; private set; }
@@ -3905,6 +3905,7 @@ internal sealed class DiskActivityMeter : IDisposable
     {
         _buffer = Marshal.AllocHGlobal(128);
 
+        long openedAt = Environment.TickCount64;
         for (int index = 0; index < 16; index++)
         {
             IntPtr handle = NativeMethods.CreateFile(@"\\.\PhysicalDrive" + index,
@@ -3921,49 +3922,55 @@ internal sealed class DiskActivityMeter : IDisposable
             _lastIdle.Add(idle);
             _lastRead.Add(read);
             _lastWritten.Add(written);
+            _lastStamps.Add(openedAt);
         }
     }
 
     public double TryReadPercent()
     {
         long now = Environment.TickCount64;
-        long elapsed = (now - _stamp) * 10_000; // millisecondes -> unités de 100 ns
+        ReadNow = 0;
+        WriteNow = 0;
 
-        long idleDelta = 0;
-        long readDelta = 0;
-        long writtenDelta = 0;
+        double idleTotal = 0;
+        double capacity = 0;
+        double readRate = 0;
+        double writeRate = 0;
         int measured = 0;
         for (int i = 0; i < _handles.Count; i++)
         {
+            // En cas d'échec, la référence et son horodatage sont conservés :
+            // le prochain delta couvrira toute la période depuis la dernière lecture valide.
             if (!TryRead(_handles[i], out long idle, out long read, out long written))
                 continue;
-            if (_primed)
-            {
-                idleDelta += idle - _lastIdle[i];
-                readDelta += Math.Max(0, read - _lastRead[i]);
-                writtenDelta += Math.Max(0, written - _lastWritten[i]);
-            }
+
+            long elapsedMs = now - _lastStamps[i];
+            long idleDelta = idle - _lastIdle[i];
+            long readDelta = read - _lastRead[i];
+            long writtenDelta = written - _lastWritten[i];
             _lastIdle[i] = idle;
             _lastRead[i] = read;
             _lastWritten[i] = written;
+            _lastStamps[i] = now;
+
+            // Une remise à zéro des compteurs invalide seulement cet intervalle.
+            if (elapsedMs <= 0 || idleDelta < 0 || readDelta < 0 || writtenDelta < 0)
+                continue;
+
+            double seconds = elapsedMs / 1000.0;
+            idleTotal += idleDelta;
+            capacity += elapsedMs * 10_000.0;
+            readRate += readDelta / seconds;
+            writeRate += writtenDelta / seconds;
             measured++;
         }
 
-        double seconds = (now - _stamp) / 1000.0;
-        double percent = 0;
-        if (_primed && elapsed > 0 && measured > 0)
-        {
-            double capacity = (double)elapsed * measured;
-            percent = (1.0 - idleDelta / capacity) * 100.0;
-            if (seconds > 0)
-            {
-                ReadNow = readDelta / seconds;
-                WriteNow = writtenDelta / seconds;
-            }
-        }
+        if (measured == 0 || capacity <= 0)
+            return 0;
 
-        _stamp = now;
-        _primed = true;
+        ReadNow = readRate;
+        WriteNow = writeRate;
+        double percent = (1.0 - idleTotal / capacity) * 100.0;
         return double.IsFinite(percent) ? Math.Clamp(percent, 0, 100) : 0;
     }
 
@@ -3972,8 +3979,11 @@ internal sealed class DiskActivityMeter : IDisposable
         idle = 0;
         read = 0;
         written = 0;
+        if (_disposed || _buffer == IntPtr.Zero)
+            return false;
         if (!NativeMethods.DeviceIoControl(handle, IoctlDiskPerformance, IntPtr.Zero, 0,
-                _buffer, 128, out _, IntPtr.Zero))
+                _buffer, 128, out uint bytesReturned, IntPtr.Zero)
+            || bytesReturned < IdleTimeOffset + sizeof(long))
             return false;
 
         read = Marshal.ReadInt64(_buffer, BytesReadOffset);
@@ -3984,10 +3994,17 @@ internal sealed class DiskActivityMeter : IDisposable
 
     public void Dispose()
     {
+        if (_disposed)
+            return;
+        _disposed = true;
         foreach (IntPtr handle in _handles)
             NativeMethods.CloseHandle(handle);
         _handles.Clear();
-        Marshal.FreeHGlobal(_buffer);
+        if (_buffer != IntPtr.Zero)
+        {
+            Marshal.FreeHGlobal(_buffer);
+            _buffer = IntPtr.Zero;
+        }
     }
 }
 
@@ -4237,6 +4254,9 @@ internal static class ThermalInfo
     private static long _cpuHotSince;
     private static long _gpuHotSince;
     private static long _ssdHotSince;
+    private static bool _cpuOverheatActive;
+    private static bool _gpuOverheatActive;
+    private static bool _ssdOverheatActive;
 
     // Applique les réglages de l'alarme (seuils par composant, mémorisés dans le registre).
     public static void ConfigureAlarm(bool enabled, int cpu, int gpu, int ssd)
@@ -4248,6 +4268,9 @@ internal static class ThermalInfo
         _cpuHotSince = 0;
         _gpuHotSince = 0;
         _ssdHotSince = 0;
+        _cpuOverheatActive = false;
+        _gpuOverheatActive = false;
+        _ssdOverheatActive = false;
         lock (_overheatGate)
             _overheat = null;
     }
@@ -4628,14 +4651,17 @@ internal static class ThermalInfo
             _cpuHotSince = 0;
             _gpuHotSince = 0;
             _ssdHotSince = 0;
+            _cpuOverheatActive = false;
+            _gpuOverheatActive = false;
+            _ssdOverheatActive = false;
             lock (_overheatGate)
                 _overheat = null;
             return;
         }
 
-        bool cpu = Track(_cpuTemp, ref _cpuHotSince, now, _cpuThreshold);
-        bool gpu = Track(_gpuTemp, ref _gpuHotSince, now, _gpuThreshold);
-        bool ssd = Track(_ssdTemp, ref _ssdHotSince, now, _ssdThreshold);
+        bool cpu = Track(_cpuTemp, ref _cpuHotSince, ref _cpuOverheatActive, now, _cpuThreshold);
+        bool gpu = Track(_gpuTemp, ref _gpuHotSince, ref _gpuOverheatActive, now, _gpuThreshold);
+        bool ssd = Track(_ssdTemp, ref _ssdHotSince, ref _ssdOverheatActive, now, _ssdThreshold);
 
         OverheatInfo? info = null;
         void Consider(bool active, string name, double temperature, int threshold)
@@ -4653,19 +4679,34 @@ internal static class ThermalInfo
             _overheat = info;
     }
 
-    // Vrai si la température dépasse le seuil depuis au moins 5 s.
-    private static bool Track(double temperature, ref long since, long now, int threshold)
+    // Cinq secondes continues au-dessus du seuil avant le premier déclenchement.
+    // Ensuite, l'épisode reste actif jusqu'à 2 °C sous le seuil (hystérésis).
+    private static bool Track(double temperature, ref long since, ref bool active,
+        long now, int threshold)
     {
+        if (temperature <= 0 || temperature <= threshold - 2)
+        {
+            since = 0;
+            active = false;
+            return false;
+        }
+
+        // Avant le premier déclenchement, toute descente sous le seuil
+        // recommence le délai. Après déclenchement, la bande d'hystérésis le conserve.
+        if (temperature < threshold && !active)
+        {
+            since = 0;
+            return false;
+        }
+
         if (temperature >= threshold)
         {
             if (since == 0)
                 since = now;
-            return now - since >= OverheatDelayMs;
+            if (now - since >= OverheatDelayMs)
+                active = true;
         }
-
-        if (temperature <= threshold - 2 || temperature <= 0)
-            since = 0;
-        return false;
+        return active;
     }
 
     private static bool EnsureOpen()
@@ -6764,13 +6805,17 @@ internal sealed class Renderer : IDisposable
     public void Dispose()
     {
         _exit = true;
-        try
+        if (_thread is not null && _thread != Thread.CurrentThread)
         {
-            _thread?.Join(3000);
-        }
-        catch
-        {
-            // sans importance
+            try
+            {
+                // Les ressources ne sont libérées qu'après la fin effective du thread.
+                _thread.Join();
+            }
+            catch (ThreadStateException)
+            {
+                // thread jamais démarré
+            }
         }
 
         _graphics?.Dispose();
@@ -8033,6 +8078,7 @@ internal static class ArgbLighting
         private AsrockGpuController? _gpu;
         private PolychromeUsbController? _board;
         private bool _restore;
+        private bool _disposed;
 
         public event Action<string>? Error;
 
@@ -8103,7 +8149,8 @@ internal static class ArgbLighting
                         Write(visible);
                         lastPacked = packed;
                     }
-                    Thread.Sleep(50);
+                    if (_cancel.Token.WaitHandle.WaitOne(50))
+                        break;
                 }
             }
             catch (Exception ex)
@@ -8135,6 +8182,8 @@ internal static class ArgbLighting
 
         public void Stop(bool restoreBaseColors)
         {
+            if (_cancel.IsCancellationRequested)
+                return;
             _restore = restoreBaseColors;
             _cancel.Cancel();
             if (_thread.ThreadState == System.Threading.ThreadState.Unstarted)
@@ -8142,12 +8191,15 @@ internal static class ArgbLighting
                 _meter.Dispose();
                 return;
             }
-            if (!_thread.Join(5000))
-                Program.WriteLog("Voyant disque : arrêt du thread trop lent.");
+            if (_thread != Thread.CurrentThread)
+                _thread.Join();
         }
 
         public void Dispose()
         {
+            if (_disposed || _thread == Thread.CurrentThread)
+                return;
+            _disposed = true;
             if (!_cancel.IsCancellationRequested)
                 Stop(false);
             _cancel.Dispose();
@@ -8156,7 +8208,7 @@ internal static class ArgbLighting
 }
 
 // Envoie en boucle l'image (ou un écran noir quand l'affichage est désactivé).
-internal sealed class LcdController
+internal sealed class LcdController : IDisposable
 {
     private readonly string? _portName;
     private volatile int _intervalMs;
@@ -8164,6 +8216,7 @@ internal sealed class LcdController
     private volatile byte[] _image;
     private volatile bool _enabled;
     private volatile bool _exit;
+    private readonly ManualResetEventSlim _stop = new();
     private Thread? _thread;
     private SerialPort? _port;
     private string? _lastError;
@@ -8201,18 +8254,25 @@ internal sealed class LcdController
         _thread.Start();
     }
 
-    public void Stop()
+    public void Dispose()
     {
+        if (_exit)
+            return;
         _exit = true;
-        try
+        _stop.Set();
+        if (_thread is not null && _thread != Thread.CurrentThread)
         {
-            _thread?.Join(3000);
-        }
-        catch
-        {
-            // sans importance
+            try
+            {
+                _thread.Join();
+            }
+            catch (ThreadStateException)
+            {
+                // thread jamais démarré
+            }
         }
         ClosePort();
+        _stop.Dispose();
     }
 
     private void Loop()
@@ -8240,11 +8300,11 @@ internal sealed class LcdController
                     _lastError = message;
                     Error?.Invoke(message);
                 }
-                Thread.Sleep(3000);
+                _stop.Wait(3000);
                 continue;
             }
 
-            Thread.Sleep(_intervalMs);
+            _stop.Wait(_intervalMs);
         }
 
         ClosePort();
@@ -8620,6 +8680,7 @@ internal sealed class TrayContext : ApplicationContext
     private bool _caseOff;
     private readonly Renderer _renderer;
     private readonly Control _marshal;
+    private volatile bool _exiting;
     private string _argbMode;
     private bool _argbOff;
     private bool _diskActivityEnabled;
@@ -8923,6 +8984,8 @@ internal sealed class TrayContext : ApplicationContext
     // Exécute une action sur le thread de l'interface (le pilotage ARGB est sur un thread séparé).
     private void Post(Action action)
     {
+        if (_exiting)
+            return;
         if (_marshal.IsHandleCreated)
         {
             try
@@ -8932,11 +8995,17 @@ internal sealed class TrayContext : ApplicationContext
             }
             catch (ObjectDisposedException)
             {
-                // fenêtre de synchronisation déjà libérée
+                return;
+            }
+            catch (InvalidOperationException)
+            {
+                return;
             }
         }
 
-        action();
+        // Ne pas exécuter l'action après le début de la sortie.
+        if (!_exiting)
+            action();
     }
 
     internal bool DiskActivityEnabled => _diskActivityEnabled;
@@ -9167,6 +9236,8 @@ internal sealed class TrayContext : ApplicationContext
 
         ThreadPool.QueueUserWorkItem(_ =>
         {
+            if (_exiting)
+                return;
             bool ok = true;
             string message;
             try
@@ -9261,6 +9332,8 @@ internal sealed class TrayContext : ApplicationContext
             Thread.Sleep(5000);
             for (int attempt = 0; attempt < 3; attempt++)
             {
+                if (_exiting)
+                    return;
                 string mode = Program.LoadArgbMode();
                 bool shouldOff = mode == "Off" || (mode == "Auto" && Program.IsWithinArgbAutoWindow());
                 bool currentlyOff = Program.LoadArgbOff();
@@ -9745,9 +9818,14 @@ internal sealed class TrayContext : ApplicationContext
 
     private void ApplyTheme(Theme theme)
     {
-        Theme.Current = theme;
-        Program.SaveThemeName(theme.Name);
-        _renderer.RemakeBase();
+        // Une trame utilise les pinceaux partagés de Ui sous ce même verrou.
+        // Le changement attend la fin de la trame avant de les recréer.
+        lock (Program.LayoutGate)
+        {
+            Theme.Current = theme;
+            Program.SaveThemeName(theme.Name);
+            _renderer.RemakeBase();
+        }
 
         if (_themeSubItems is not null)
         {
@@ -10376,6 +10454,9 @@ internal sealed class TrayContext : ApplicationContext
 
     protected override void ExitThreadCore()
     {
+        _exiting = true;
+        FpsSampler.StopCapture();
+
         // Le profil actif garde toujours les derniers réglages.
         try
         {
@@ -10400,7 +10481,7 @@ internal sealed class TrayContext : ApplicationContext
         _hoverForm.Dispose();
         _tray.Visible = false;
         _renderer.Dispose();
-        _lcd.Stop();
+        _lcd.Dispose();
         _tray.Dispose();
         _marshal.Dispose();
         ThermalInfo.Dispose();

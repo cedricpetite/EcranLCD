@@ -90,10 +90,10 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 
 ### 🌡 Alarme de surchauffe
 
-- Déclenchement si le **CPU, le GPU ou le SSD** reste au-dessus du seuil **pendant 5 secondes**.
+- Déclenchement si le **CPU, le GPU ou le SSD** reste au-dessus du seuil **pendant 5 secondes continues**. Toute descente sous le seuil avant le déclenchement réinitialise ce délai.
 - **Seuil réglable de 60 à 100 °C, séparément pour le CPU, le GPU et le SSD** (95 °C pour le CPU, 85 °C pour le GPU et 70 °C pour le SSD par défaut), et alarme activable / désactivable.
 - Bandeau rouge « SURCHAUFFE » sur l'écran LCD + notification Windows demandant d'éteindre l'ordinateur.
-- Disparaît quand la température redescend (marge de 2 °C).
+- Après déclenchement, le bandeau reste actif dans la bande d'hystérésis et disparaît quand la température redescend **de 2 °C sous le seuil**.
 - Fonctionne **24 h / 24**, même écran en veille : elle rallume alors l'écran du boîtier (et celui du PC si la veille les avait éteints).
 
 ### 💡 Éclairage ARGB
