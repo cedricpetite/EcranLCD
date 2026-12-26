@@ -18,6 +18,32 @@ public class TrafficSamplerTests
     }
 
     [Fact]
+    public void AccumulateInterface_EchecLecture_PurgeLaReferenceEtRepartDeZero()
+    {
+        var seen = new HashSet<string>();
+        var interfaces = new Dictionary<string, (long Rx, long Tx)> { ["MAC"] = (100L, 100L) };
+        long rx = 0;
+        long tx = 0;
+
+        Assert.Throws<IOException>(() => TrafficSampler.AccumulateInterface("MAC",
+            () => throw new IOException("interface retirée"), seen, interfaces, ref rx, ref tx));
+        Assert.Empty(interfaces);
+        Assert.Empty(seen);
+
+        TrafficSampler.AccumulateInterface("MAC", () => (150L, 160L),
+            seen, interfaces, ref rx, ref tx);
+        Assert.Equal(0L, rx);
+        Assert.Equal(0L, tx);
+
+        // Chaque relevé utilise un nouveau HashSet, comme dans Sample().
+        seen.Clear();
+        TrafficSampler.AccumulateInterface("MAC", () => (200L, 260L),
+            seen, interfaces, ref rx, ref tx);
+        Assert.Equal(50L, rx);
+        Assert.Equal(100L, tx);
+    }
+
+    [Fact]
     public void Push_BorneLesValeursNegatives()
     {
         var sampler = new TrafficSampler();

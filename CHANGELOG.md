@@ -13,6 +13,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 - **Copie des profils** : les valeurs `REG_EXPAND_SZ` sont copiées sans expansion et la destination est restaurée si l’écriture échoue.
 - **Couleurs ARGB par zone** : elles sont conservées tant que la couleur générale n’a pas été appliquée avec succès. Un échec sur un seul appareil n’est plus enregistré comme un succès global.
 - **Disposition des tableaux** : ordre, visibilité, hauteur, alignement, intervalle et recalcul sont publiés dans une même section critique, sans mélange ancien/nouvel état pendant le rendu.
+- **Processus et composition** : le relevé des processus tourne sur un worker single-flight et les hauteurs de panneaux sont calculées une fois par composition au lieu d’être recalculées à chaque position.
+- **Réseau** : une erreur d’énumération invalide l’interface et l’historique ; une interface en erreur repart de zéro au lieu de réutiliser ses anciens compteurs.
 - **Port série** : l'application ne choisit plus un port arbitraire si l'écran `VID_33C3` est introuvable.
 - **Pare-feu** : les scopes, interfaces et l'état du pare-feu sur les profils actifs sont vérifiés. Les règles portent un identifiant propre à chaque installation et la migration ne supprime que les anciennes règles du même chemin.
 - **Capture FPS** : chaque capture utilise une session PresentMon unique, sans arrêt global des autres sessions. Le parent est identifié par PID et heure de démarrage, et le helper suivi est arrêté à la fermeture du canal ou sur demande d'arrêt.

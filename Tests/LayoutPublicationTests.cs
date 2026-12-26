@@ -68,3 +68,53 @@ public class LayoutPublicationTests
         }
     }
 }
+
+[Collection("Layout")]
+public class LayoutMetricsTests
+{
+    [Fact]
+    public void FrameMetrics_ConserveLeMemeInstantanéPendantLaComposition()
+    {
+        Program.PanelKind[] savedOrder = Program.PanelOrder;
+        Program.PanelKind savedVisible = Program.VisiblePanels;
+        Program.PanelKind savedAutoHeight = Program.AutoHeightPanels;
+        int savedColumns = Program.CpuCoresColumns;
+        Program.PanelAlignment savedAlignment = Program.Alignment;
+        bool savedPerformance = Program.PerformanceMode;
+        using var bitmap = new Bitmap(Program.PanelWidth, Program.PanelHeight);
+        using var graphics = Graphics.FromImage(bitmap);
+
+        try
+        {
+            lock (Program.LayoutGate)
+                Program.PerformanceMode = false;
+            Program.PanelKind[] order = Program.EditablePanelOrder.ToArray();
+            Program.PublishLayout(order,
+                Program.PanelKind.Clock | Program.PanelKind.Network,
+                Program.PanelKind.Network, 1, Program.PanelAlignment.Top, () => { });
+
+            Program.BeginFrameMetrics(graphics, 2);
+            float clockHeight = Program.PanelHeightOf(Program.PanelKind.Clock, graphics, 2);
+            float networkHeight = Program.PanelHeightOf(Program.PanelKind.Network, graphics, 2);
+
+            // Le changement global ne doit pas modifier l'instantané déjà commencé.
+            Program.PublishLayout(order, Program.PanelKind.System,
+                Program.PanelKind.System, 2, Program.PanelAlignment.Bottom, () => { });
+            Assert.Equal(clockHeight, Program.PanelHeightOf(Program.PanelKind.Clock, graphics, 2));
+            Assert.Equal(networkHeight, Program.PanelHeightOf(Program.PanelKind.Network, graphics, 2));
+            Assert.Equal(0, Program.PanelHeightOf(Program.PanelKind.System, graphics, 2));
+
+            Program.EndFrameMetrics();
+            Assert.Equal(0, Program.PanelHeightOf(Program.PanelKind.Clock, graphics, 2));
+            Assert.True(Program.PanelHeightOf(Program.PanelKind.System, graphics, 2) > 0);
+        }
+        finally
+        {
+            Program.EndFrameMetrics();
+            Program.PublishLayout(savedOrder, savedVisible, savedAutoHeight,
+                savedColumns, savedAlignment, () => { });
+            lock (Program.LayoutGate)
+                Program.PerformanceMode = savedPerformance;
+        }
+    }
+}

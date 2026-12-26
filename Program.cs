@@ -834,13 +834,21 @@ internal static class Program
     {
         var frame = new Bitmap(PanelWidth, PanelHeight, PixelFormat.Format24bppRgb);
         using var g = Graphics.FromImage(frame);
-        g.DrawImage(panel, new Rectangle(0, 0, PanelWidth, PanelHeight),
-            0, 0, panel.Width, panel.Height, GraphicsUnit.Pixel);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        if (IsVisible(PanelKind.Disks))
-            DrawDiskPanel(g, drives, DiskTop(g, drives.Length));
-        return frame;
+        try
+        {
+            BeginFrameMetrics(g, drives.Length);
+            g.DrawImage(panel, new Rectangle(0, 0, PanelWidth, PanelHeight),
+                0, 0, panel.Width, panel.Height, GraphicsUnit.Pixel);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            if (IsVisible(PanelKind.Disks))
+                DrawDiskPanel(g, drives, DiskTop(g, drives.Length));
+            return frame;
+        }
+        finally
+        {
+            EndFrameMetrics();
+        }
     }
 
     internal static Bitmap ComposeFrameBitmap(Bitmap baseFrame, int driveCount,
@@ -863,50 +871,58 @@ internal static class Program
     private static void DrawFrameCore(Graphics g, Bitmap baseFrame, int driveCount,
         TrafficSampler? traffic, SystemSampler? system, CpuCoreSampler? cores, SleepStatus sleep)
     {
-        g.DrawImage(baseFrame, new Rectangle(0, 0, PanelWidth, PanelHeight),
-            0, 0, baseFrame.Width, baseFrame.Height, GraphicsUnit.Pixel);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        try
+        {
+            BeginFrameMetrics(g, driveCount);
+            g.DrawImage(baseFrame, new Rectangle(0, 0, PanelWidth, PanelHeight),
+                0, 0, baseFrame.Width, baseFrame.Height, GraphicsUnit.Pixel);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
-        // Le panneau des disques est déjà dessiné : on ajoute les tableaux visibles.
-        if (IsVisible(PanelKind.Performance))
-            DrawPerformancePanel(g, PanelTopOf(g, driveCount, PanelKind.Performance));
-        if (IsVisible(PanelKind.Clock))
-            DrawClockPanel(g, DateTime.Now, PanelTopOf(g, driveCount, PanelKind.Clock), driveCount);
-        if (IsVisible(PanelKind.Network))
-            DrawTrafficPanel(g, traffic, TrafficTop(g, driveCount), driveCount);
-        if (IsVisible(PanelKind.Fps))
-            DrawFpsPanel(g, FpsTop(g, driveCount), driveCount);
-        if (IsVisible(PanelKind.System))
-            DrawSystemPanel(g, system, SystemTop(g, driveCount), driveCount);
-        if (IsVisible(PanelKind.Temperature))
-            DrawTemperaturePanel(g, TemperatureTop(g, driveCount));
-        if (IsVisible(PanelKind.Sleep))
-            DrawSleepPanel(g, sleep, PanelTopOf(g, driveCount, PanelKind.Sleep));
-        if (IsVisible(PanelKind.Hardware))
-            DrawHardwarePanel(g, PanelTopOf(g, driveCount, PanelKind.Hardware));
-        if (IsVisible(PanelKind.Processes))
-            DrawProcessPanel(g, PanelTopOf(g, driveCount, PanelKind.Processes));
-        if (IsVisible(PanelKind.CpuCores))
-            DrawCpuCoresPanel(g, cores, PanelTopOf(g, driveCount, PanelKind.CpuCores));
-        if (IsVisible(PanelKind.Fans))
-            DrawFansPanel(g, PanelTopOf(g, driveCount, PanelKind.Fans));
-        if (IsVisible(PanelKind.Power))
-            DrawPowerPanel(g, PanelTopOf(g, driveCount, PanelKind.Power));
-        if (IsVisible(PanelKind.GpuAdvanced))
-            DrawGpuAdvancedPanel(g, PanelTopOf(g, driveCount, PanelKind.GpuAdvanced));
-        if (IsVisible(PanelKind.Storage))
-            DrawStoragePanel(g, PanelTopOf(g, driveCount, PanelKind.Storage));
-        if (IsVisible(PanelKind.Memory))
-            DrawMemoryPanel(g, PanelTopOf(g, driveCount, PanelKind.Memory));
-        if (IsVisible(PanelKind.NetworkAdvanced))
-            DrawNetworkAdvancedPanel(g, PanelTopOf(g, driveCount, PanelKind.NetworkAdvanced));
-        if (IsVisible(PanelKind.Audio))
-            DrawAudioPanel(g, PanelTopOf(g, driveCount, PanelKind.Audio));
+            // Le panneau des disques est déjà dessiné : on ajoute les tableaux visibles.
+            if (IsVisible(PanelKind.Performance))
+                DrawPerformancePanel(g, PanelTopOf(g, driveCount, PanelKind.Performance));
+            if (IsVisible(PanelKind.Clock))
+                DrawClockPanel(g, DateTime.Now, PanelTopOf(g, driveCount, PanelKind.Clock), driveCount);
+            if (IsVisible(PanelKind.Network))
+                DrawTrafficPanel(g, traffic, TrafficTop(g, driveCount), driveCount);
+            if (IsVisible(PanelKind.Fps))
+                DrawFpsPanel(g, FpsTop(g, driveCount), driveCount);
+            if (IsVisible(PanelKind.System))
+                DrawSystemPanel(g, system, SystemTop(g, driveCount), driveCount);
+            if (IsVisible(PanelKind.Temperature))
+                DrawTemperaturePanel(g, TemperatureTop(g, driveCount));
+            if (IsVisible(PanelKind.Sleep))
+                DrawSleepPanel(g, sleep, PanelTopOf(g, driveCount, PanelKind.Sleep));
+            if (IsVisible(PanelKind.Hardware))
+                DrawHardwarePanel(g, PanelTopOf(g, driveCount, PanelKind.Hardware));
+            if (IsVisible(PanelKind.Processes))
+                DrawProcessPanel(g, PanelTopOf(g, driveCount, PanelKind.Processes));
+            if (IsVisible(PanelKind.CpuCores))
+                DrawCpuCoresPanel(g, cores, PanelTopOf(g, driveCount, PanelKind.CpuCores));
+            if (IsVisible(PanelKind.Fans))
+                DrawFansPanel(g, PanelTopOf(g, driveCount, PanelKind.Fans));
+            if (IsVisible(PanelKind.Power))
+                DrawPowerPanel(g, PanelTopOf(g, driveCount, PanelKind.Power));
+            if (IsVisible(PanelKind.GpuAdvanced))
+                DrawGpuAdvancedPanel(g, PanelTopOf(g, driveCount, PanelKind.GpuAdvanced));
+            if (IsVisible(PanelKind.Storage))
+                DrawStoragePanel(g, PanelTopOf(g, driveCount, PanelKind.Storage));
+            if (IsVisible(PanelKind.Memory))
+                DrawMemoryPanel(g, PanelTopOf(g, driveCount, PanelKind.Memory));
+            if (IsVisible(PanelKind.NetworkAdvanced))
+                DrawNetworkAdvancedPanel(g, PanelTopOf(g, driveCount, PanelKind.NetworkAdvanced));
+            if (IsVisible(PanelKind.Audio))
+                DrawAudioPanel(g, PanelTopOf(g, driveCount, PanelKind.Audio));
 
-        // Alarme de surchauffe : toujours visible, même si le tableau est masqué.
-        if (ThermalInfo.Overheat is { } overheat)
-            DrawOverheatBanner(g, overheat);
+            // Alarme de surchauffe : toujours visible, même si le tableau est masqué.
+            if (ThermalInfo.Overheat is { } overheat)
+                DrawOverheatBanner(g, overheat);
+        }
+        finally
+        {
+            EndFrameMetrics();
+        }
     }
 
     private static readonly Font AlarmTitleFont = new("Segoe UI", 22f, FontStyle.Bold);
@@ -1252,9 +1268,31 @@ internal static class Program
         return _clockFontFit;
     }
 
-    // Hauteur d'un tableau donné.
-    private static float PanelHeightOf(PanelKind kind, Graphics g, int driveCount) =>
-        ComputeHeights(g, driveCount).TryGetValue(kind, out float height) ? height : 0f;
+    [ThreadStatic]
+    private static Dictionary<PanelKind, float>? _frameHeights;
+    [ThreadStatic]
+    private static int _frameDriveCount;
+
+    internal static void BeginFrameMetrics(Graphics g, int driveCount)
+    {
+        _frameDriveCount = driveCount;
+        _frameHeights = ComputeHeights(g, driveCount);
+    }
+
+    internal static void EndFrameMetrics()
+    {
+        _frameHeights = null;
+        _frameDriveCount = -1;
+    }
+
+    private static Dictionary<PanelKind, float> GetFrameHeights(Graphics g, int driveCount) =>
+        _frameHeights is not null && _frameDriveCount == driveCount
+            ? _frameHeights
+            : ComputeHeights(g, driveCount);
+
+    // Hauteur d'un tableau donné, lue dans l'instantané de la composition courante.
+    internal static float PanelHeightOf(PanelKind kind, Graphics g, int driveCount) =>
+        GetFrameHeights(g, driveCount).TryGetValue(kind, out float height) ? height : 0f;
 
     // Hauteurs effectives des tableaux visibles : l'horloge se réduit si la pile déborde
     // de l'écran, et les tableaux à graphique s'étirent s'il reste de la place, pour
@@ -5532,7 +5570,7 @@ internal static class NetworkAdvancedInfo
 
             if (candidates.Count == 0)
             {
-                SetInterface("", "", "", "", 0, "", -1);
+                ClearInterface();
                 return;
             }
 
@@ -5568,9 +5606,13 @@ internal static class NetworkAdvancedInfo
         }
         catch
         {
-            // interface indisponible : le tableau reste en attente
+            // Ne conserver ni ancienne passerelle ni ancien historique après une erreur.
+            ClearInterface();
         }
     }
+
+    internal static void ClearInterface() =>
+        SetInterface("", "", "", "", 0, "", -1);
 
     internal static void SetInterface(string name, string kind, string localIp, string gateway,
         double link, string ssid, int signal)
@@ -6266,6 +6308,34 @@ internal sealed class TrafficSampler
     public double UpNow { get; private set; }
     public int Count => _history.Count;
 
+    internal static void AccumulateInterface(string key, Func<(long Rx, long Tx)> readCounters,
+        HashSet<string> seen, IDictionary<string, (long Rx, long Tx)> interfaces,
+        ref long rx, ref long tx)
+    {
+        if (key.Length == 0 || seen.Contains(key))
+            return;
+
+        (long Rx, long Tx) counters;
+        try
+        {
+            counters = readCounters();
+        }
+        catch
+        {
+            // Une référence obsolète ne doit pas produire un delta à la reconnexion.
+            interfaces.Remove(key);
+            throw;
+        }
+
+        seen.Add(key);
+        if (interfaces.TryGetValue(key, out (long Rx, long Tx) last))
+        {
+            rx += Math.Max(0, counters.Rx - last.Rx);
+            tx += Math.Max(0, counters.Tx - last.Tx);
+        }
+        interfaces[key] = counters;
+    }
+
     public void Sample()
     {
         long now = Environment.TickCount64;
@@ -6297,16 +6367,11 @@ internal sealed class TrafficSampler
             try
             {
                 string key = nic.GetPhysicalAddress().ToString();
-                if (key.Length == 0 || !seen.Add(key))
-                    continue;
-
-                IPInterfaceStatistics stats = nic.GetIPStatistics();
-                if (_interfaces.TryGetValue(key, out (long Rx, long Tx) last))
+                AccumulateInterface(key, () =>
                 {
-                    rx += Math.Max(0, stats.BytesReceived - last.Rx);
-                    tx += Math.Max(0, stats.BytesSent - last.Tx);
-                }
-                _interfaces[key] = (stats.BytesReceived, stats.BytesSent);
+                    IPInterfaceStatistics stats = nic.GetIPStatistics();
+                    return (stats.BytesReceived, stats.BytesSent);
+                }, seen, _interfaces, ref rx, ref tx);
             }
             catch
             {
@@ -6364,13 +6429,41 @@ internal static class ProcessSampler
     private static Entry[] _top = Array.Empty<Entry>();
     private static Dictionary<int, TimeSpan> _lastCpu = new();
     private static long _stamp;
+    private static long _lastSample;
+    private static int _busy;
 
     internal static IReadOnlyList<Entry> Top
     {
         get { lock (Gate) return _top; }
     }
 
-    internal static void Sample()
+    internal static void Sample() => ScheduleSample(SampleCore);
+
+    internal static void ScheduleSample(Action sample)
+    {
+        ArgumentNullException.ThrowIfNull(sample);
+        long now = Environment.TickCount64;
+        if (now - _lastSample < 1000 || Interlocked.Exchange(ref _busy, 1) != 0)
+            return;
+        _lastSample = now;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                sample();
+            }
+            catch
+            {
+                // Le dernier instantané reste affiché si l'énumération échoue.
+            }
+            finally
+            {
+                Volatile.Write(ref _busy, 0);
+            }
+        });
+    }
+
+    private static void SampleCore()
     {
         long now = Environment.TickCount64;
         double seconds = _stamp == 0 ? 0 : (now - _stamp) / 1000.0;

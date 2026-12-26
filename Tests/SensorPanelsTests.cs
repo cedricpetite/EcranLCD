@@ -1,6 +1,7 @@
 namespace EcranLCD.Tests;
 
 // Tableaux de capteurs avancés : sélection, étiquettes et calculs sans matériel.
+[Collection("NetworkAdvanced")]
 public class SensorPanelsTests
 {
     private static readonly Program.PanelKind[] NewPanels =
@@ -92,6 +93,30 @@ public class SensorPanelsTests
         Assert.Equal(0, latency);
         Assert.Equal(0, jitter);
         Assert.Equal(100, loss);
+    }
+
+    [Fact]
+    public void ClearInterface_InvalideLaPasserelleEtSuspendLesMesures()
+    {
+        try
+        {
+            NetworkAdvancedInfo.SetInterface("Ethernet", "Ethernet", "192.0.2.100",
+                "192.0.2.1", 1000, "", -1);
+            NetworkAdvancedInfo.PingGateway(_ => 10);
+            Assert.Equal(1, NetworkAdvancedInfo.Current.Samples);
+
+            NetworkAdvancedInfo.ClearInterface();
+
+            Assert.False(NetworkAdvancedInfo.Current.Available);
+            Assert.Equal("", NetworkAdvancedInfo.Current.Gateway);
+            Assert.Equal(0, NetworkAdvancedInfo.Current.Samples);
+            NetworkAdvancedInfo.PingGateway(_ => 20);
+            Assert.Equal(0, NetworkAdvancedInfo.Current.Samples);
+        }
+        finally
+        {
+            NetworkAdvancedInfo.ClearInterface();
+        }
     }
 
     [Theory]
