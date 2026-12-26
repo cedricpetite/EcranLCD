@@ -1153,6 +1153,25 @@ internal static class Program
         set => _cpuCoresColumns = Math.Clamp(value, MinCpuCoresColumns, MaxCpuCoresColumns);
     }
 
+    // Publie une disposition complète sous LayoutGate. Les réglages associés,
+    // comme l'intervalle et le recalcul du fond, sont exécutés dans le même verrou.
+    internal static void PublishLayout(PanelKind[] order, PanelKind visiblePanels,
+        PanelKind autoHeightPanels, int cpuCoresColumns, PanelAlignment alignment,
+        Action associatedSettings)
+    {
+        ArgumentNullException.ThrowIfNull(order);
+        ArgumentNullException.ThrowIfNull(associatedSettings);
+        lock (LayoutGate)
+        {
+            PanelOrder = order;
+            VisiblePanels = visiblePanels;
+            AutoHeightPanels = autoHeightPanels;
+            CpuCoresColumns = cpuCoresColumns;
+            Alignment = alignment;
+            associatedSettings();
+        }
+    }
+
     private static bool _performanceMode = true;
 
     // Mode performance : pendant une partie, seuls le bandeau, les FPS, le système et
@@ -10197,22 +10216,29 @@ internal sealed class TrayContext : ApplicationContext
         if (ShowDialogOnce(form) != DialogResult.OK)
             return;
 
-        Program.SavePanelOrder(form.Order);
-        Program.PanelOrder = Program.LoadPanelOrder();
-        Program.VisiblePanels = form.VisiblePanels;
-        Program.SaveVisiblePanels(form.VisiblePanels);
-        Program.AutoHeightPanels = form.AutoHeightPanels;
-        Program.SaveAutoHeightPanels(form.AutoHeightPanels);
-        Program.CpuCoresColumns = form.CpuCoresColumns;
+        Program.PanelKind[] editedOrder = form.Order;
+        Program.PanelKind visible = form.VisiblePanels;
+        Program.PanelKind autoHeight = form.AutoHeightPanels;
+        int columns = form.CpuCoresColumns;
+        Program.PanelAlignment alignment = form.Alignment;
+        double interval = form.Interval;
+
+        // La normalisation et les écritures registre restent hors du verrou de rendu.
+        Program.SavePanelOrder(editedOrder);
+        Program.PanelKind[] order = Program.LoadPanelOrder();
+        Program.PublishLayout(order, visible, autoHeight, columns, alignment, () =>
+        {
+            _intervalSeconds = interval;
+            ApplyIntervals();
+            _renderer.RemakeBase();
+        });
+
+        // Les valeurs normalisées sont relues après la publication atomique.
+        Program.SaveVisiblePanels(Program.VisiblePanels);
+        Program.SaveAutoHeightPanels(Program.AutoHeightPanels);
         Program.SaveCpuCoresColumns(Program.CpuCoresColumns);
-
-        Program.Alignment = form.Alignment;
-        Program.SavePanelAlignment(form.Alignment);
-        _intervalSeconds = form.Interval;
+        Program.SavePanelAlignment(Program.Alignment);
         Program.SaveRefreshInterval(_intervalSeconds);
-        ApplyIntervals();
-
-        _renderer.RemakeBase();
     }
 
     private static readonly string[] SleepLabels = { "Désactivée", "1 min", "10 min", "30 min", "1 h" };

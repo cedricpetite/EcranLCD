@@ -2,6 +2,7 @@ using Xunit;
 
 namespace EcranLCD.Tests;
 
+[Collection("Layout")]
 public class CpuCoresTests
 {
     [Fact]
