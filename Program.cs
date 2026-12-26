@@ -395,18 +395,6 @@ internal static class Program
             }
         }
 
-        // Sinon, la valeur mémorisée dans le registre (choisie via le menu).
-        if (intervalSeconds is null)
-            intervalSeconds = LoadRefreshInterval();
-
-        Alignment = LoadPanelAlignment();
-        VisiblePanels = LoadVisiblePanels();
-        AutoHeightPanels = LoadAutoHeightPanels();
-        CpuCoresColumns = LoadCpuCoresColumns();
-        PanelOrder = LoadPanelOrder();
-        PerformanceMode = LoadPerformanceMode();
-        Theme.Current = Theme.Find(LoadThemeName());
-
         if (install)
         {
             InstallStartup(imagePath);
@@ -422,12 +410,12 @@ internal static class Program
         // Aperçu hors écran : enregistre la composition en PNG (mise au point).
         if (args.Contains("--preview"))
         {
+            LoadRenderSettings();
             string target = Environment.GetEnvironmentVariable("ECRANLCD_PREVIEW_PATH")
                 is { Length: > 0 } custom
                 ? custom
                 : Path.Combine(Path.GetTempPath(), "EcranLCD-preview.png");
-            string previewPath = imagePath ?? LoadImagePath()
-                ?? Path.Combine(AppContext.BaseDirectory, "image.jpg");
+            string previewPath = imagePath ?? LoadImagePath() ?? ResolveDefaultImage();
             using Bitmap panel = LoadPanelImage(previewPath, LoadImageCrop(previewPath));
             DriveSnapshot[] drives = ReadDrives();
 
@@ -485,6 +473,7 @@ internal static class Program
         // Banc d'essai interne (mise au point des performances).
         if (args.Contains("--bench"))
         {
+            LoadRenderSettings();
             RunBench(imagePath, quality);
             return 0;
         }
@@ -521,6 +510,14 @@ internal static class Program
             }
             File.WriteAllText(target, report.ToString());
             return 0;
+        }
+
+        if (args.Any(arg => arg is "--argb-off" or "--argb-on" or "--argb-color" or "--argb-zone" or "--disk-light")
+            && IsDefaultProfile(LoadProfileName()))
+        {
+            File.WriteAllText(Path.Combine(Path.GetTempPath(), "EcranLCD-argb.txt"),
+                "ERREUR : le profil « Par défaut » est en lecture seule. Activez un profil personnalisé.");
+            return 1;
         }
 
         // Diagnostic : coupe ou rétablit l'éclairage ARGB (même code que le menu).
@@ -645,18 +642,39 @@ internal static class Program
         if (!firstInstance)
             return 0;
 
-        // Priorité : argument de ligne de commande, puis image choisie dans le menu,
-        // puis image.jpg livrée avec l'application.
-        string defaultImage = Path.Combine(AppContext.BaseDirectory, "image.jpg");
-        string image = imagePath is null ? LoadImagePath() ?? defaultImage : Path.GetFullPath(imagePath);
-        if (!File.Exists(image))
-            image = defaultImage;
+        bool defaultProfile = IsDefaultProfile(LoadProfileName());
+        if (defaultProfile)
+            ResetSettingsToDefaults();
+        LoadRenderSettings();
+
+        // Le profil d'origine utilise toujours l'image à côté de l'exécutable.
+        // Les autres profils conservent la priorité de l'argument de commande.
+        string defaultImage = ResolveDefaultImage();
+        string image = defaultImage;
+        if (!defaultProfile)
+        {
+            image = imagePath is null ? LoadImagePath() ?? defaultImage : Path.GetFullPath(imagePath);
+            if (!File.Exists(image))
+                image = defaultImage;
+        }
+        double interval = (defaultProfile ? null : intervalSeconds) ?? LoadRefreshInterval();
 
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-        Application.Run(new TrayContext(image, portArg, quality, intervalSeconds.Value));
+        Application.Run(new TrayContext(image, portArg, quality, interval));
         return 0;
+    }
+
+    private static void LoadRenderSettings()
+    {
+        Alignment = LoadPanelAlignment();
+        VisiblePanels = LoadVisiblePanels();
+        AutoHeightPanels = LoadAutoHeightPanels();
+        CpuCoresColumns = LoadCpuCoresColumns();
+        PanelOrder = LoadPanelOrder();
+        PerformanceMode = LoadPerformanceMode();
+        Theme.Current = Theme.Find(LoadThemeName());
     }
 
     internal static Icon LoadIcon(string resourceName)
@@ -924,7 +942,7 @@ internal static class Program
         var report = new List<string>();
         try
         {
-            string path = imagePath ?? LoadImagePath() ?? Path.Combine(AppContext.BaseDirectory, "image.jpg");
+            string path = imagePath ?? LoadImagePath() ?? ResolveDefaultImage();
             using Bitmap panel = LoadPanelImage(path);
             DriveSnapshot[] drives = ReadDrives();
             var traffic = new TrafficSampler();
@@ -2806,6 +2824,14 @@ internal static class Program
 
     internal const string SettingsKeyPath = @"Software\EcranLCD";
 
+    internal static string ResolveDefaultImage(string? directory = null)
+    {
+        directory ??= AppContext.BaseDirectory;
+        string image = Path.Combine(directory, "defaut.png");
+        string legacyImage = Path.Combine(directory, "image.jpg");
+        return File.Exists(image) || !File.Exists(legacyImage) ? image : legacyImage;
+    }
+
     // Chemin de l'image choisie via le menu (mémorisé pour les démarrages suivants).
     internal static string? LoadImagePath()
     {
@@ -3468,19 +3494,23 @@ internal static class Program
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValueName = "EcranLCD";
 
-    // Profils : chaque profil est une copie complète des valeurs du registre
-    // (HKCU\Software\EcranLCD\Profiles\<nom>). Les réglages actifs restent dans
-    // HKCU\Software\EcranLCD ; le nom du profil actif est mémorisé dans ProfileName.
+    // Les profils personnalisés sont copiés sous HKCU\Software\EcranLCD\Profiles.
+    // Le profil « Par défaut » est défini par l'application et ne peut pas être écrasé.
     internal const string DefaultProfileName = "Par défaut";
     private const string ProfilesKeyName = "Profiles";
 
     private static string ResolveSettingsPath(string? root) => root ?? SettingsKeyPath;
+
+    internal static bool IsDefaultProfile(string name) =>
+        string.Equals(name, DefaultProfileName, StringComparison.OrdinalIgnoreCase);
 
     internal static string? ValidateProfileName(string? name)
     {
         string value = name?.Trim() ?? string.Empty;
         if (value.Length == 0)
             return "Indiquez un nom de profil.";
+        if (IsDefaultProfile(value))
+            return "Le nom « Par défaut » est réservé au profil en lecture seule.";
         if (value.Length > 60)
             return "Nom trop long (60 caractères maximum).";
         if (value.Contains('\\'))
@@ -3506,6 +3536,8 @@ internal static class Program
 
     internal static bool ProfileExists(string name, string? root = null)
     {
+        if (IsDefaultProfile(name))
+            return true;
         string path = ResolveSettingsPath(root);
         using RegistryKey? profiles = Registry.CurrentUser.OpenSubKey(path + "\\" + ProfilesKeyName);
         using RegistryKey? profile = profiles?.OpenSubKey(name);
@@ -3532,7 +3564,7 @@ internal static class Program
         }
 
         return names
-            .OrderBy(name => string.Equals(name, DefaultProfileName, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .OrderBy(name => IsDefaultProfile(name) ? 0 : 1)
             .ThenBy(name => name, StringComparer.CurrentCultureIgnoreCase)
             .ToArray();
     }
@@ -3540,6 +3572,8 @@ internal static class Program
     // Copie toutes les valeurs actives dans le profil (ProfileName exclu).
     internal static void SnapshotActiveToProfile(string name, string? root = null)
     {
+        if (IsDefaultProfile(name))
+            return;
         string path = ResolveSettingsPath(root);
         using RegistryKey active = Registry.CurrentUser.CreateSubKey(path);
         using RegistryKey profile = Registry.CurrentUser.CreateSubKey(
@@ -3559,60 +3593,122 @@ internal static class Program
         }
     }
 
-    // Remplace les valeurs actives par celles du profil (ProfileName conservé).
-    internal static bool LoadProfileIntoActive(string name, string? root = null)
+    // Remplace les valeurs actives par celles du profil. Le nom actif ne change
+    // que si l'appelant demande de basculer vers ce profil.
+    internal static bool LoadProfileIntoActive(string name, string? root = null, bool activate = false)
     {
+        if (IsDefaultProfile(name))
+        {
+            ResetSettingsToDefaults(root, activate);
+            return true;
+        }
         string path = ResolveSettingsPath(root);
         using RegistryKey? profile = Registry.CurrentUser.OpenSubKey(
             path + "\\" + ProfilesKeyName + "\\" + name);
         if (profile is null)
             return false;
 
-        using RegistryKey active = Registry.CurrentUser.CreateSubKey(path);
-        foreach (string valueName in active.GetValueNames())
-        {
-            if (valueName != "ProfileName")
-                active.DeleteValue(valueName, throwOnMissingValue: false);
-        }
+        var values = ReadProfileValues(profile, includeProfileName: false);
+        if (activate)
+            values["ProfileName"] = (name, RegistryValueKind.String);
 
-        foreach (string valueName in profile.GetValueNames())
-        {
-            if (valueName == "ProfileName")
-                continue;
-            object? value = profile.GetValue(valueName);
-            if (value is null)
-                continue;
-            active.SetValue(valueName, value, profile.GetValueKind(valueName));
-        }
+        using RegistryKey active = Registry.CurrentUser.CreateSubKey(path);
+        ReplaceActiveProfileValues(active, values);
         return true;
+    }
+
+    private static Dictionary<string, (object Value, RegistryValueKind Kind)> ReadProfileValues(
+        RegistryKey key, bool includeProfileName)
+    {
+        var values = new Dictionary<string, (object, RegistryValueKind)>(StringComparer.OrdinalIgnoreCase);
+        foreach (string name in key.GetValueNames())
+        {
+            if (!includeProfileName && name.Equals("ProfileName", StringComparison.OrdinalIgnoreCase))
+                continue;
+            object value = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames)
+                ?? throw new IOException("Impossible de lire la valeur de profil « " + name + " ».");
+            values.Add(name, (value, key.GetValueKind(name)));
+        }
+        return values;
+    }
+
+    internal static void ReplaceActiveProfileValues(RegistryKey active,
+        Dictionary<string, (object Value, RegistryValueKind Kind)> values)
+    {
+        var previous = ReadProfileValues(active, includeProfileName: values.ContainsKey("ProfileName"));
+        var written = new List<string>();
+        try
+        {
+            foreach (var (name, value) in values)
+            {
+                active.SetValue(name, value.Value, value.Kind);
+                written.Add(name);
+            }
+
+            foreach (string name in previous.Keys)
+            {
+                if (values.ContainsKey(name))
+                    continue;
+                active.DeleteValue(name, throwOnMissingValue: false);
+                written.Add(name);
+            }
+        }
+        catch (Exception error)
+        {
+            var errors = new List<Exception> { error };
+            foreach (string name in Enumerable.Reverse(written))
+            {
+                try
+                {
+                    if (previous.TryGetValue(name, out var saved))
+                        active.SetValue(name, saved.Value, saved.Kind);
+                    else
+                        active.DeleteValue(name, throwOnMissingValue: false);
+                }
+                catch (Exception restoreError)
+                {
+                    errors.Add(restoreError);
+                }
+            }
+            if (errors.Count > 1)
+                throw new AggregateException("La restauration des réglages actifs a échoué.", errors);
+            throw;
+        }
     }
 
     internal static void DeleteProfile(string name, string? root = null)
     {
+        if (IsDefaultProfile(name))
+            return;
         string path = ResolveSettingsPath(root);
         using RegistryKey? profiles = Registry.CurrentUser.OpenSubKey(
             path + "\\" + ProfilesKeyName, writable: true);
         profiles?.DeleteSubKeyTree(name, throwOnMissingSubKey: false);
     }
 
-    // Réinitialisation des réglages actifs : les valeurs sont effacées et le profil
-    // « Par défaut » redevient actif, mais les profils enregistrés sont conservés.
-    internal static void ResetSettingsToDefaults(string? root = null)
+    // Rétablit les réglages d'origine, dont un éclairage rouge uniforme.
+    // Les profils enregistrés sont conservés.
+    internal static void ResetSettingsToDefaults(string? root = null, bool activate = true)
     {
         string path = ResolveSettingsPath(root);
         using RegistryKey active = Registry.CurrentUser.CreateSubKey(path);
-        foreach (string valueName in active.GetValueNames())
-            active.DeleteValue(valueName, throwOnMissingValue: false);
-        active.SetValue("ProfileName", DefaultProfileName, RegistryValueKind.String);
+        var defaults = new Dictionary<string, (object, RegistryValueKind)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["ArgbMode"] = ("On", RegistryValueKind.String),
+            ["ArgbColor"] = (0xFF0000, RegistryValueKind.DWord),
+        };
+        if (activate)
+            defaults["ProfileName"] = (DefaultProfileName, RegistryValueKind.String);
+        ReplaceActiveProfileValues(active, defaults);
     }
 
-    // Enregistre le profil actif à la sortie, sauf après une réinitialisation :
-    // les valeurs actives vidées ne doivent pas écraser un profil enregistré.
-    internal static bool SnapshotActiveProfileOnExit(bool skip, string? root = null)
+    // Enregistre le profil personnalisé actif à la sortie.
+    internal static bool SnapshotActiveProfileOnExit(string? root = null)
     {
-        if (skip)
+        string name = LoadProfileName(root);
+        if (IsDefaultProfile(name))
             return false;
-        SnapshotActiveToProfile(LoadProfileName(root), root);
+        SnapshotActiveToProfile(name, root);
         return true;
     }
 
@@ -5175,6 +5271,7 @@ internal static class NetworkAdvancedInfo
     private static double _linkMbps;
     private static string _ssid = "";
     private static int _signal = -1;
+    private static long _endpointVersion;
 
     internal static Snapshot Current => _current;
 
@@ -5204,7 +5301,7 @@ internal static class NetworkAdvancedInfo
             {
                 try
                 {
-                    PingGateway();
+                    PingGateway(ReadGatewayLatency);
                 }
                 finally
                 {
@@ -5220,7 +5317,7 @@ internal static class NetworkAdvancedInfo
         RefreshInfo();
         try
         {
-            PingGateway();
+            PingGateway(ReadGatewayLatency);
         }
         catch
         {
@@ -5247,18 +5344,7 @@ internal static class NetworkAdvancedInfo
 
             if (candidates.Count == 0)
             {
-                lock (Gate)
-                {
-                    _interfaceName = "";
-                    _kind = "";
-                    _localIp = "";
-                    _gateway = "";
-                    _linkMbps = 0;
-                    _ssid = "";
-                    _signal = -1;
-                    _history.Clear();
-                }
-                Publish();
+                SetInterface("", "", "", "", 0, "", -1);
                 return;
             }
 
@@ -5290,28 +5376,34 @@ internal static class NetworkAdvancedInfo
             if (net.NetworkInterfaceType == NetworkInterfaceType.Wireless80211)
                 (ssid, signal) = ReadWifi();
 
-            lock (Gate)
-            {
-                bool endpointChanged = !string.Equals(_interfaceName, net.Name, StringComparison.Ordinal)
-                    || !string.Equals(_localIp, localIp, StringComparison.Ordinal)
-                    || !string.Equals(_gateway, gateway, StringComparison.Ordinal);
-                if (endpointChanged)
-                    _history.Clear();
-
-                _interfaceName = net.Name;
-                _kind = kind;
-                _localIp = localIp;
-                _gateway = gateway;
-                _linkMbps = link;
-                _ssid = ssid;
-                _signal = signal;
-            }
+            SetInterface(net.Name, kind, localIp, gateway, link, ssid, signal);
         }
         catch
         {
             // interface indisponible : le tableau reste en attente
         }
-        Publish();
+    }
+
+    internal static void SetInterface(string name, string kind, string localIp, string gateway,
+        double link, string ssid, int signal)
+    {
+        lock (Gate)
+        {
+            if (_interfaceName != name || _localIp != localIp || _gateway != gateway)
+            {
+                _endpointVersion++;
+                _history.Clear();
+            }
+
+            _interfaceName = name;
+            _kind = kind;
+            _localIp = localIp;
+            _gateway = gateway;
+            _linkMbps = link;
+            _ssid = ssid;
+            _signal = signal;
+            PublishLocked();
+        }
     }
 
     private static (string Ssid, int Signal) ReadWifi()
@@ -5385,14 +5477,33 @@ internal static class NetworkAdvancedInfo
         }
     }
 
-    private static void PingGateway()
+    internal static void PingGateway(Func<string, double?> measure)
     {
         string gateway;
+        long endpointVersion;
         lock (Gate)
+        {
             gateway = _gateway;
+            endpointVersion = _endpointVersion;
+        }
         if (gateway.Length == 0)
             return;
 
+        double? sample = measure(gateway);
+        lock (Gate)
+        {
+            // Une reconnexion à la même adresse invalide aussi le relevé précédent.
+            if (endpointVersion != _endpointVersion)
+                return;
+            _history.Enqueue(sample);
+            while (_history.Count > HistorySize)
+                _history.Dequeue();
+            PublishLocked();
+        }
+    }
+
+    private static double? ReadGatewayLatency(string gateway)
+    {
         double? sample = null;
         try
         {
@@ -5417,28 +5528,15 @@ internal static class NetworkAdvancedInfo
             sample = null;
         }
 
-        lock (Gate)
-        {
-            _history.Enqueue(sample);
-            while (_history.Count > HistorySize)
-                _history.Dequeue();
-        }
-        Publish();
+        return sample;
     }
 
-    private static void Publish()
+    private static void PublishLocked()
     {
-        double?[] samples;
-        Snapshot snapshot;
-        lock (Gate)
-        {
-            samples = _history.ToArray();
-            (double latency, double jitter, double loss) = ComputeStats(samples);
-            bool available = _interfaceName.Length > 0;
-            snapshot = new Snapshot(available, _interfaceName, _kind, _localIp, _gateway, _linkMbps,
-                _ssid, _signal, latency, jitter, loss, samples.Length);
-        }
-        _current = snapshot;
+        double?[] samples = _history.ToArray();
+        (double latency, double jitter, double loss) = ComputeStats(samples);
+        _current = new Snapshot(_interfaceName.Length > 0, _interfaceName, _kind, _localIp,
+            _gateway, _linkMbps, _ssid, _signal, latency, jitter, loss, samples.Length);
     }
 
     // Latence moyenne des cinq dernières réponses, gigue moyenne entre mesures
@@ -6147,9 +6245,9 @@ internal static class FpsSampler
     private static int _watchPid;
     private static DateTime _watchStart;
     private static volatile bool _gameActive;
-    private static bool _captureStarted;
     private static volatile bool _connected;
     private static NamedPipeServerStream? _pipe;
+    private static bool _captureStopping;
     private static long _lastDiag;
 
     // Histogramme des temps de frame (ms) de la partie en cours, pour les percentiles.
@@ -6160,8 +6258,6 @@ internal static class FpsSampler
 
     private static DateTime _retryAfter = DateTime.MinValue;
     private static string? _error;
-    private static int _pidIndex = -1;
-    private static int _msIndex = -1;
 
     internal readonly record struct SessionStats(double Average, double Low1, double Low01, double Min);
 
@@ -6222,7 +6318,7 @@ internal static class FpsSampler
         }
 
         bool enabled = (Program.EffectivePanels & Program.PanelKind.Fps) != 0;
-        if (enabled && !_captureStarted && pid != 0 && DateTime.Now >= _retryAfter)
+        if (enabled && _gameActive)
             StartCapture();
 
         int frames;
@@ -6417,9 +6513,19 @@ internal static class FpsSampler
     // Arrête la capture (tableau désactivé) : le canal se ferme et le helper coupe PresentMon.
     internal static void StopCapture()
     {
+        NamedPipeServerStream pipe;
+        lock (Gate)
+        {
+            if (_pipe is null || _captureStopping)
+                return;
+            pipe = _pipe;
+            _captureStopping = true;
+            _connected = false;
+        }
+
         try
         {
-            _pipe?.Dispose();
+            pipe.Dispose();
         }
         catch
         {
@@ -6434,79 +6540,85 @@ internal static class FpsSampler
         if (exe is null)
             return;
 
-        string pipeName = "EcranLCD-fps-" + Environment.ProcessId;
-        NamedPipeServerStream pipe;
+        NamedPipeServerStream? pipe = null;
         try
         {
-            pipe = new NamedPipeServerStream(pipeName, PipeDirection.In, 1,
-                PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
-        }
-        catch (Exception ex)
-        {
-            _error = "FPS : " + ex.Message;
-            Program.WriteLog(_error);
-            return;
-        }
+            string pipeName;
+            lock (Gate)
+            {
+                if (_pipe is not null || DateTime.Now < _retryAfter)
+                    return;
+                // Une ancienne copie élevée ne doit pas se connecter à la capture suivante.
+                pipeName = $"EcranLCD-fps-{Environment.ProcessId}-{Guid.NewGuid():N}";
+                pipe = new NamedPipeServerStream(pipeName, PipeDirection.In, 1,
+                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                _pipe = pipe;
+            }
 
-        _pipe = pipe;
-        Program.WriteLog("FPS : demande de capture");
-        try
-        {
+            Program.WriteLog("FPS : demande de capture");
             var info = new ProcessStartInfo(exe,
                 "--fps-capture " + pipeName + " " + Environment.ProcessId)
             {
                 UseShellExecute = true,
                 Verb = "runas",
             };
-            using Process? child = Process.Start(info);
+            using Process child = Process.Start(info)
+                ?? throw new InvalidOperationException("Impossible de lancer la capture.");
+            var thread = new Thread(() => ReadPipe(pipe))
+            {
+                IsBackground = true,
+                Name = "EcranLCD-fps",
+            };
+            thread.Start();
         }
         catch (Exception ex)
         {
-            _pipe = null;
-            pipe.Dispose();
-            _retryAfter = DateTime.Now.AddMinutes(RetryMinutes);
-            _error = ex is System.ComponentModel.Win32Exception { NativeErrorCode: 1223 }
+            string error = ex is System.ComponentModel.Win32Exception { NativeErrorCode: 1223 }
                 ? "FPS : autorisation administrateur refusée."
                 : "FPS : " + ex.Message;
-            Program.WriteLog(_error);
-            return;
+            pipe?.Dispose();
+            FinishCapture(pipe, wasConnected: false, error: error);
         }
-
-        _captureStarted = true;
-        var thread = new Thread(() => ReadPipe(pipe))
-        {
-            IsBackground = true,
-            Name = "EcranLCD-fps",
-        };
-        thread.Start();
     }
 
     // Lit le CSV transmis par la copie élevée jusqu'à la fermeture du canal.
     private static void ReadPipe(NamedPipeServerStream pipe)
     {
+        bool wasConnected = false;
+        string? error = null;
         try
         {
             Task wait = pipe.WaitForConnectionAsync();
             if (!wait.Wait(PipeConnectTimeoutMs))
             {
-                pipe.Dispose();
-                _error = "FPS : la capture n'a pas démarré.";
-                Program.WriteLog(_error);
+                error = "FPS : la capture n'a pas démarré.";
                 return;
             }
 
-            _connected = true;
+            lock (Gate)
+            {
+                if (_captureStopping)
+                    return;
+                _connected = true;
+                wasConnected = true;
+            }
             Program.WriteLog("FPS : capture connectée");
             using var reader = new StreamReader(pipe, Encoding.UTF8);
+            int pidIndex = -1;
+            int msIndex = -1;
             string? line;
             while ((line = reader.ReadLine()) is not null)
             {
                 if (line.StartsWith("ERROR ", StringComparison.Ordinal))
                 {
-                    _error = "FPS : " + line["ERROR ".Length..];
+                    lock (Gate)
+                    {
+                        if (!_captureStopping)
+                            _error = "FPS : " + line["ERROR ".Length..];
+                    }
                     continue;
                 }
-                CountFrame(line);
+                CountFrame(line, ref pidIndex, ref msIndex);
             }
         }
         catch
@@ -6516,47 +6628,68 @@ internal static class FpsSampler
         finally
         {
             pipe.Dispose();
-            _pipe = null;
-            bool wasConnected = _connected;
-            _connected = false;
-            _captureStarted = false;
-            // Après une capture qui a fonctionné, on retente vite ; sinon (UAC refusée,
-            // démarrage impossible) on attend davantage pour ne pas harceler.
-            _retryAfter = DateTime.Now.AddMinutes(wasConnected ? 2 : RetryMinutes);
+            FinishCapture(pipe, wasConnected, error);
             Program.WriteLog("FPS : capture terminée");
         }
     }
 
+    private static void FinishCapture(NamedPipeServerStream? pipe, bool wasConnected, string? error)
+    {
+        lock (Gate)
+        {
+            if (!ReferenceEquals(_pipe, pipe))
+                return;
+            if (!_captureStopping)
+            {
+                // Fixe le délai avant de rendre possible un nouveau démarrage.
+                _retryAfter = DateTime.Now.AddMinutes(wasConnected ? 2 : RetryMinutes);
+                if (error is not null)
+                    _error = error;
+            }
+            else
+            {
+                error = null;
+            }
+            _connected = false;
+            _captureStopping = false;
+            _pipe = null;
+        }
+        if (error is not null)
+            Program.WriteLog(error);
+    }
+
     // Une ligne CSV = une image présentée ; on compte les images par processus et
     // on alimente l'histogramme des temps de frame du jeu observé.
-    private static void CountFrame(string line)
+    private static void CountFrame(string line, ref int pidIndex, ref int msIndex)
     {
-        if (_pidIndex < 0)
+        if (pidIndex < 0)
         {
             if (!line.StartsWith("Application,", StringComparison.Ordinal))
                 return;
             string[] header = line.Split(',');
-            _pidIndex = Array.IndexOf(header, "ProcessID");
-            _msIndex = Array.IndexOf(header, "MsBetweenPresents");
-            if (_pidIndex >= 0)
-                Program.WriteLog("FPS : flux CSV reçu (ProcessID colonne " + _pidIndex
-                    + ", temps de frame " + (_msIndex >= 0 ? "disponibles" : "absents") + ")");
+            pidIndex = Array.IndexOf(header, "ProcessID");
+            msIndex = Array.IndexOf(header, "MsBetweenPresents");
+            if (pidIndex >= 0)
+                Program.WriteLog("FPS : flux CSV reçu (ProcessID colonne " + pidIndex
+                    + ", temps de frame " + (msIndex >= 0 ? "disponibles" : "absents") + ")");
             return;
         }
 
         string[] fields = line.Split(',');
-        if (fields.Length <= _pidIndex
-            || !int.TryParse(fields[_pidIndex], NumberStyles.Integer, CultureInfo.InvariantCulture,
+        if (fields.Length <= pidIndex
+            || !int.TryParse(fields[pidIndex], NumberStyles.Integer, CultureInfo.InvariantCulture,
                 out int pid))
             return;
 
         double ms = 0;
-        if (_msIndex >= 0 && fields.Length > _msIndex)
-            double.TryParse(fields[_msIndex], NumberStyles.Float, CultureInfo.InvariantCulture,
+        if (msIndex >= 0 && fields.Length > msIndex)
+            double.TryParse(fields[msIndex], NumberStyles.Float, CultureInfo.InvariantCulture,
                 out ms);
 
         lock (Gate)
         {
+            if (_captureStopping)
+                return;
             Frames[pid] = Frames.TryGetValue(pid, out int count) ? count + 1 : 1;
             if (pid == _watchPid && ms > 0)
             {
@@ -9003,6 +9136,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly NotifyIcon _tray;
     private readonly ToolStripMenuItem _toggle;
     private readonly ToolStripMenuItem _startupItem;
+    private readonly ToolStripMenuItem[] _profileSettingsItems;
     private readonly LcdController _lcd;
     private string _imagePath;
     private readonly int _quality;
@@ -9031,7 +9165,6 @@ internal sealed class TrayContext : ApplicationContext
     private readonly Renderer _renderer;
     private readonly Control _marshal;
     private volatile bool _exiting;
-    private bool _skipProfileSnapshot;
     private string _argbMode;
     private bool _argbOff;
     private bool _diskActivityEnabled;
@@ -9204,7 +9337,7 @@ internal sealed class TrayContext : ApplicationContext
         AddSleepSubMenu(menu);
         AddAlarmSubMenu(menu);
         AddThemeSubMenu(menu);
-        AddProfileSubMenu(menu);
+        ToolStripMenuItem profiles = AddProfileSubMenu(menu);
 
         // Fond d'écran : image fixe ou diaporama de dossier.
         var wallpaperMenu = new ToolStripMenuItem("Fond d'écran");
@@ -9225,6 +9358,12 @@ internal sealed class TrayContext : ApplicationContext
         };
         _captureItem.Click += (_, _) => ToggleCaptureHotkey(_captureItem.Checked);
         menu.Items.Add(_captureItem);
+
+        _profileSettingsItems = menu.Items.OfType<ToolStripMenuItem>()
+            .Where(item => item != _startupItem && item != profiles)
+            .ToArray();
+        bool defaultProfile = Program.IsDefaultProfile(Program.LoadProfileName());
+        SetProfileEditing(!defaultProfile);
 
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("Quitter", null, (_, _) => ExitThread()));
@@ -9297,10 +9436,10 @@ internal sealed class TrayContext : ApplicationContext
             Program.WriteLog("capture : impossible d'installer le raccourci F7");
         }
 
-        // Après un changement de profil, l'état ARGB du profil chargé est réappliqué
-        // même en mode « Allumé » ; sinon le comportement de démarrage reste inchangé.
+        // Réapplique l'éclairage du profil d'origine et celui du profil chargé
+        // lors d'une bascule, même en mode « Allumé ».
         bool afterRestart = Environment.GetCommandLineArgs().Contains("--after-restart");
-        if (ShouldReapplyArgbAtStartup(_argbMode, _argbOff, afterRestart))
+        if (ShouldReapplyArgbAtStartup(_argbMode, _argbOff, afterRestart || defaultProfile))
             ApplyArgbAtStartup();
         else
             StartDiskLight();
@@ -10189,22 +10328,31 @@ internal sealed class TrayContext : ApplicationContext
 
     // Sous-menu des profils : un clic charge le profil, « Nouveau profil… » copie
     // les réglages actuels dans un nouveau profil.
-    private void AddProfileSubMenu(ContextMenuStrip menu)
+    private ToolStripMenuItem AddProfileSubMenu(ContextMenuStrip menu)
     {
         var parent = new ToolStripMenuItem("Profils");
         parent.DropDownOpening += (_, _) => RebuildProfileMenu(parent);
         menu.Items.Add(parent);
         RebuildProfileMenu(parent);
+        return parent;
+    }
+
+    private void SetProfileEditing(bool enabled)
+    {
+        foreach (ToolStripMenuItem item in _profileSettingsItems)
+            item.Enabled = enabled;
     }
 
     private void RebuildProfileMenu(ToolStripMenuItem parent)
     {
         parent.DropDownItems.Clear();
         string current = Program.LoadProfileName();
+        bool canEdit = !Program.IsDefaultProfile(current);
         foreach (string name in Program.ListProfiles())
         {
             string profile = name;
-            var item = new ToolStripMenuItem(profile)
+            string label = Program.IsDefaultProfile(profile) ? profile + " (lecture seule)" : profile;
+            var item = new ToolStripMenuItem(label)
             {
                 Checked = string.Equals(profile, current, StringComparison.OrdinalIgnoreCase),
             };
@@ -10214,11 +10362,11 @@ internal sealed class TrayContext : ApplicationContext
 
         parent.DropDownItems.Add(new ToolStripSeparator());
         parent.DropDownItems.Add(new ToolStripMenuItem("Enregistrer les réglages actuels",
-            null, (_, _) => SaveCurrentProfile()));
+            null, (_, _) => SaveCurrentProfile()) { Enabled = canEdit });
         parent.DropDownItems.Add(new ToolStripMenuItem("Nouveau profil…",
             null, (_, _) => CreateProfile()));
         parent.DropDownItems.Add(new ToolStripMenuItem("Supprimer le profil actuel…",
-            null, (_, _) => DeleteCurrentProfile()));
+            null, (_, _) => DeleteCurrentProfile()) { Enabled = canEdit });
         parent.DropDownItems.Add(new ToolStripSeparator());
         parent.DropDownItems.Add(new ToolStripMenuItem("Réinitialiser les paramètres par défaut…",
             null, (_, _) => ResetAllSettings()));
@@ -10267,6 +10415,7 @@ internal sealed class TrayContext : ApplicationContext
             Program.SnapshotActiveToProfile(current);
             Program.SnapshotActiveToProfile(name);
             Program.SaveProfileName(name);
+            SetProfileEditing(true);
             ShowBalloon("Profil « " + name + " » créé et activé.", ToolTipIcon.Info);
             UpdateTrayText();
         }
@@ -10282,7 +10431,8 @@ internal sealed class TrayContext : ApplicationContext
         string current = Program.LoadProfileName();
         try
         {
-            if (string.Equals(name, current, StringComparison.OrdinalIgnoreCase))
+            if (!Program.IsDefaultProfile(name)
+                && string.Equals(name, current, StringComparison.OrdinalIgnoreCase))
             {
                 Program.SnapshotActiveToProfile(current);
                 ShowBalloon("Profil « " + current + " » enregistré.", ToolTipIcon.Info);
@@ -10296,13 +10446,12 @@ internal sealed class TrayContext : ApplicationContext
             }
 
             Program.SnapshotActiveToProfile(current);
-            if (!Program.LoadProfileIntoActive(name))
+            if (!Program.LoadProfileIntoActive(name, activate: true))
             {
                 ShowBalloon("Impossible de charger le profil « " + name + " ».", ToolTipIcon.Warning);
                 return;
             }
 
-            Program.SaveProfileName(name);
             RestartApplication();
         }
         catch (Exception ex)
@@ -10315,7 +10464,7 @@ internal sealed class TrayContext : ApplicationContext
     private void DeleteCurrentProfile()
     {
         string current = Program.LoadProfileName();
-        if (string.Equals(current, Program.DefaultProfileName, StringComparison.OrdinalIgnoreCase))
+        if (Program.IsDefaultProfile(current))
         {
             ShowBalloon("Le profil « Par défaut » ne peut pas être supprimé.", ToolTipIcon.Info);
             return;
@@ -10328,20 +10477,8 @@ internal sealed class TrayContext : ApplicationContext
         try
         {
             Program.DeleteProfile(current);
-            if (Program.ProfileExists(Program.DefaultProfileName))
-            {
-                Program.LoadProfileIntoActive(Program.DefaultProfileName);
-                Program.SaveProfileName(Program.DefaultProfileName);
-                RestartApplication();
-                return;
-            }
-
-            // Aucun profil « Par défaut » : les réglages actuels deviennent ce profil.
-            Program.SaveProfileName(Program.DefaultProfileName);
-            Program.SnapshotActiveToProfile(Program.DefaultProfileName);
-            ShowBalloon("Profil supprimé. Réglages actuels conservés sous « Par défaut ».",
-                ToolTipIcon.Info);
-            UpdateTrayText();
+            Program.ResetSettingsToDefaults();
+            RestartApplication();
         }
         catch (Exception ex)
         {
@@ -10356,8 +10493,8 @@ internal sealed class TrayContext : ApplicationContext
         if (MessageBox.Show(
                 "Réinitialiser tous les réglages ?\n\n"
                 + "Les profils enregistrés sont conservés. L'application redémarrera avec "
-                + "les paramètres d'origine : image livrée, thème Classique, tableaux et "
-                + "options par défaut.",
+                + "les paramètres d'origine : image defaut.png, thème Classique, éclairage ARGB rouge, "
+                + "tableaux et options par défaut.",
                 "EcranLCD", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             return;
 
@@ -10365,7 +10502,6 @@ internal sealed class TrayContext : ApplicationContext
         {
             _slideshowTimer.Stop();
             Program.ResetSettingsToDefaults();
-            _skipProfileSnapshot = true;
             RestartApplication();
         }
         catch (Exception ex)
@@ -10835,7 +10971,7 @@ internal sealed class TrayContext : ApplicationContext
 
         try
         {
-            Program.SnapshotActiveProfileOnExit(_skipProfileSnapshot);
+            Program.SnapshotActiveProfileOnExit();
         }
         catch (Exception ex)
         {

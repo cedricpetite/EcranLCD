@@ -81,12 +81,12 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 
 ### 🗂 Profils
 
-- **Clic droit → Profils** : « Par défaut » et un profil par jeu de réglages (`HKCU\Software\EcranLCD\Profiles\<nom>`).
-- Un clic sur un profil mémorise d'abord les réglages actifs dans le profil courant, charge le profil choisi et relance l'application.
-- **Enregistrer les réglages actuels** met à jour le profil courant ; **Nouveau profil…** copie les réglages actuels dans un profil nommé et l'active ; **Supprimer le profil actuel…** retire le profil (« Par défaut » est conservé).
-- Le profil actif est enregistré automatiquement à la fermeture ; son nom apparaît dans l'infobulle de l'icône.
+- **Clic droit → Profils** : « Par défaut » est en lecture seule. Il affiche `defaut.png`, à placer à côté de `EcranLCD.exe`, et applique un éclairage rouge uniforme. Si `defaut.png` manque, l'application cherche l'ancienne image `image.jpg`.
+- **Nouveau profil…** copie les réglages courants dans un profil personnalisé et déverrouille les menus de réglage. Ces profils sont enregistrés sous `HKCU\Software\EcranLCD\Profiles\<nom>`.
+- Un clic sur un profil enregistre d'abord les réglages du profil courant s'il est personnalisé, charge le profil choisi et relance l'application.
+- Un profil personnalisé est enregistré automatiquement à la fermeture ou via **Enregistrer les réglages actuels**. **Supprimer le profil actuel…** retire ce profil et revient à « Par défaut ». Le nom du profil actif apparaît dans l'infobulle.
 - Un profil reprend **tous** les réglages : image et cadrage, tableau, thème, ARGB, alarme, veille, diaporama, capture F7, etc.
-- **Réinitialiser les paramètres par défaut…** remet les réglages actifs à leurs valeurs d'origine après confirmation et relance l'application ; les profils enregistrés sont conservés.
+- **Réinitialiser les paramètres par défaut…** active « Par défaut » et relance l'application. Les profils personnalisés sont conservés.
 
 ### 🌡 Alarme de surchauffe
 

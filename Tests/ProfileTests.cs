@@ -18,6 +18,14 @@ public class ProfileTests
     }
 
     [Theory]
+    [InlineData("Par défaut")]
+    [InlineData(" PAR DÉFAUT ")]
+    public void ValidateProfileName_ReserveLeProfilDOrigine(string name)
+    {
+        Assert.NotNull(Program.ValidateProfileName(name));
+    }
+
+    [Theory]
     [InlineData("Jeu")]
     [InlineData("Bureau - travail")]
     [InlineData("Films 2026")]
@@ -118,6 +126,68 @@ public class ProfileTests
     }
 
     [Fact]
+    public void ChargementDeProfil_EchecEnCours_RestaureLesValeursActives()
+    {
+        string root = NewRoot();
+        try
+        {
+            using RegistryKey active = Registry.CurrentUser.CreateSubKey(root);
+            active.SetValue("Theme", "Néon");
+            active.SetValue("ProfileName", "Bureau");
+            active.SetValue("Image", @"%TEMP%\fond.jpg", RegistryValueKind.ExpandString);
+            active.SetValue("Enabled", 0);
+
+            var values = new Dictionary<string, (object, RegistryValueKind)>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Theme"] = ("Classique", RegistryValueKind.String),
+                ["ProfileName"] = ("Jeu", RegistryValueKind.String),
+                ["RefreshInterval"] = ("1.5", RegistryValueKind.String),
+                ["Image"] = ("autre.jpg", RegistryValueKind.String),
+                ["Invalid"] = ("non numérique", RegistryValueKind.DWord),
+            };
+
+            Assert.Throws<ArgumentException>(() => Program.ReplaceActiveProfileValues(active, values));
+            Assert.Equal("Néon", active.GetValue("Theme"));
+            Assert.Equal("Bureau", active.GetValue("ProfileName"));
+            Assert.Equal(0, active.GetValue("Enabled"));
+            Assert.Equal(RegistryValueKind.ExpandString, active.GetValueKind("Image"));
+            Assert.Equal(@"%TEMP%\fond.jpg",
+                active.GetValue("Image", null, RegistryValueOptions.DoNotExpandEnvironmentNames));
+            Assert.Null(active.GetValue("RefreshInterval"));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, false);
+        }
+    }
+
+    [Fact]
+    public void ChargementDeProfil_AvecActivation_EnregistreLeNomEtLesValeurs()
+    {
+        string root = NewRoot();
+        try
+        {
+            using RegistryKey active = Registry.CurrentUser.CreateSubKey(root);
+            active.SetValue("ProfileName", "Bureau");
+            active.SetValue("Enabled", 0);
+            using RegistryKey profile = active.CreateSubKey(@"Profiles\Jeu");
+            profile.SetValue("ProfileName", "Ancien nom");
+            profile.SetValue("Image", @"%TEMP%\fond.jpg", RegistryValueKind.ExpandString);
+
+            Assert.True(Program.LoadProfileIntoActive("Jeu", root, activate: true));
+            Assert.Equal("Jeu", active.GetValue("ProfileName"));
+            Assert.Equal(RegistryValueKind.ExpandString, active.GetValueKind("Image"));
+            Assert.Equal(@"%TEMP%\fond.jpg",
+                active.GetValue("Image", null, RegistryValueOptions.DoNotExpandEnvironmentNames));
+            Assert.Null(active.GetValue("Enabled"));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, false);
+        }
+    }
+
+    [Fact]
     public void DeleteProfile_RetireLeProfil()
     {
         string root = NewRoot();
@@ -150,6 +220,11 @@ public class ProfileTests
             {
                 key.SetValue("Theme", "Néon");
                 key.SetValue("ProfileName", "Jeu");
+                key.SetValue("ArgbColor", 0x00FFFF);
+                key.SetValue("ArgbMode", "Off");
+                key.SetValue("ArgbOff", 1);
+                key.SetValue("ArgbZones", "board:7=FF80C0");
+                key.SetValue("DiskActivityLight", 1);
             }
             Program.SnapshotActiveToProfile("Jeu", root);
             Program.SnapshotActiveToProfile("Bureau", root);
@@ -161,13 +236,22 @@ public class ProfileTests
             {
                 Assert.Null(active.GetValue("Theme"));
                 Assert.Equal(Program.DefaultProfileName, active.GetValue("ProfileName"));
+                Assert.Equal(0xFF0000, active.GetValue("ArgbColor"));
+                Assert.Equal("On", active.GetValue("ArgbMode"));
+                Assert.Null(active.GetValue("ArgbOff"));
+                Assert.Null(active.GetValue("ArgbZones"));
+                Assert.Null(active.GetValue("DiskActivityLight"));
             }
 
             // Les profils restent intacts, contenu compris.
             Assert.True(Program.ProfileExists("Jeu", root));
             Assert.True(Program.ProfileExists("Bureau", root));
             using (RegistryKey jeu = Registry.CurrentUser.OpenSubKey(root + @"\Profiles\Jeu")!)
+            {
                 Assert.Equal("Néon", jeu.GetValue("Theme"));
+                Assert.Equal(0x00FFFF, jeu.GetValue("ArgbColor"));
+                Assert.Equal("board:7=FF80C0", jeu.GetValue("ArgbZones"));
+            }
             Assert.Equal(new[] { Program.DefaultProfileName, "Bureau", "Jeu" },
                 Program.ListProfiles(root));
         }
@@ -179,37 +263,84 @@ public class ProfileTests
     }
 
     [Fact]
-    public void SnapshotDeSortie_IgnoreApresReinitialisation()
+    public void ProfilParDefaut_IgnoreEtConserveLaCopieHeritee()
     {
         string root = NewRoot();
         try
         {
-            using (RegistryKey key = Registry.CurrentUser.CreateSubKey(root))
+            using (RegistryKey profile = Registry.CurrentUser.CreateSubKey(
+                root + @"\Profiles\" + Program.DefaultProfileName))
             {
-                key.SetValue("Theme", "Néon");
-                key.SetValue("ProfileName", Program.DefaultProfileName,
-                    RegistryValueKind.String);
+                profile.SetValue("Theme", "Néon");
+                profile.SetValue("ImagePath", @"C:\Ancienne.png");
+                profile.SetValue("ArgbColor", 0x0080FF);
             }
-            Program.SnapshotActiveToProfile(Program.DefaultProfileName, root);
+            Program.SaveProfileName("Jeu", root);
 
-            Program.ResetSettingsToDefaults(root);
+            Assert.True(Program.LoadProfileIntoActive("PAR DÉFAUT", root, activate: true));
+            using (RegistryKey active = Registry.CurrentUser.OpenSubKey(root)!)
+            {
+                Assert.Equal(Program.DefaultProfileName, active.GetValue("ProfileName"));
+                Assert.Equal(0xFF0000, active.GetValue("ArgbColor"));
+                Assert.Null(active.GetValue("Theme"));
+                Assert.Null(active.GetValue("ImagePath"));
+            }
 
-            // La sortie qui suit la réinitialisation ne doit pas écraser le profil enregistré.
-            Assert.False(Program.SnapshotActiveProfileOnExit(true, root));
-            using (RegistryKey profile = Registry.CurrentUser.OpenSubKey(
-                root + @"\Profiles\" + Program.DefaultProfileName)!)
-                Assert.Equal("Néon", profile.GetValue("Theme"));
+            Assert.False(Program.SnapshotActiveProfileOnExit(root));
+            Program.SnapshotActiveToProfile("PAR DÉFAUT", root);
+            Program.DeleteProfile("PAR DÉFAUT", root);
+            using RegistryKey legacy = Registry.CurrentUser.OpenSubKey(
+                root + @"\Profiles\" + Program.DefaultProfileName)!;
+            Assert.Equal("Néon", legacy.GetValue("Theme"));
+            Assert.Equal(@"C:\Ancienne.png", legacy.GetValue("ImagePath"));
+            Assert.Equal(0x0080FF, legacy.GetValue("ArgbColor"));
 
-            // Sans le drapeau, la sortie normale remplace bien le profil par les valeurs actives.
-            Assert.True(Program.SnapshotActiveProfileOnExit(false, root));
-            using (RegistryKey profile = Registry.CurrentUser.OpenSubKey(
-                root + @"\Profiles\" + Program.DefaultProfileName)!)
-                Assert.Null(profile.GetValue("Theme"));
+            Program.SaveProfileName("Jeu", root);
+            Assert.True(Program.SnapshotActiveProfileOnExit(root));
+            Assert.True(Program.ProfileExists("Jeu", root));
         }
         finally
         {
             Registry.CurrentUser.DeleteSubKeyTree(root, false);
-            Registry.CurrentUser.DeleteSubKeyTree(@"Software\EcranLCD-Tests", false);
+        }
+    }
+
+    [Fact]
+    public void ProfilParDefaut_ExisteSansCopieDansLeRegistre()
+    {
+        string root = NewRoot();
+        try
+        {
+            Assert.True(Program.ProfileExists(Program.DefaultProfileName, root));
+            Assert.True(Program.LoadProfileIntoActive(Program.DefaultProfileName, root, activate: true));
+            Assert.False(Program.SnapshotActiveProfileOnExit(root));
+            using RegistryKey? profile = Registry.CurrentUser.OpenSubKey(
+                root + @"\Profiles\" + Program.DefaultProfileName);
+            Assert.Null(profile);
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, false);
+        }
+    }
+
+    [Fact]
+    public void ResolveDefaultImage_PrefereLePngALAncienJpeg()
+    {
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("EcranLCD-");
+        try
+        {
+            string png = Path.Combine(directory.FullName, "defaut.png");
+            string jpeg = Path.Combine(directory.FullName, "image.jpg");
+            Assert.Equal(png, Program.ResolveDefaultImage(directory.FullName));
+            File.WriteAllBytes(jpeg, []);
+            Assert.Equal(jpeg, Program.ResolveDefaultImage(directory.FullName));
+            File.WriteAllBytes(png, []);
+            Assert.Equal(png, Program.ResolveDefaultImage(directory.FullName));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
         }
     }
 }

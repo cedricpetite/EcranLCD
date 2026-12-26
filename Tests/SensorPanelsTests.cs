@@ -93,4 +93,43 @@ public class SensorPanelsTests
         Assert.Equal(0, jitter);
         Assert.Equal(100, loss);
     }
+
+    [Theory]
+    [InlineData(false, 80)]
+    [InlineData(true, null)]
+    public void PingGateway_IgnoreUnReleveTardifApresChangementDeReseau(
+        bool returnToPreviousGateway, int? lateLatency)
+    {
+        const string firstGateway = "192.0.2.1";
+        const string secondGateway = "192.0.2.2";
+        NetworkAdvancedInfo.SetInterface("Ethernet", "Ethernet", "192.0.2.100",
+            firstGateway, 1000, "", -1);
+        try
+        {
+            NetworkAdvancedInfo.PingGateway(gateway =>
+            {
+                Assert.Equal(firstGateway, gateway);
+                NetworkAdvancedInfo.SetInterface("Wi-Fi", "Wi-Fi", "192.0.2.101",
+                    secondGateway, 300, "Réseau", 80);
+                if (returnToPreviousGateway)
+                {
+                    NetworkAdvancedInfo.SetInterface("Ethernet", "Ethernet", "192.0.2.100",
+                        firstGateway, 1000, "", -1);
+                }
+                return lateLatency;
+            });
+
+            string expectedGateway = returnToPreviousGateway ? firstGateway : secondGateway;
+            Assert.Equal(expectedGateway, NetworkAdvancedInfo.Current.Gateway);
+            Assert.Equal(0, NetworkAdvancedInfo.Current.Samples);
+            NetworkAdvancedInfo.PingGateway(_ => 15);
+            Assert.Equal(1, NetworkAdvancedInfo.Current.Samples);
+            Assert.Equal(15, NetworkAdvancedInfo.Current.LatencyMs);
+            Assert.Equal(0, NetworkAdvancedInfo.Current.LossPercent);
+        }
+        finally
+        {
+            NetworkAdvancedInfo.SetInterface("", "", "", "", 0, "", -1);
+        }
+    }
 }
