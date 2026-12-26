@@ -15,6 +15,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 - **Disposition des tableaux** : ordre, visibilité, hauteur, alignement, intervalle et recalcul sont publiés dans une même section critique, sans mélange ancien/nouvel état pendant le rendu.
 - **Port série** : l'application ne choisit plus un port arbitraire si l'écran `VID_33C3` est introuvable.
 - **Pare-feu** : les scopes, interfaces et l'état du pare-feu sur les profils actifs sont vérifiés. Les règles portent un identifiant propre à chaque installation et la migration ne supprime que les anciennes règles du même chemin.
+- **Capture FPS** : chaque capture utilise une session PresentMon unique, sans arrêt global des autres sessions. Le parent est identifié par PID et heure de démarrage, et le helper suivi est arrêté à la fermeture du canal ou sur demande d'arrêt.
+- **Élévation** : les helpers sont dispatchés avant `Run()` et le contrôle ACL précède le chargement de LibreHardwareMonitor.
 
 ## [1.6.3] - 2026-12-26
 

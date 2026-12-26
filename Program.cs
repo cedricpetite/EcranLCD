@@ -302,6 +302,14 @@ internal static class Program
     {
         try
         {
+            // Ces branches ne référencent aucun composant matériel. Elles sont
+            // résolues avant Run(), dont le JIT peut charger LibreHardwareMonitor.
+            if (args.Contains("--firewall-rules"))
+                return RunFirewallRulesHelper();
+            if (args.Contains("--fps-capture"))
+                return RunFpsCaptureHelper(args);
+            if (FirewallBlock.IsElevated())
+                InstallationSecurity.EnsureTrustedForElevation();
             return Run(args);
         }
         catch (Exception ex)
@@ -311,56 +319,53 @@ internal static class Program
         }
     }
 
+    private static int RunFirewallRulesHelper()
+    {
+        try
+        {
+            InstallationSecurity.EnsureTrustedForElevation();
+            string exe = Environment.ProcessPath
+                ?? throw new InvalidOperationException("Chemin de l'exécutable introuvable.");
+            FirewallBlock.CreateRules(exe);
+            if (FirewallBlock.RulesPresent(exe) != true)
+                throw new InvalidOperationException("Les règles de pare-feu ne sont pas actives après leur création.");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("pare-feu : " + ex.Message);
+            return 1;
+        }
+    }
+
+    private static int RunFpsCaptureHelper(string[] args)
+    {
+        try
+        {
+            InstallationSecurity.EnsureTrustedForElevation();
+            int index = Array.IndexOf(args, "--fps-capture");
+            string pipeName = index + 1 < args.Length ? args[index + 1] : "";
+            int parentPid = index + 2 < args.Length
+                && int.TryParse(args[index + 2], NumberStyles.Integer, CultureInfo.InvariantCulture,
+                    out int parsed)
+                ? parsed
+                : 0;
+            long parentStartTicks = index + 3 < args.Length
+                && long.TryParse(args[index + 3], NumberStyles.Integer, CultureInfo.InvariantCulture,
+                    out long parsedStart)
+                ? parsedStart
+                : 0;
+            return FpsCapture.Run(pipeName, parentPid, parentStartTicks);
+        }
+        catch (Exception ex)
+        {
+            WriteLog("FPS : " + ex.Message);
+            return 1;
+        }
+    }
+
     private static int Run(string[] args)
     {
-        // Les traitements élevés doivent s'exécuter avant tout chargement de binaire
-        // ou de bibliothèque depuis le dossier de l'application.
-        if (args.Contains("--firewall-rules"))
-        {
-            try
-            {
-                InstallationSecurity.EnsureTrustedForElevation();
-                string exe = Environment.ProcessPath
-                    ?? throw new InvalidOperationException("Chemin de l'exécutable introuvable.");
-                FirewallBlock.CreateRules(exe);
-                if (FirewallBlock.RulesPresent(exe) != true)
-                    throw new InvalidOperationException("Les règles de pare-feu ne sont pas actives après leur création.");
-                return 0;
-            }
-            catch (Exception ex)
-            {
-                WriteLog("pare-feu : " + ex.Message);
-                return 1;
-            }
-        }
-
-        // Copie élevée lancée pour la capture des FPS : démarre PresentMon et
-        // transmet son CSV par le canal nommé jusqu'à l'arrêt de l'application.
-        if (args.Contains("--fps-capture"))
-        {
-            try
-            {
-                InstallationSecurity.EnsureTrustedForElevation();
-                int index = Array.IndexOf(args, "--fps-capture");
-                string pipeName = index + 1 < args.Length ? args[index + 1] : "";
-                int parentPid = index + 2 < args.Length
-                    && int.TryParse(args[index + 2], NumberStyles.Integer, CultureInfo.InvariantCulture,
-                        out int parsed)
-                    ? parsed
-                    : 0;
-                return FpsCapture.Run(pipeName, parentPid);
-            }
-            catch (Exception ex)
-            {
-                WriteLog("FPS : " + ex.Message);
-                return 1;
-            }
-        }
-
-        // Un lancement explicitement élevé ne doit charger que des fichiers d'installation fiables.
-        if (FirewallBlock.IsElevated())
-            InstallationSecurity.EnsureTrustedForElevation();
-
         PreloadHardwareLib();
 
         string? imagePath = null;
@@ -6436,6 +6441,7 @@ internal static class FpsSampler
     private static volatile bool _gameActive;
     private static volatile bool _connected;
     private static NamedPipeServerStream? _pipe;
+    private static Process? _captureChild;
     private static bool _captureStopping;
     private static long _lastDiag;
 
@@ -6699,15 +6705,18 @@ internal static class FpsSampler
         return ((int)pid, name);
     }
 
-    // Arrête la capture (tableau désactivé) : le canal se ferme et le helper coupe PresentMon.
+    // Arrête la capture : ferme le canal et tue l'enfant suivi, sans attendre
+    // indéfiniment une future ligne CSV.
     internal static void StopCapture()
     {
         NamedPipeServerStream pipe;
+        Process? child;
         lock (Gate)
         {
             if (_pipe is null || _captureStopping)
                 return;
             pipe = _pipe;
+            child = _captureChild;
             _captureStopping = true;
             _connected = false;
         }
@@ -6720,6 +6729,20 @@ internal static class FpsSampler
         {
             // déjà fermé
         }
+        KillCaptureProcess(child);
+    }
+
+    private static void KillCaptureProcess(Process? process)
+    {
+        try
+        {
+            if (process is not null && !process.HasExited)
+                process.Kill(entireProcessTree: true);
+        }
+        catch
+        {
+            // processus déjà terminé ou handle déjà libéré
+        }
     }
 
     // Demande l'élévation (une seule fois) puis lit le canal nommé dans un thread.
@@ -6730,6 +6753,7 @@ internal static class FpsSampler
             return;
 
         NamedPipeServerStream? pipe = null;
+        Process? child = null;
         try
         {
             string pipeName;
@@ -6744,27 +6768,56 @@ internal static class FpsSampler
                 _pipe = pipe;
             }
 
-            Program.WriteLog("FPS : demande de capture");
-            var info = new ProcessStartInfo(exe,
-                "--fps-capture " + pipeName + " " + Environment.ProcessId)
+            long parentStartTicks;
+            using (Process current = Process.GetCurrentProcess())
+                parentStartTicks = current.StartTime.Ticks;
+
+            var info = new ProcessStartInfo
             {
+                FileName = exe,
                 UseShellExecute = true,
                 Verb = "runas",
             };
-            using Process child = Process.Start(info)
+            info.ArgumentList.Add("--fps-capture");
+            info.ArgumentList.Add(pipeName);
+            info.ArgumentList.Add(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+            info.ArgumentList.Add(parentStartTicks.ToString(CultureInfo.InvariantCulture));
+
+            Program.WriteLog("FPS : demande de capture");
+            child = Process.Start(info)
                 ?? throw new InvalidOperationException("Impossible de lancer la capture.");
-            var thread = new Thread(() => ReadPipe(pipe))
+
+            lock (Gate)
             {
-                IsBackground = true,
-                Name = "EcranLCD-fps",
-            };
-            thread.Start();
+                if (!_captureStopping && ReferenceEquals(_pipe, pipe))
+                {
+                    // Publie l'enfant et démarre le lecteur dans le même verrou :
+                    // StopCapture ne peut plus passer entre ces deux opérations.
+                    _captureChild = child;
+                    child = null; // le champ _captureChild en assume la propriété
+                    var thread = new Thread(() => ReadPipe(pipe))
+                    {
+                        IsBackground = true,
+                        Name = "EcranLCD-fps",
+                    };
+                    thread.Start();
+                    return;
+                }
+            }
+
+            // L'arrêt est arrivé pendant Process.Start/UAC : ne pas laisser le helper.
+            KillCaptureProcess(child);
+            child?.Dispose();
+            pipe?.Dispose();
+            FinishCapture(pipe, wasConnected: false, error: null);
         }
         catch (Exception ex)
         {
             string error = ex is System.ComponentModel.Win32Exception { NativeErrorCode: 1223 }
                 ? "FPS : autorisation administrateur refusée."
                 : "FPS : " + ex.Message;
+            KillCaptureProcess(child);
+            child?.Dispose();
             pipe?.Dispose();
             FinishCapture(pipe, wasConnected: false, error: error);
         }
@@ -6824,10 +6877,13 @@ internal static class FpsSampler
 
     private static void FinishCapture(NamedPipeServerStream? pipe, bool wasConnected, string? error)
     {
+        Process? child;
         lock (Gate)
         {
             if (!ReferenceEquals(_pipe, pipe))
                 return;
+            child = _captureChild;
+            _captureChild = null;
             if (!_captureStopping)
             {
                 // Fixe le délai avant de rendre possible un nouveau démarrage.
@@ -6843,6 +6899,8 @@ internal static class FpsSampler
             _captureStopping = false;
             _pipe = null;
         }
+        KillCaptureProcess(child);
+        child?.Dispose();
         if (error is not null)
             Program.WriteLog(error);
     }
@@ -6904,11 +6962,11 @@ internal static class FpsCapture
 {
     private readonly record struct CaptureResult(bool StoppedByParent, int ExitCode, int Lines, long ElapsedMs);
 
-    internal static int Run(string pipeName, int parentPid)
+    internal static int Run(string pipeName, int parentPid, long parentStartTicks)
     {
         try
         {
-            return RunCore(pipeName, parentPid);
+            return RunCore(pipeName, parentPid, parentStartTicks);
         }
         catch (Exception ex)
         {
@@ -6919,10 +6977,40 @@ internal static class FpsCapture
         }
     }
 
-    private static int RunCore(string pipeName, int parentPid)
+    internal static bool IsValidCapturePipeName(string? pipeName)
     {
-        if (pipeName.Length == 0)
+        if (pipeName is null || !pipeName.StartsWith("EcranLCD-fps-", StringComparison.Ordinal))
+            return false;
+        string[] parts = pipeName.Split('-');
+        return parts.Length == 4
+            && parts[0] == "EcranLCD"
+            && parts[1] == "fps"
+            && int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out int pid)
+            && pid > 0
+            && Guid.TryParseExact(parts[3], "N", out _);
+    }
+
+    internal static bool IsParentAlive(int pid, long startTicks)
+    {
+        if (pid <= 0 || startTicks <= 0)
+            return false;
+        try
+        {
+            using Process process = Process.GetProcessById(pid);
+            return !process.HasExited && process.StartTime.Ticks == startTicks;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static int RunCore(string pipeName, int parentPid, long parentStartTicks)
+    {
+        if (!IsValidCapturePipeName(pipeName) || parentPid <= 0 || parentStartTicks <= 0)
             return 1;
+        if (!IsParentAlive(parentPid, parentStartTicks))
+            return 0;
 
         using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.Out);
         try
@@ -6942,16 +7030,19 @@ internal static class FpsCapture
             return 1;
         }
 
-        KillStaleCaptures();
+        // Le nom du pipe contient un GUID : il sert aussi de nom de session ETW
+        // unique. Aucune session d'un autre utilisateur ou d'une autre instance
+        // n'est arrêtée.
+        string sessionName = pipeName;
 
         // Une tentative qui n'a livré aucune donnée est retentée tant que
         // l'application appelante tourne (conflit de session ETW passager…).
         for (int attempt = 1; attempt <= 3; attempt++)
         {
-            if (parentPid > 0 && !IsAlive(parentPid))
+            if (!IsParentAlive(parentPid, parentStartTicks))
                 return 0;
 
-            CaptureResult result = CaptureOnce(writer, presentMon, parentPid);
+            CaptureResult result = CaptureOnce(writer, presentMon, parentPid, parentStartTicks, sessionName);
             if (result.StoppedByParent)
                 return 0;
             if (attempt == 3 || result.Lines > 0 || result.ElapsedMs >= 10_000)
@@ -6964,71 +7055,32 @@ internal static class FpsCapture
         return 0;
     }
 
-    private static bool IsAlive(int pid)
+    internal static ProcessStartInfo CreatePresentMonStartInfo(string presentMon, string sessionName)
     {
-        try
+        var start = new ProcessStartInfo
         {
-            using Process process = Process.GetProcessById(pid);
-            return !process.HasExited;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    // Termine une éventuelle capture PresentMon laissée par une session précédente :
-    // quand l'application est arrêtée brutalement, son enfant peut survivre et
-    // gêner la nouvelle session.
-    private static void KillStaleCaptures()
-    {
-        try
-        {
-            using var searcher = new ManagementObjectSearcher(
-                "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = 'PresentMon.exe'");
-            using ManagementObjectCollection results = searcher.Get();
-            foreach (ManagementObject item in results)
-            {
-                using (item)
-                {
-                    if (item["CommandLine"] is not string command
-                        || !command.Contains("--session_name EcranLCD", StringComparison.Ordinal))
-                        continue;
-                    try
-                    {
-                        int pid = Convert.ToInt32(item["ProcessId"], CultureInfo.InvariantCulture);
-                        using Process stale = Process.GetProcessById(pid);
-                        stale.Kill();
-                        Program.WriteLog("FPS : PresentMon orphelin arrêté (" + pid + ")");
-                    }
-                    catch
-                    {
-                        // déjà terminé
-                    }
-                }
-            }
-        }
-        catch
-        {
-            // sans conséquence pour la capture
-        }
+            FileName = presentMon,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            CreateNoWindow = true,
+        };
+        start.ArgumentList.Add("--session_name");
+        start.ArgumentList.Add(sessionName);
+        start.ArgumentList.Add("--output_stdout");
+        start.ArgumentList.Add("--no_console_stats");
+        return start;
     }
 
     // Une session de capture ; StoppedByParent si elle s'est arrêtée avec
     // l'application appelante.
-    private static CaptureResult CaptureOnce(StreamWriter writer, string presentMon, int parentPid)
+    private static CaptureResult CaptureOnce(StreamWriter writer, string presentMon,
+        int parentPid, long parentStartTicks, string sessionName)
     {
         long started = Environment.TickCount64;
         int lines = 0;
         using var process = new Process
         {
-            StartInfo = new ProcessStartInfo(presentMon,
-                "--session_name EcranLCD --stop_existing_session --output_stdout --no_console_stats")
-            {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                CreateNoWindow = true,
-            },
+            StartInfo = CreatePresentMonStartInfo(presentMon, sessionName),
         };
         try
         {
@@ -7069,30 +7121,15 @@ internal static class FpsCapture
         { IsBackground = true };
         reader.Start();
 
-        if (parentPid > 0)
+        // Surveille PID et heure de démarrage : un PID réutilisé ne peut pas
+        // maintenir artificiellement la capture en vie.
+        while (IsParentAlive(parentPid, parentStartTicks) && !process.HasExited)
+            Thread.Sleep(500);
+
+        if (!IsParentAlive(parentPid, parentStartTicks))
         {
-            try
-            {
-                using Process parent = Process.GetProcessById(parentPid);
-                while (!parent.WaitForExit(500) && !process.HasExited)
-                {
-                }
-                if (parent.HasExited)
-                {
-                    Kill(process);
-                    return new CaptureResult(true, -1, lines, Environment.TickCount64 - started);
-                }
-            }
-            catch
-            {
-                // processus appelant déjà terminé
-                Kill(process);
-                return new CaptureResult(true, -1, lines, Environment.TickCount64 - started);
-            }
-        }
-        else
-        {
-            process.WaitForExit();
+            Kill(process);
+            return new CaptureResult(true, -1, lines, Environment.TickCount64 - started);
         }
 
         if (!process.HasExited)

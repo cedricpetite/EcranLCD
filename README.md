@@ -72,7 +72,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Statistiques de la partie** sous le graphique : moyenne, 1 % low, 0,1 % low et minimum, calculés sur les temps de frame réels.
 - Capture par **PresentMon** (ETW, aucune injection dans le jeu, compatible avec tous les GPU et anti-triches).
 - Le tableau FPS est **réservé au mode performance** : il apparaît pendant une partie avec le bandeau, le système et les températures, et la première capture demande l'**élévation** (une demande UAC par session), ensuite silencieuse.
-- La capture tourne dans une copie élevée de l'application et transmet ses données par un canal local ; **rien n'est écrit sur le disque** et elle s'arrête avec le jeu, la sortie du plein écran ou l'application.
+- La capture tourne dans une copie élevée de l'application et transmet ses données par un canal local au nom unique ; **rien n'est écrit sur le disque**. La session PresentMon est propre à cette capture et s'arrête avec le jeu, la sortie du plein écran, la fermeture du canal ou la fin du processus parent, identifié par son PID et son heure de démarrage.
 
 ### 🎨 Thèmes
 
@@ -251,7 +251,7 @@ EcranLCD/
 
 L'application n'envoie rien sur Internet et ne contacte aucun serveur local : l'éclairage ARGB est piloté directement par le matériel. Le tableau Réseau avancé envoie uniquement des pings ICMP vers la passerelle locale, sur le réseau domestique, et le Wi-Fi est lu localement avec `netsh wlan show interfaces`. Aucun socket Internet n'est ouvert.
 
-Au démarrage, elle vérifie que deux règles de pare-feu bloquent effectivement tout trafic entrant et sortant pour son exécutable (groupe `EcranLCD`, noms suffixés par un identifiant propre à l'installation) : activation du pare-feu sur les profils actifs, sens, action, protocole, profils, ports, adresses, interfaces et chemin sont contrôlés. Les règles sont recréées si nécessaire, sans supprimer celles d'une autre installation ; la création demande l'élévation, puis les règles effectives sont relues avant d'annoncer le blocage. Avant toute copie élevée (règles de pare-feu, capture FPS), l'application vérifie que le dossier d'installation, ses dossiers parents et les binaires chargés ne sont pas modifiables par un compte non fiable. Si aucun port `VID_33C3` n'est identifié, l'application ne devine pas de port série.
+Au démarrage, elle vérifie que deux règles de pare-feu bloquent effectivement tout trafic entrant et sortant pour son exécutable (groupe `EcranLCD`, noms suffixés par un identifiant propre à l'installation) : activation du pare-feu sur les profils actifs, sens, action, protocole, profils, ports, adresses, interfaces et chemin sont contrôlés. Les règles sont recréées si nécessaire, sans supprimer celles d'une autre installation ; la création demande l'élévation, puis les règles effectives sont relues avant d'annoncer le blocage. Avant toute copie élevée (règles de pare-feu, capture FPS), l'application vérifie que le dossier d'installation, ses dossiers parents et les binaires chargés ne sont pas modifiables par un compte non fiable. Les helpers sont traités avant `Run()` et avant le chargement de LibreHardwareMonitor. Si aucun port `VID_33C3` n'est identifié, l'application ne devine pas de port série.
 
 ---
 
