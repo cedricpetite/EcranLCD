@@ -43,6 +43,15 @@ public class TrafficSamplerTests
         Assert.Equal(100L, tx);
     }
 
+    [Theory]
+    [InlineData(0, 1000)]
+    [InlineData(1, 30000)]
+    [InlineData(5, 30000)]
+    public void Enumeration_RetesteRapidementUnResultatVide(int count, long expected)
+    {
+        Assert.Equal(expected, TrafficSampler.GetNetworkEnumerationInterval(count));
+    }
+
     [Fact]
     public void Push_BorneLesValeursNegatives()
     {

@@ -3,6 +3,16 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [1.8.0] - 2026-12-26
+
+### Ajouté
+
+- **TrafficMonitor** : bandeau dans l’espace libre de la barre de l’écran actif, avec activation et choix de la famille et de la taille de police (Segoe UI gras 9 pt par défaut). Affiche les débits en MB/s, les charges CPU/GPU, la RAM, l’activité des disques et le trafic cumulé du jour, avec colonnes fixes et fond transparent.
+
+### Corrigé
+
+- **TrafficMonitor** : suppression du clignotement lors des clics sur la barre des tâches, alignement de GPU et HDD et centrage du trafic total.
+
 ## [1.7.0] - 2026-12-26
 
 ### Ajouté

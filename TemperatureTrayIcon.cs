@@ -7,6 +7,12 @@ namespace EcranLCD;
 
 internal sealed class TemperatureTrayIcon(string sensor, Color color, ContextMenuStrip menu) : IDisposable
 {
+    internal const string FontFamilyName = "Segoe UI";
+    internal static readonly Color CpuColor = Color.FromArgb(80, 245, 187);
+    internal static readonly Color GpuColor = Color.FromArgb(103, 171, 255);
+
+    internal static float GetNominalFontSizePixels(Size size) => size.Height * 0.84f;
+
     private readonly NotifyIcon _notification = new() { ContextMenuStrip = menu };
     private Icon? _icon;
     private int? _shown;
@@ -69,11 +75,11 @@ internal sealed class TemperatureTrayIcon(string sensor, Color color, ContextMen
             LineAlignment = StringAlignment.Center,
             FormatFlags = StringFormatFlags.NoWrap,
         };
-        float nominalSize = size.Height * 0.84f;
-        using var nominalFont = new Font("Segoe UI", nominalSize, FontStyle.Bold, GraphicsUnit.Pixel);
+        float nominalSize = GetNominalFontSizePixels(size);
+        using var nominalFont = new Font(FontFamilyName, nominalSize, FontStyle.Bold, GraphicsUnit.Pixel);
         float width = graphics.MeasureString(text, nominalFont, PointF.Empty, format).Width;
         float textSize = nominalSize * Math.Min(1, (size.Width - 1f) / width);
-        using var font = new Font("Segoe UI", textSize, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var font = new Font(FontFamilyName, textSize, FontStyle.Bold, GraphicsUnit.Pixel);
         using var brush = new SolidBrush(color);
         graphics.DrawString(text, font, brush, new RectangleF(0, 0, size.Width, size.Height), format);
 

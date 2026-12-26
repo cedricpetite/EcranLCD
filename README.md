@@ -40,6 +40,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Horloge élastique** : elle se réduit automatiquement (police comprise) pour que tous les autres tableaux visibles tiennent entièrement dans l'écran.
 - **Extinction de l'écran** d'un clic (l'image noire remplace l'affichage).
 - **Températures dans la zone de notification** : CPU Package du Core i5-14600K en vert et cœur de la Radeon RX 9060 XT en bleu. Le tableau Températures affiche les mêmes mesures lorsque ces capteurs sont disponibles. Windows choisit si les icônes sont visibles sur la barre des tâches ou sous `^`.
+- **TrafficMonitor** : sous-menu du clic droit avec **Activer** et **Police…**. La famille et la taille sont modifiables de 6 à 14 points ; par défaut, le bandeau utilise **Segoe UI gras 9 pt**. Affiche les débits réseau montant et descendant en MB/s, la charge CPU/GPU, la RAM utilisée, l’activité des disques et le trafic cumulé du jour. Le total est compté pendant qu’EcranLCD tourne, conservé entre deux lancements et remis à zéro chaque jour. Le bandeau transparent occupe l’espace libre dans la barre de l’écran actif, sans la surélever. GPU et HDD partagent la même colonne fixe et le trafic total garde le même centre sur les deux lignes. Les libellés ne se déplacent pas quand les valeurs changent. CPU et GPU reprennent les couleurs de leurs icônes de température. MEM et HDD utilisent un violet pastel. TOTAL TRAFFIC utilise un jaune pastel. Il reste disponible lorsque le LCD est éteint et se masque en plein écran ou si la barre principale n’a plus assez de place.
 
 ### 📊 Tableaux superposés
 
@@ -183,6 +184,7 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | `ArgbZones` | Couleurs propres aux zones (`board:2=FF0000;gpu:6=00FF00`) |
 | `DiskActivityLight`, `DiskLightZone` | Activation du voyant d'activité disque et zone utilisée (`gpu:6` par défaut, le « Top Side » du GPU) |
 | `Enabled` | Écran LCD allumé / éteint |
+| `TaskbarMonitor\Visible`, `TaskbarMonitor\DailyTraffic` | Bandeau système global et trafic réseau cumulé du jour |
 
 Le fichier `%LOCALAPPDATA%\EcranLCD\ecranlcd.log` ne contient que les erreurs, et l'éventuel instantané ARGB vit dans `%LOCALAPPDATA%\EcranLCD\argb-snapshot.json`.
 

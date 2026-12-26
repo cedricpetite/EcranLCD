@@ -3975,6 +3975,7 @@ internal sealed class SystemSampler : IDisposable
     public double GpuNow { get; private set; }
     public double DiskReadNow { get; private set; }
     public double DiskWriteNow { get; private set; }
+    public long? MemoryUsedBytes { get; private set; }
     public int Count => _history.Count;
 
     public void Sample()
@@ -3982,7 +3983,9 @@ internal sealed class SystemSampler : IDisposable
         double disk = _diskMeter.TryReadPercent();
         DiskReadNow = _diskMeter.ReadNow;
         DiskWriteNow = _diskMeter.WriteNow;
-        Push(ReadCpu(), ReadMemory(), disk, ThermalInfo.GpuLoadPercent);
+        (double ram, long? bytes) = ReadMemory();
+        MemoryUsedBytes = bytes;
+        Push(ReadCpu(), ram, disk, ThermalInfo.GpuLoadPercent);
     }
 
     public void Push(double cpu, double ram, double disk, double gpu)
@@ -4032,13 +4035,17 @@ internal sealed class SystemSampler : IDisposable
         return percent;
     }
 
-    private static double ReadMemory()
+    private static (double Percent, long? UsedBytes) ReadMemory()
     {
         var status = new NativeMethods.MemoryStatusEx
         {
             Length = (uint)Marshal.SizeOf<NativeMethods.MemoryStatusEx>(),
         };
-        return NativeMethods.GlobalMemoryStatusEx(ref status) ? status.MemoryLoad : 0;
+        if (!NativeMethods.GlobalMemoryStatusEx(ref status) || status.TotalPhys == 0
+            || status.AvailPhys > status.TotalPhys)
+            return (0, null);
+
+        return (status.MemoryLoad, (long)(status.TotalPhys - status.AvailPhys));
     }
 
     public void Dispose() => _diskMeter.Dispose();
@@ -6373,6 +6380,11 @@ internal static class HardwareInfo
 internal sealed class TrafficSampler
 {
     private const long RateWindowMs = 2000;
+    private const long NetworkEnumerationIntervalMs = 30_000;
+    private const long EmptyNetworkRetryMs = 1_000;
+
+    internal static long GetNetworkEnumerationInterval(int interfaceCount) =>
+        interfaceCount == 0 ? EmptyNetworkRetryMs : NetworkEnumerationIntervalMs;
 
     private readonly TimeHistory _history = new();
 
@@ -6415,14 +6427,26 @@ internal sealed class TrafficSampler
         interfaces[key] = counters;
     }
 
-    public void Sample()
+    public long Sample()
     {
         long now = Environment.TickCount64;
-        if (_nics.Length == 0 || now - _nicsStamp >= 30_000)
+        if (_nicsStamp == 0 || now - _nicsStamp >= GetNetworkEnumerationInterval(_nics.Length))
         {
-            // L'énumération des interfaces est coûteuse : on la garde 30 secondes.
-            _nics = NetworkInterface.GetAllNetworkInterfaces();
+            // Les interfaces actives sont conservées 30 s. Un résultat vide est
+            // retesté après 1 s pour détecter rapidement une nouvelle interface.
             _nicsStamp = now;
+            try
+            {
+                _nics = NetworkInterface.GetAllNetworkInterfaces();
+            }
+            catch (NetworkInformationException)
+            {
+                _nics = [];
+                _interfaces.Clear();
+                _recent.Clear();
+                Push(0, 0);
+                return 0;
+            }
         }
 
         // Delta par interface depuis le relevé précédent : une interface qui apparaît
@@ -6436,16 +6460,15 @@ internal sealed class TrafficSampler
         var seen = new HashSet<string>();
         foreach (NetworkInterface nic in _nics)
         {
-            if (nic.OperationalStatus != OperationalStatus.Up)
-                continue;
-            NetworkInterfaceType type = nic.NetworkInterfaceType;
-            if (type is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel
-                or NetworkInterfaceType.Unknown)
-                continue;
-
             try
             {
-                string key = nic.GetPhysicalAddress().ToString();
+                if (nic.OperationalStatus != OperationalStatus.Up
+                    || nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel
+                        or NetworkInterfaceType.Unknown)
+                    continue;
+
+                string mac = nic.GetPhysicalAddress().ToString();
+                string key = mac.Length == 0 ? nic.Id : mac;
                 AccumulateInterface(key, () =>
                 {
                     IPInterfaceStatistics stats = nic.GetIPStatistics();
@@ -6479,6 +6502,7 @@ internal sealed class TrafficSampler
             }
             Push(windowRx / seconds, windowTx / seconds);
         }
+        return rx + tx;
     }
 
     // Ajoute un point à l'historique (utilisé par la mesure et par l'aperçu).
@@ -7477,6 +7501,14 @@ internal sealed class Renderer : IDisposable
     private readonly TrafficSampler _traffic = new();
     private readonly SystemSampler _system = new();
     private readonly CpuCoreSampler _cores = new();
+    private readonly DailyTraffic _dailyTraffic = TaskbarMonitorSettings.LoadTraffic();
+    private volatile bool _taskbarMonitorVisible;
+    private TaskbarMetrics? _taskbarMetrics;
+    private long _nextTaskbarTrafficSample;
+    private long _nextTaskbarMetrics;
+
+    internal bool TaskbarMonitorVisible { set => _taskbarMonitorVisible = value; }
+    internal TaskbarMetrics? TaskbarSnapshot => Volatile.Read(ref _taskbarMetrics);
 
     public Renderer(Bitmap source, int quality, double intervalSeconds,
         LcdController lcd, Func<Program.SleepStatus> status)
@@ -7510,9 +7542,11 @@ internal sealed class Renderer : IDisposable
     // Compose la première trame (appelé avant le démarrage du thread).
     public byte[] RenderFirst()
     {
-        _traffic.Sample();
+        long now = Environment.TickCount64;
+        SampleTraffic(now);
         ThermalInfo.Sample(force: true);
         _system.Sample();
+        PublishTaskbarMetrics(now);
         _cores.Sample();
         NetworkAdvancedInfo.Sample();
         AudioInfo.Sample();
@@ -7578,30 +7612,40 @@ internal sealed class Renderer : IDisposable
             }
         }
 
-        // Écran éteint : aucune trame à produire, mais l'alarme de surchauffe
-        // doit continuer à surveiller les températures 24 h / 24.
-        if (!_lcd.Enabled)
+        bool lcdEnabled = _lcd.Enabled;
+        long now = Environment.TickCount64;
+        lock (_frameGate)
+        {
+            ThermalInfo.Sample();
+            if (lcdEnabled || now >= _nextTaskbarTrafficSample)
+                SampleTraffic(now);
+
+            if (lcdEnabled || (_taskbarMonitorVisible && now >= _nextTaskbarMetrics))
+            {
+                _system.Sample();
+                PublishTaskbarMetrics(now);
+            }
+
+            if (lcdEnabled)
+            {
+                _cores.Sample();
+                FpsSampler.CurveTick();
+                NetworkAdvancedInfo.Sample();
+                AudioInfo.Sample();
+            }
+        }
+
+        // Le bandeau système et l'alarme restent disponibles quand le LCD est éteint.
+        if (!lcdEnabled)
         {
             _lastDriveRefresh = 0;
             _lastFrameSent = 0;
-            ThermalInfo.Sample();
             return;
-        }
-
-        lock (_frameGate)
-        {
-            _traffic.Sample();
-            ThermalInfo.Sample();
-            _system.Sample();
-            _cores.Sample();
-            FpsSampler.CurveTick();
-            NetworkAdvancedInfo.Sample();
-            AudioInfo.Sample();
         }
 
         // Le rythme de la boucle peut être plus rapide que la fréquence
         // d'envoi choisie : on ne compose et n'envoie une trame que quand elle est due.
-        long now = Environment.TickCount64;
+        now = Environment.TickCount64;
         if (now - _lastFrameSent < _intervalMs)
             return;
         _lastFrameSent = now;
@@ -7615,6 +7659,23 @@ internal sealed class Renderer : IDisposable
         }
 
         _lcd.SetImage(RenderFrame());
+    }
+
+    private void SampleTraffic(long now)
+    {
+        _dailyTraffic.Record(DateOnly.FromDateTime(DateTime.Now), _traffic.Sample());
+        _dailyTraffic.SaveIfDue(now);
+        _nextTaskbarTrafficSample = now + 1_000;
+    }
+
+    private void PublishTaskbarMetrics(long now)
+    {
+        if (!_taskbarMonitorVisible || now < _nextTaskbarMetrics)
+            return;
+
+        _nextTaskbarMetrics = now + 1_000;
+        Volatile.Write(ref _taskbarMetrics, new TaskbarMetrics(now, _traffic.UpNow, _traffic.DownNow,
+            _system.CpuNow, _system.GpuNow, _system.MemoryUsedBytes, _system.DiskNow, _dailyTraffic.Bytes));
     }
 
     private void RebuildBase()
@@ -7748,6 +7809,7 @@ internal sealed class Renderer : IDisposable
             Program.RunCleanup(() => _pendingSource?.Dispose(), "rendu (source en attente)");
             _pendingSource = null;
         }
+        Program.RunCleanup(() => _dailyTraffic.SaveIfDue(Environment.TickCount64, force: true), "rendu (trafic du jour)");
         Program.RunCleanup(_system.Dispose, "rendu (système)");
         Program.RunCleanup(_cores.Dispose, "rendu (cœurs)");
         Program.RunCleanup(ThermalInfo.Dispose, "rendu (capteurs)");
@@ -9606,6 +9668,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly NotifyIcon _tray;
     private readonly TemperatureTrayIcon _cpuTray;
     private readonly TemperatureTrayIcon _gpuTray;
+    private TaskbarMonitorForm? _taskbarMonitor;
     private readonly ToolStripMenuItem _toggle;
     private readonly ToolStripMenuItem _startupItem;
     private readonly ToolStripMenuItem[] _profileSettingsItems;
@@ -9619,6 +9682,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly Icon _iconOff;
     private readonly SynchronizationContext? _sync;
     private readonly System.Windows.Forms.Timer _idle;
+    private readonly System.Windows.Forms.Timer _taskbarMonitorTimer;
     private ToolStripMenuItem[]? _sleepDelayItems;
     private ToolStripMenuItem[]? _sleepTargetItems;
     private int _sleepMinutes;
@@ -9811,6 +9875,18 @@ internal sealed class TrayContext : ApplicationContext
         AddSleepSubMenu(menu);
         AddAlarmSubMenu(menu);
         ToolStripMenuItem cooling = AddCoolingSubMenu(menu);
+        var taskbarMonitorItem = new ToolStripMenuItem("TrafficMonitor");
+        var taskbarMonitorEnabledItem = new ToolStripMenuItem("Activer")
+        {
+            CheckOnClick = true,
+            Checked = TaskbarMonitorSettings.LoadVisible(),
+        };
+        taskbarMonitorEnabledItem.Click += (_, _) => ToggleTaskbarMonitor(taskbarMonitorEnabledItem);
+        var taskbarFontItem = new ToolStripMenuItem("Police…");
+        taskbarFontItem.Click += (_, _) => ChooseTaskbarFont();
+        taskbarMonitorItem.DropDownItems.Add(taskbarMonitorEnabledItem);
+        taskbarMonitorItem.DropDownItems.Add(taskbarFontItem);
+        menu.Items.Add(taskbarMonitorItem);
         AddThemeSubMenu(menu);
         ToolStripMenuItem profiles = AddProfileSubMenu(menu);
 
@@ -9835,7 +9911,7 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(_captureItem);
 
         _profileSettingsItems = menu.Items.OfType<ToolStripMenuItem>()
-            .Where(item => item != _startupItem && item != profiles && item != cooling)
+            .Where(item => item != _startupItem && item != profiles && item != cooling && item != taskbarMonitorItem)
             .ToArray();
         bool defaultProfile = Program.IsDefaultProfile(Program.LoadProfileName());
         SetProfileEditing(!defaultProfile);
@@ -9851,9 +9927,10 @@ internal sealed class TrayContext : ApplicationContext
             Visible = true,
         };
         _cpuTray = new TemperatureTrayIcon(ThermalInfo.CpuPackageSensor + " - " + ThermalInfo.TrayCpuName,
-            Color.FromArgb(80, 245, 187), menu);
+            TemperatureTrayIcon.CpuColor, menu);
         _gpuTray = new TemperatureTrayIcon("GPU - " + CoolingHardware.RadeonName,
-            Color.FromArgb(103, 171, 255), menu);
+            TemperatureTrayIcon.GpuColor, menu);
+        SetTaskbarMonitorVisible(taskbarMonitorEnabledItem.Checked);
 
         // Au survol : affiche le récapitulatif après une courte attente.
         _tray.MouseMove += (_, _) =>
@@ -9875,6 +9952,11 @@ internal sealed class TrayContext : ApplicationContext
         // Surveille l'inactivité de la souris (une vérification par seconde).
         _idle = new System.Windows.Forms.Timer { Interval = 1000 };
         _idle.Tick += (_, _) => CheckIdle();
+
+        _taskbarMonitorTimer = new System.Windows.Forms.Timer { Interval = 100 };
+        _taskbarMonitorTimer.Tick += (_, _) =>
+            _taskbarMonitor?.UpdateDisplay(_renderer.TaskbarSnapshot, Environment.TickCount64);
+        _taskbarMonitorTimer.Start();
 
         _hoverTimer = new System.Windows.Forms.Timer { Interval = 200 };
         _hoverTimer.Tick += (_, _) => CheckHover();
@@ -11270,6 +11352,60 @@ internal sealed class TrayContext : ApplicationContext
         _gpuTray.Update(temperatures.RadeonCore);
     }
 
+    private void ToggleTaskbarMonitor(ToolStripMenuItem item)
+    {
+        try
+        {
+            TaskbarMonitorSettings.SaveVisible(item.Checked);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            item.Checked = !item.Checked;
+            Program.WriteLog("Bandeau système (réglage) : " + ex.Message);
+            ShowBalloon("Impossible d’enregistrer le réglage du bandeau système.", ToolTipIcon.Warning);
+            return;
+        }
+
+        SetTaskbarMonitorVisible(item.Checked);
+    }
+
+    private void ChooseTaskbarFont()
+    {
+        if (FocusOpenDialog<TaskbarFontForm>())
+            return;
+        using var form = new TaskbarFontForm(TaskbarMonitorSettings.LoadFont());
+        if (ShowDialogOnce(form) != DialogResult.OK)
+            return;
+
+        try
+        {
+            TaskbarMonitorSettings.SaveFont(form.Selection);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Program.WriteLog("Bandeau système (police) : " + ex.Message);
+            ShowBalloon("Impossible d’enregistrer la police du bandeau.", ToolTipIcon.Warning);
+            return;
+        }
+
+        _taskbarMonitor?.SetFont(form.Selection);
+    }
+
+    private void SetTaskbarMonitorVisible(bool visible)
+    {
+        _renderer.TaskbarMonitorVisible = visible;
+        if (visible)
+        {
+            _taskbarMonitor ??= new TaskbarMonitorForm(TaskbarMonitorSettings.LoadFont());
+            _taskbarMonitor.UpdateDisplay(_renderer.TaskbarSnapshot, Environment.TickCount64);
+        }
+        else
+        {
+            _taskbarMonitor?.Dispose();
+            _taskbarMonitor = null;
+        }
+    }
+
     private ToolStripMenuItem AddCoolingSubMenu(ContextMenuStrip menu)
     {
         var cooling = new ToolStripMenuItem("Refroidissement");
@@ -11570,12 +11706,15 @@ internal sealed class TrayContext : ApplicationContext
         _slideshowTimer.Dispose();
         _idle.Stop();
         _idle.Dispose();
+        _taskbarMonitorTimer.Stop();
+        _taskbarMonitorTimer.Dispose();
         _argbTimer?.Stop();
         _argbTimer?.Dispose();
         _hoverTimer.Stop();
         _hoverTimer.Dispose();
         _hoverForm.Dispose();
         _tray.Visible = false;
+        _taskbarMonitor?.Dispose();
         _cpuTray.Dispose();
         _gpuTray.Dispose();
         _renderer.Dispose();
