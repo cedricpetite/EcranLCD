@@ -223,6 +223,47 @@ public class InstallationSecurityTests
             InstallationSecurity.EnsureSecurityTrusted(security, "Dossier", @"C:\App",
                 CurrentUserSid, false));
     }
+
+    [Fact]
+    public void Parent_CreationDUnEnfantSeule_Acceptee()
+    {
+        var security = new DirectorySecurity();
+        security.SetOwner(System);
+        security.AddAccessRule(new FileSystemAccessRule(Users,
+            FileSystemRights.CreateDirectories, AccessControlType.Allow));
+
+        Assert.Null(Record.Exception(() => InstallationSecurity.EnsureSecurityTrusted(
+            security, "Parent", @"C:\", CurrentUserSid, true, parent: true)));
+        Assert.Throws<InvalidOperationException>(() =>
+            InstallationSecurity.EnsureSecurityTrusted(security, "Dossier", @"C:\App",
+                CurrentUserSid, true));
+    }
+
+    [Fact]
+    public void Parent_SuppressionDeLenfant_Refusee()
+    {
+        var security = new DirectorySecurity();
+        security.SetOwner(System);
+        security.AddAccessRule(new FileSystemAccessRule(Users,
+            FileSystemRights.DeleteSubdirectoriesAndFiles, AccessControlType.Allow));
+
+        Assert.Throws<InvalidOperationException>(() =>
+            InstallationSecurity.EnsureSecurityTrusted(security, "Parent", @"C:\",
+                CurrentUserSid, true, parent: true));
+    }
+
+    [Fact]
+    public void Parent_RegleReserveeAuxEnfants_Ignoree()
+    {
+        var security = new DirectorySecurity();
+        security.SetOwner(System);
+        security.AddAccessRule(new FileSystemAccessRule(Users, FileSystemRights.Modify,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+            PropagationFlags.InheritOnly, AccessControlType.Allow));
+
+        Assert.Null(Record.Exception(() => InstallationSecurity.EnsureSecurityTrusted(
+            security, "Parent", @"C:\", CurrentUserSid, true, parent: true)));
+    }
 }
 
 public sealed class FauxReglePareFeu

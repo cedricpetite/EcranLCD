@@ -10,7 +10,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 - **Arrêt borné** : la fermeture attend les threads de rendu, d'écran LCD et du voyant disque avec un délai maximal. Les E/S bloquées sont interrompues par libération des handles, et le nettoyage se poursuit en arrière-plan si nécessaire.
 - **Alarme de surchauffe** : la configuration, les températures et l'état de l'alarme sont protégés par un même verrou. Une lecture en échec ou une mesure de plus de 5 s efface l'alarme et redémarre le délai continu.
 - **Profils** : la réinitialisation des réglages n'écrase plus le profil « Par défaut » lors de la sortie qui suit.
-- **Sécurité** : les copies élevées (règles de pare-feu, capture FPS) vérifient avant chargement que le dossier d'installation et les binaires ne sont pas modifiables par un compte non fiable. Les règles de pare-feu sont contrôlées sur leurs propriétés effectives et leur création échoue si la relecture ne confirme pas le blocage.
+- **Sécurité** : les copies élevées (règles de pare-feu, capture FPS) vérifient avant chargement que le dossier d'installation, ses parents et les binaires ne sont pas modifiables par un compte non fiable. Les règles de pare-feu sont contrôlées sur leurs propriétés effectives et leur création échoue si la relecture ne confirme pas le blocage.
 
 ## [1.6.1] - 2026-12-25
 

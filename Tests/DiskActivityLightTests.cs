@@ -12,4 +12,20 @@ public class DiskActivityLightTests
     {
         Assert.Equal(expected, ArgbLighting.DiskLightColor(reading, writing, 0x0000FF).ToString());
     }
+
+    [Fact]
+    public void DiskLight_ArretAvantDemarrage_EstImmediatEtIdempotent()
+    {
+        Assert.True(ArgbZone.TryParse(ArgbLighting.DiskLightZoneId, out ArgbZone zone));
+        var light = new ArgbLighting.DiskLight(zone);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        light.Stop(false);
+        light.Dispose();
+        light.Dispose();
+
+        watch.Stop();
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1),
+            "Arrêt avant démarrage trop long : " + watch.Elapsed);
+    }
 }

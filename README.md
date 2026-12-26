@@ -251,7 +251,7 @@ EcranLCD/
 
 L'application n'envoie rien sur Internet et ne contacte aucun serveur local : l'éclairage ARGB est piloté directement par le matériel. Le tableau Réseau avancé envoie uniquement des pings ICMP vers la passerelle locale, sur le réseau domestique, et le Wi-Fi est lu localement avec `netsh wlan show interfaces`. Aucun socket Internet n'est ouvert.
 
-Au démarrage, elle vérifie en plus que deux règles de pare-feu bloquant effectivement tout trafic entrant et sortant pour son exécutable existent (`EcranLCD - bloquer entrant` et `EcranLCD - bloquer sortant`, groupe `EcranLCD`) : activation, sens, action, protocole, profils et chemin sont contrôlés. Les règles sont recréées si nécessaire ; la création demande l'élévation (Windows affiche une demande une seule fois par installation), puis les règles effectives sont relues avant d'annoncer le blocage. Avant toute copie élevée (règles de pare-feu, capture FPS), l'application vérifie que le dossier d'installation et les binaires chargés ne sont pas modifiables par un compte non fiable.
+Au démarrage, elle vérifie en plus que deux règles de pare-feu bloquant effectivement tout trafic entrant et sortant pour son exécutable existent (`EcranLCD - bloquer entrant` et `EcranLCD - bloquer sortant`, groupe `EcranLCD`) : activation, sens, action, protocole, profils et chemin sont contrôlés. Les règles sont recréées si nécessaire ; la création demande l'élévation (Windows affiche une demande une seule fois par installation), puis les règles effectives sont relues avant d'annoncer le blocage. Avant toute copie élevée (règles de pare-feu, capture FPS), l'application vérifie que le dossier d'installation, ses dossiers parents et les binaires chargés ne sont pas modifiables par un compte non fiable.
 
 ---
 

@@ -4177,6 +4177,16 @@ internal static class InstallationSecurity
         | (FileSystemRights)0x10000000 // GENERIC_ALL
         | (FileSystemRights)0x40000000); // GENERIC_WRITE
 
+    // Sur un parent, seule la suppression/renommage de l'enfant existant ou la
+    // modification de ses ACL permet de remplacer l'installation. La création de
+    // nouveaux enfants (droits standard de C:\) ne suffit pas.
+    private const long ParentDangerousRights = (long)(
+        FileSystemRights.Delete
+        | FileSystemRights.DeleteSubdirectoriesAndFiles
+        | FileSystemRights.ChangePermissions
+        | FileSystemRights.TakeOwnership
+        | (FileSystemRights)0x10000000); // GENERIC_ALL
+
     internal static void EnsureTrustedForElevation()
     {
         string exe = Environment.ProcessPath
@@ -4209,6 +4219,16 @@ internal static class InstallationSecurity
             AccessControlSections.Access | AccessControlSections.Owner);
         EnsureSecurityTrusted(security, "Le dossier d'installation", directory,
             currentUserSid, currentUserIsAdmin);
+
+        // Un parent insécure peut renommer le dossier sain puis le remplacer par
+        // une copie piégée, sans modifier les ACL du dossier lui-même.
+        for (DirectoryInfo? parent = info.Parent; parent is not null; parent = parent.Parent)
+        {
+            DirectorySecurity parentSecurity = parent.GetAccessControl(
+                AccessControlSections.Access | AccessControlSections.Owner);
+            EnsureSecurityTrusted(parentSecurity, "Le dossier parent", parent.FullName,
+                currentUserSid, currentUserIsAdmin, parent: true);
+        }
     }
 
     private static void EnsureFileTrusted(string file, string? currentUserSid, bool currentUserIsAdmin)
@@ -4222,8 +4242,9 @@ internal static class InstallationSecurity
     }
 
     internal static void EnsureSecurityTrusted(FileSystemSecurity security, string kind, string path,
-        string? currentUserSid, bool currentUserIsAdmin)
+        string? currentUserSid, bool currentUserIsAdmin, bool parent = false)
     {
+        long dangerousRights = parent ? ParentDangerousRights : DangerousRights;
         if (security.GetOwner(typeof(SecurityIdentifier)) is not SecurityIdentifier owner
             || !IsTrusted(owner, currentUserSid, currentUserIsAdmin))
             throw new InvalidOperationException(
@@ -4232,7 +4253,8 @@ internal static class InstallationSecurity
         foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
         {
             if (rule.AccessControlType != AccessControlType.Allow
-                || ((long)rule.FileSystemRights & DangerousRights) == 0)
+                || (parent && (rule.PropagationFlags & PropagationFlags.InheritOnly) != 0)
+                || ((long)rule.FileSystemRights & dangerousRights) == 0)
                 continue;
             if (rule.IdentityReference is SecurityIdentifier sid
                 && IsTrusted(sid, currentUserSid, currentUserIsAdmin))
@@ -8337,8 +8359,9 @@ internal static class ArgbLighting
         private AsrockGpuController? _gpu;
         private volatile PolychromeUsbController? _board;
         private volatile bool _restore;
-        private bool _disposed;
+        private volatile bool _disposed;
         private int _finished;
+        private int _cancelDisposed;
 
         public event Action<string>? Error;
 
@@ -8448,6 +8471,8 @@ internal static class ArgbLighting
                     finally
                     {
                         Interlocked.Exchange(ref _finished, 1);
+                        if (_disposed && Interlocked.Exchange(ref _cancelDisposed, 1) == 0)
+                            _cancel.Dispose();
                     }
                 }
             }
@@ -8472,14 +8497,10 @@ internal static class ArgbLighting
                 return;
 
             // Une lecture HID sans délai peut bloquer : fermer le handle la débloque.
-            try
-            {
-                _board?.Dispose();
-            }
-            catch
-            {
-                // handle déjà fermé
-            }
+            // CloseHandle peut lui-même attendre la fin de l'E/S : ne pas le faire sur le thread UI.
+            PolychromeUsbController? board = _board;
+            if (board is not null)
+                ThreadPool.QueueUserWorkItem(_ => board.Dispose());
             if (!Program.JoinThread(_thread, Program.ThreadJoinTimeout))
                 Program.WriteLog("voyant disque : arrêt différé");
         }
@@ -8488,10 +8509,11 @@ internal static class ArgbLighting
         {
             if (_disposed || _thread == Thread.CurrentThread)
                 return;
-            _disposed = true;
             if (!_cancel.IsCancellationRequested)
                 Stop(false);
-            if (Volatile.Read(ref _finished) != 0)
+            _disposed = true;
+            if (Volatile.Read(ref _finished) != 0
+                && Interlocked.Exchange(ref _cancelDisposed, 1) == 0)
                 _cancel.Dispose();
         }
     }
