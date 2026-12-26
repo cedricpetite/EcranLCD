@@ -20,6 +20,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 - **Capture F7** : le callback reste enraciné tant que Windows n’a pas confirmé la désinstallation du crochet.
 - **Build et tests** : la CI vérifie Release, l’analyse renforcée, une couverture non vide et le format. Les tests à état partagé sont sérialisés et ne suppriment plus la racine registre commune.
 - **Version** : les binaires portent désormais la version du projet, actuellement 1.6.4. Les helpers de formulaire et les déclarations Windows dupliquées sont mutualisés.
+- **Structure et dépendances** : `TimeHistory` et `ImageCrop` sont isolés dans leurs fichiers. Les DLL sont incluses par liste explicite et leurs empreintes, signatures et dépendances optionnelles sont documentées dans `Lib/DEPENDENCIES.md`.
 - **Port série** : l'application ne choisit plus un port arbitraire si l'écran `VID_33C3` est introuvable.
 - **Pare-feu** : les scopes, interfaces et l'état du pare-feu sur les profils actifs sont vérifiés. Les règles portent un identifiant propre à chaque installation et la migration ne supprime que les anciennes règles du même chemin.
 - **Capture FPS** : chaque capture utilise une session PresentMon unique, sans arrêt global des autres sessions. Le parent est identifié par PID et heure de démarrage, et le helper suivi est arrêté à la fermeture du canal ou sur demande d'arrêt.

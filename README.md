@@ -215,11 +215,14 @@ EcranLCD.exe --disk-light            # teste le voyant Top Side pendant 15 secon
 
 ```
 EcranLCD/
-├── Program.cs              # toute l'application : rendu, tray, LCD, ARGB, alarme…
+├── Program.cs              # application, rendu, tray, LCD, ARGB et alarme
+├── TimeHistory.cs          # historique temporel borné
+├── ImageCrop.cs            # validation et persistance du cadrage
 ├── EcranLCD.csproj
 ├── app.ico                 # icône de la zone de notification (allumée)
 ├── app-off.ico             # icône (éteinte)
-├── Lib/                    # LibreHardwareMonitor et dépendances
+├── Lib/                    # LibreHardwareMonitor et dépendances explicites
+│   └── DEPENDENCIES.md     # versions, empreintes, signatures et limites
 ├── Tools/
 │   ├── PresentMon.exe      # capture des FPS (Intel PresentMon, MIT)
 │   └── PresentMon.LICENSE.txt

@@ -42,7 +42,7 @@
 
   <!-- Dépendances de LibreHardwareMonitor, copiées à côté de l'exécutable. -->
   <ItemGroup>
-    <Content Include="Lib\*.dll">
+    <Content Include="Lib\BlackSharp.Core.dll;Lib\DiskInfoToolkit.dll;Lib\libMonoPosixHelper.dll;Lib\LibreHardwareMonitorLib.dll;Lib\Mono.Posix.NETStandard.dll;Lib\MonoPosixHelper.dll">
       <Link>%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>

@@ -6302,55 +6302,6 @@ internal static class HardwareInfo
     }
 }
 
-// Anneau d'horodatages ne conservant que les 60 dernières secondes,
-// quel que soit l'intervalle d'échantillonnage.
-internal sealed class TimeHistory
-{
-    public const int Capacity = 720; // 60 s au pas minimal de 100 ms, avec marge
-    private const long WindowMs = 60_000;
-
-    private readonly long[] _stamps = new long[Capacity];
-    private int _head;
-    private int _count;
-
-    public int Count => _count;
-
-    // Écrit l'horodatage et renvoie l'index où placer les valeurs associées.
-    public int Add(long timestamp)
-    {
-        int index = _head;
-        _stamps[index] = timestamp;
-        _head = (_head + 1) % Capacity;
-        if (_count < Capacity)
-            _count++;
-
-        long limit = timestamp - WindowMs;
-        while (_count > 1)
-        {
-            int oldest = Index(0);
-            if (_stamps[oldest] >= limit)
-                break;
-            _count--;
-        }
-
-        return index;
-    }
-
-    // index 0 = le plus ancien échantillon conservé.
-    public int Index(int index)
-    {
-        int start = ((_head - _count) % Capacity + Capacity) % Capacity;
-        return (start + index) % Capacity;
-    }
-
-    // Vide l'historique (nouveau jeu, nouvelle mesure…).
-    public void Clear()
-    {
-        _head = 0;
-        _count = 0;
-    }
-}
-
 // Échantillonne le trafic réseau des interfaces actives et conserve les 60 dernières
 // secondes pour tracer les courbes. Le débit est lissé sur ~2 s : les compteurs de la
 // carte montent par paquets, une mesure sur un seul intervalle est très bruitée.
@@ -9219,44 +9170,6 @@ internal sealed class LcdController : IDisposable
     {
         DisposePort(Interlocked.Exchange(ref _port, null));
         _lastFrame = null; // après reconnexion, la trame courante est renvoyée
-    }
-}
-
-// Partie de l'image affichée sur l'écran LCD (fractions 0..1 de l'image source).
-internal readonly record struct ImageCrop(double Left, double Top, double Right, double Bottom)
-{
-    public bool IsValid => Right > Left && Bottom > Top;
-
-    public override string ToString() => string.Join(";",
-        Left.ToString("R", CultureInfo.InvariantCulture),
-        Top.ToString("R", CultureInfo.InvariantCulture),
-        Right.ToString("R", CultureInfo.InvariantCulture),
-        Bottom.ToString("R", CultureInfo.InvariantCulture));
-
-    public static bool TryParse(string text, out ImageCrop crop)
-    {
-        crop = default;
-        string[] parts = text.Split(';');
-        if (parts.Length != 4
-            || !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double left)
-            || !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double top)
-            || !double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double right)
-            || !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double bottom))
-            return false;
-
-        // Une valeur abîmée (NaN, infini, hors bornes) ne doit pas produire
-        // un rectangle vide ou démesuré au chargement.
-        if (!double.IsFinite(left) || !double.IsFinite(top)
-            || !double.IsFinite(right) || !double.IsFinite(bottom))
-            return false;
-
-        left = Math.Clamp(left, 0, 1);
-        top = Math.Clamp(top, 0, 1);
-        right = Math.Clamp(right, 0, 1);
-        bottom = Math.Clamp(bottom, 0, 1);
-
-        crop = new ImageCrop(left, top, right, bottom);
-        return crop.IsValid && right - left >= 0.001 && bottom - top >= 0.001;
     }
 }
 
