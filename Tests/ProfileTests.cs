@@ -8,6 +8,17 @@ public class ProfileTests
     private static string NewRoot() =>
         @"Software\EcranLCD-Tests\" + Guid.NewGuid().ToString("N");
 
+    [Fact]
+    public void ProfileRestart_PreserveLePortEtLaQualite()
+    {
+        var start = TrayContext.CreateProfileRestartInfo("EcranLCD.exe", "COM17", 85);
+
+        Assert.Equal("EcranLCD.exe", start.FileName);
+        Assert.Equal(new[] { "--after-restart", "--port", "COM17", "--quality", "85" }, start.ArgumentList);
+        Assert.Equal(new[] { "--after-restart", "--quality", "92" },
+            TrayContext.CreateProfileRestartInfo("EcranLCD.exe", null, 92).ArgumentList);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("   ")]

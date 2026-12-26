@@ -3122,32 +3122,58 @@ internal static class Program
         return (left.Length - i) - (right.Length - j);
     }
 
-    // Zone de l'image choisie (fractions), mémorisée avec le chemin de l'image.
-    internal static ImageCrop? LoadImageCrop(string path)
+    // Zone de chaque image (fractions), mémorisée par chemin complet.
+    internal static ImageCrop? LoadImageCrop(string path, string? root = null)
     {
-        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(ResolveSettingsPath(root));
+        string identity = CropIdentity(path);
+        if (key?.GetValue(CropValueName(identity)) is string saved
+            && ImageCrop.TryParse(saved, out ImageCrop specificCrop))
+            return specificCrop;
+
+        // Les profils des anciennes versions ne contiennent qu'un seul cadrage.
         if (key?.GetValue("CropPath") is not string cropPath
-            || !string.Equals(cropPath, path, StringComparison.OrdinalIgnoreCase))
+            || !string.Equals(CropIdentity(cropPath), identity, StringComparison.Ordinal))
             return null;
         return key.GetValue("CropRect") is string text && ImageCrop.TryParse(text, out ImageCrop crop)
             ? crop
             : null;
     }
 
-    internal static void SaveImageCrop(string path, ImageCrop? crop)
+    internal static void SaveImageCrop(string path, ImageCrop? crop, string? root = null)
     {
-        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(ResolveSettingsPath(root));
+        string identity = CropIdentity(path);
         if (crop is { IsValid: true } value)
         {
-            key.SetValue("CropPath", path, RegistryValueKind.String);
-            key.SetValue("CropRect", value.ToString(), RegistryValueKind.String);
+            key.SetValue(CropValueName(identity), value.ToString(), RegistryValueKind.String);
+            return;
         }
-        else
+
+        key.DeleteValue(CropValueName(identity), false);
+        if (key.GetValue("CropPath") is string cropPath
+            && string.Equals(CropIdentity(cropPath), identity, StringComparison.Ordinal))
         {
             key.DeleteValue("CropPath", false);
             key.DeleteValue("CropRect", false);
         }
     }
+
+    private static string CropIdentity(string path)
+    {
+        try
+        {
+            return Path.GetFullPath(path).ToUpperInvariant();
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            // Un ancien profil peut contenir un chemin qui n'est plus valide.
+            return path.ToUpperInvariant();
+        }
+    }
+
+    private static string CropValueName(string identity) =>
+        "Crop_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
 
     // Dernière couleur choisie (0xRRGGBB), réappliquée au démarrage et au rallumage.
     internal static int? LoadArgbColor()
@@ -4759,7 +4785,7 @@ internal static class ThermalInfo
         internal bool HasReadings { get; init; }
     }
 
-    private static readonly List<Row> _rows = new();
+    private static IReadOnlyList<Row> _rows = Array.Empty<Row>();
     private static readonly List<FanReading> _fans = new();
     private static readonly List<StorageReading> _storages = new();
     private static Computer? _computer;
@@ -4772,6 +4798,7 @@ internal static class ThermalInfo
     private static double _gpuTemp;
     private static double _ssdTemp;
     private static long _measuredAt;
+    private static TrayTemperatures _trayTemperatures;
     private const long MaxMeasurementAgeMs = 5000;
 
     // Toutes les valeurs sont relues une fois par seconde : les variations
@@ -4818,20 +4845,26 @@ internal static class ThermalInfo
         }
     }
 
-    public static OverheatInfo? Overheat
+    internal const string TrayCpuName = "Intel Core i5-14600K";
+    internal const string CpuPackageSensor = "CPU Package";
+    internal readonly record struct TrayTemperatures(double? CpuPackage, double? RadeonCore);
+    internal readonly record struct HealthSnapshot(bool IsUnavailable, OverheatInfo? Overheat,
+        TrayTemperatures Tray);
+
+    public static OverheatInfo? Overheat => GetHealth(Environment.TickCount64).Overheat;
+
+    internal static HealthSnapshot GetHealth(long now)
     {
-        get
+        lock (_overheatGate)
         {
-            lock (_overheatGate)
-            {
-                if (_measuredAt == 0 || Environment.TickCount64 - _measuredAt > MaxMeasurementAgeMs)
-                    return null;
-                return _overheat;
-            }
+            bool stale = _measuredAt == 0 || now - _measuredAt > MaxMeasurementAgeMs;
+            bool unavailable = stale || (_cpuTemp == 0 && _gpuTemp == 0 && _ssdTemp == 0);
+            return new HealthSnapshot(unavailable, unavailable ? null : _overheat,
+                stale ? default : _trayTemperatures);
         }
     }
 
-    public static IReadOnlyList<Row> Rows => _rows;
+    public static IReadOnlyList<Row> Rows => Volatile.Read(ref _rows);
 
     public static IReadOnlyList<FanReading> Fans => _fans;
 
@@ -4888,6 +4921,7 @@ internal static class ThermalInfo
         if (!EnsureOpen())
         {
             InvalidateMeasurements();
+            CoolingHardware.Sample(null, 0);
             return;
         }
 
@@ -4895,12 +4929,14 @@ internal static class ThermalInfo
         if (!force && now - _lastSample < SampleIntervalMs)
             return;
         _lastSample = now;
+        double cpuTemp = 0;
         try
         {
             double clockSum = 0;
             int clockCount = 0;
-            double cpuTemp = 0;
             double ssdTemp = 0;
+            double? cpuPackage = null;
+            double? radeonCore = null;
             double cpuPower = 0;
             double cpuVoltage = 0;
             double? board33 = null;
@@ -5100,8 +5136,10 @@ internal static class ThermalInfo
                 switch (type)
                 {
                     case HardwareType.Cpu:
-                        if (Pick(temperatures, "CPU Package", "Core Max") is double cpuValue)
+                        if (Pick(temperatures, CpuPackageSensor, "Core Max") is double cpuValue)
                             cpuTemp = cpuValue;
+                        if (hardware.Name == TrayCpuName)
+                            cpuPackage = FindExactTemperature(temperatures, CpuPackageSensor);
                         break;
                     case HardwareType.Storage:
                         // Maximum des SSD de ce relevé, sans conserver le maximum historique.
@@ -5114,6 +5152,9 @@ internal static class ThermalInfo
                                 storageWear, storageHours, storageErrors));
                         break;
                     default:
+                        if (type == HardwareType.GpuAmd && hardware.Name == CoolingHardware.RadeonName)
+                            radeonCore = FindExactTemperature(temperatures, "GPU Core");
+
                         var currentGpu = new GpuSnapshot
                         {
                             CoreTemp = Pick(temperatures, "GPU Core") ?? 0,
@@ -5153,16 +5194,17 @@ internal static class ThermalInfo
             _storages.Clear();
             _storages.AddRange(storages);
 
-            _rows.Clear();
-            AddRow("CPU", cpuTemp > 0 ? cpuTemp : null);
-            AddRow("GPU", gpuTemp > 0 ? gpuTemp : null);
-            AddRow("SSD", ssdTemp > 0 ? ssdTemp : null);
-            ApplyMeasurements(now, cpuTemp, gpuTemp, ssdTemp);
+            ApplyMeasurements(now, cpuTemp, gpuTemp, ssdTemp, new TrayTemperatures(cpuPackage, radeonCore));
         }
         catch
         {
             InvalidateMeasurements();
+            CoolingHardware.Sample(null, 0);
+            return;
         }
+
+        bool fresh = Environment.TickCount64 - now <= MaxMeasurementAgeMs;
+        CoolingHardware.Sample(fresh ? _computer : null, cpuTemp);
     }
 
     // Publie un relevé CPU/carte mère complet : une valeur absente vaut zéro ou null,
@@ -5207,25 +5249,39 @@ internal static class ThermalInfo
         return selected;
     }
 
-    internal static void ApplyMeasurements(long now, double cpuTemp, double gpuTemp, double ssdTemp)
+    internal static double? FindExactTemperature(IEnumerable<(string Name, double Value)> temperatures, string name) =>
+        temperatures.Where(t => t.Name == name && t.Value is > 0 and <= 125)
+            .Max(t => (double?)t.Value);
+
+    internal static void ApplyMeasurements(long now, double cpuTemp, double gpuTemp, double ssdTemp,
+        TrayTemperatures tray = default)
     {
         lock (_overheatGate)
         {
             // Un trou de mesure (veille, gel) ne doit pas servir de délai continu.
             if (_measuredAt != 0 && now - _measuredAt > MaxMeasurementAgeMs)
                 ResetOverheatLocked();
-            _cpuTemp = cpuTemp;
-            _gpuTemp = gpuTemp;
-            _ssdTemp = ssdTemp;
+            _cpuTemp = ValidTemperature(cpuTemp);
+            _gpuTemp = ValidTemperature(gpuTemp);
+            _ssdTemp = ValidTemperature(ssdTemp);
+            _trayTemperatures = tray;
             _measuredAt = now;
+            // Le tableau et la zone de notification affichent les mêmes
+            // capteurs. Le relevé de l'alarme conserve ses propres priorités.
+            var rows = new List<Row>(3);
+            AddRow(rows, "CPU", tray.CpuPackage ?? _cpuTemp);
+            AddRow(rows, "GPU", tray.RadeonCore ?? _gpuTemp);
+            AddRow(rows, "SSD", _ssdTemp);
+            Volatile.Write(ref _rows, rows);
             UpdateOverheatLocked(now);
         }
     }
 
+    private static double ValidTemperature(double value) => double.IsFinite(value) && value > 0 ? value : 0;
+
     // Une panne de lecture ne doit conserver aucune mesure ou alarme périmée.
     internal static void InvalidateMeasurements()
     {
-        _rows.Clear();
         _fans.Clear();
         _storages.Clear();
         ResetSensorProperties();
@@ -5234,7 +5290,9 @@ internal static class ThermalInfo
             _cpuTemp = 0;
             _gpuTemp = 0;
             _ssdTemp = 0;
+            _trayTemperatures = default;
             _measuredAt = 0;
+            Volatile.Write(ref _rows, Array.Empty<Row>());
             ResetOverheatLocked();
         }
     }
@@ -5357,7 +5415,7 @@ internal static class ThermalInfo
 
     private static bool TryOpen(bool motherboard)
     {
-        var computer = new Computer
+        var computer = new Computer(new CoolingHardware.HardwareSettings())
         {
             IsCpuEnabled = true,
             IsGpuEnabled = true,
@@ -5401,10 +5459,10 @@ internal static class ThermalInfo
         return max;
     }
 
-    private static void AddRow(string label, double? value)
+    private static void AddRow(List<Row> rows, string label, double value)
     {
-        if (value is double temp && temp > 0)
-            _rows.Add(new Row(label, temp));
+        if (value > 0)
+            rows.Add(new Row(label, value));
     }
 
     public static void Dispose()
@@ -5412,7 +5470,14 @@ internal static class ThermalInfo
         Computer? computer = _computer;
         _computer = null;
         _nextOpenAttempt = 0;
-        computer?.Close();
+        try
+        {
+            CoolingHardware.Close();
+        }
+        finally
+        {
+            computer?.Close();
+        }
     }
 }
 
@@ -6549,6 +6614,7 @@ internal static class FpsSampler
     private static volatile bool _connected;
     private static NamedPipeServerStream? _pipe;
     private static Process? _captureChild;
+    private static bool _captureStarting;
     private static bool _captureStopping;
     private static long _lastDiag;
 
@@ -6613,15 +6679,15 @@ internal static class FpsSampler
         // le mode performance et la capture doivent s'arrêter avec lui.
         if (pid == 0 || !IsWatchedGameAlive())
         {
-            if (_gameActive || _watchPid != 0)
-                StopCapture();
             _watchPid = 0;
             _gameActive = false;
         }
 
         bool enabled = (Program.EffectivePanels & Program.PanelKind.Fps) != 0;
         if (enabled && _gameActive)
-            StartCapture();
+            _ = StartCaptureAsync(Process.Start);
+        else
+            StopCapture();
 
         int frames;
         string received;
@@ -6816,11 +6882,11 @@ internal static class FpsSampler
     // indéfiniment une future ligne CSV.
     internal static void StopCapture()
     {
-        NamedPipeServerStream pipe;
+        NamedPipeServerStream? pipe;
         Process? child;
         lock (Gate)
         {
-            if (_pipe is null || _captureStopping)
+            if (_captureStopping || (_pipe is null && !_captureStarting))
                 return;
             pipe = _pipe;
             child = _captureChild;
@@ -6830,7 +6896,7 @@ internal static class FpsSampler
 
         try
         {
-            pipe.Dispose();
+            pipe?.Dispose();
         }
         catch
         {
@@ -6852,8 +6918,35 @@ internal static class FpsSampler
         }
     }
 
-    // Demande l'élévation (une seule fois) puis lit le canal nommé dans un thread.
-    private static void StartCapture()
+    // Une demande d'élévation à la fois, sans bloquer la boucle de messages Windows.
+    internal static Task StartCaptureAsync(Func<ProcessStartInfo, Process?> launch)
+    {
+        lock (Gate)
+        {
+            if (_pipe is not null || _captureStarting || _captureStopping || DateTime.Now < _retryAfter)
+                return Task.CompletedTask;
+            _captureStarting = true;
+        }
+
+        return Task.Run(() =>
+        {
+            try
+            {
+                StartCaptureCore(launch);
+            }
+            finally
+            {
+                lock (Gate)
+                {
+                    _captureStarting = false;
+                    if (_pipe is null)
+                        _captureStopping = false;
+                }
+            }
+        });
+    }
+
+    private static void StartCaptureCore(Func<ProcessStartInfo, Process?> launch)
     {
         string? exe = Environment.ProcessPath;
         if (exe is null)
@@ -6866,7 +6959,7 @@ internal static class FpsSampler
             string pipeName;
             lock (Gate)
             {
-                if (_pipe is not null || DateTime.Now < _retryAfter)
+                if (_captureStopping)
                     return;
                 // Une ancienne copie élevée ne doit pas se connecter à la capture suivante.
                 pipeName = $"EcranLCD-fps-{Environment.ProcessId}-{Guid.NewGuid():N}";
@@ -6891,7 +6984,16 @@ internal static class FpsSampler
             info.ArgumentList.Add(parentStartTicks.ToString(CultureInfo.InvariantCulture));
 
             Program.WriteLog("FPS : demande de capture");
-            child = Process.Start(info)
+            lock (Gate)
+            {
+                if (_captureStopping)
+                {
+                    pipe.Dispose();
+                    FinishCapture(pipe, wasConnected: false, error: null);
+                    return;
+                }
+            }
+            child = launch(info)
                 ?? throw new InvalidOperationException("Impossible de lancer la capture.");
 
             lock (Gate)
@@ -7012,42 +7114,96 @@ internal static class FpsSampler
             Program.WriteLog(error);
     }
 
+    internal static string[] ParseCsvLine(string line)
+    {
+        if (!line.Contains('"'))
+            return line.Split(',');
+
+        var fields = new List<string>();
+        var field = new StringBuilder();
+        bool quoted = false;
+        bool quoteClosed = false;
+        for (int i = 0; i < line.Length; i++)
+        {
+            char character = line[i];
+            if (character == ',' && !quoted)
+            {
+                fields.Add(field.ToString());
+                field.Clear();
+                quoteClosed = false;
+            }
+            else if (character == '"')
+            {
+                if (quoted && i + 1 < line.Length && line[i + 1] == '"')
+                {
+                    field.Append('"');
+                    i++;
+                }
+                else if (quoted)
+                {
+                    quoted = false;
+                    quoteClosed = true;
+                }
+                else if (field.Length != 0 || quoteClosed)
+                    return [];
+                else
+                    quoted = true;
+            }
+            else if (quoteClosed)
+                return [];
+            else
+                field.Append(character);
+        }
+        if (quoted)
+            return [];
+
+        fields.Add(field.ToString());
+        return fields.ToArray();
+    }
+
+    internal static bool TryParseFrameTime(string? text, out double milliseconds)
+    {
+        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out milliseconds)
+            && double.IsFinite(milliseconds) && milliseconds > 0)
+            return true;
+
+        milliseconds = 0;
+        return false;
+    }
+
     // Une ligne CSV = une image présentée ; on compte les images par processus et
     // on alimente l'histogramme des temps de frame du jeu observé.
     private static void CountFrame(string line, ref int pidIndex, ref int msIndex)
     {
+        string[] fields = ParseCsvLine(line);
         if (pidIndex < 0)
         {
-            if (!line.StartsWith("Application,", StringComparison.Ordinal))
+            if (fields.Length == 0 || fields[0] != "Application")
                 return;
-            string[] header = line.Split(',');
-            pidIndex = Array.IndexOf(header, "ProcessID");
-            msIndex = Array.IndexOf(header, "MsBetweenPresents");
+            pidIndex = Array.IndexOf(fields, "ProcessID");
+            msIndex = Array.IndexOf(fields, "MsBetweenPresents");
             if (pidIndex >= 0)
                 Program.WriteLog("FPS : flux CSV reçu (ProcessID colonne " + pidIndex
                     + ", temps de frame " + (msIndex >= 0 ? "disponibles" : "absents") + ")");
             return;
         }
 
-        string[] fields = line.Split(',');
         if (fields.Length <= pidIndex
             || !int.TryParse(fields[pidIndex], NumberStyles.Integer, CultureInfo.InvariantCulture,
                 out int pid))
             return;
 
-        double ms = 0;
-        if (msIndex >= 0 && fields.Length > msIndex)
-            double.TryParse(fields[msIndex], NumberStyles.Float, CultureInfo.InvariantCulture,
-                out ms);
+        bool hasTiming = TryParseFrameTime(msIndex >= 0 && msIndex < fields.Length
+            ? fields[msIndex] : null, out double ms);
 
         lock (Gate)
         {
             if (_captureStopping)
                 return;
             Frames[pid] = Frames.TryGetValue(pid, out int count) ? count + 1 : 1;
-            if (pid == _watchPid && ms > 0)
+            if (pid == _watchPid && hasTiming)
             {
-                int bucket = Math.Clamp((int)Math.Round(ms), 1, MaxFrameTimeMs);
+                int bucket = (int)Math.Clamp(Math.Round(ms), 1, MaxFrameTimeMs);
                 FrameTimes[bucket]++;
                 _frameTotal++;
                 _frameTimeSum += ms;
@@ -7067,7 +7223,8 @@ internal static class FpsSampler
 // nommé fourni par l'instance principale, jusqu'à ce que celle-ci se termine.
 internal static class FpsCapture
 {
-    private readonly record struct CaptureResult(bool StoppedByParent, int ExitCode, int Lines, long ElapsedMs);
+    internal readonly record struct CaptureResult(bool StoppedByParent, int ExitCode, int Lines,
+        long ElapsedMs, bool StreamDrained);
 
     internal static int Run(string pipeName, int parentPid, long parentStartTicks)
     {
@@ -7119,7 +7276,8 @@ internal static class FpsCapture
         if (!IsParentAlive(parentPid, parentStartTicks))
             return 0;
 
-        using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.Out);
+        using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.Out,
+            PipeOptions.Asynchronous);
         try
         {
             pipe.Connect(30_000);
@@ -7144,15 +7302,17 @@ internal static class FpsCapture
 
         // Une tentative qui n'a livré aucune donnée est retentée tant que
         // l'application appelante tourne (conflit de session ETW passager…).
+        ProcessStartInfo start = CreatePresentMonStartInfo(presentMon, sessionName);
+        bool ParentAlive() => IsParentAlive(parentPid, parentStartTicks);
         for (int attempt = 1; attempt <= 3; attempt++)
         {
-            if (!IsParentAlive(parentPid, parentStartTicks))
+            if (!ParentAlive())
                 return 0;
 
-            CaptureResult result = CaptureOnce(writer, presentMon, parentPid, parentStartTicks, sessionName);
+            CaptureResult result = CaptureOnce(writer, start, ParentAlive);
             if (result.StoppedByParent)
                 return 0;
-            if (attempt == 3 || result.Lines > 0 || result.ElapsedMs >= 10_000)
+            if (attempt == 3 || !result.StreamDrained || result.Lines > 0 || result.ElapsedMs >= 10_000)
                 return result.ExitCode == 0 ? 0 : 1;
 
             Program.WriteLog("FPS : PresentMon a échoué (code " + result.ExitCode
@@ -7180,15 +7340,12 @@ internal static class FpsCapture
 
     // Une session de capture ; StoppedByParent si elle s'est arrêtée avec
     // l'application appelante.
-    private static CaptureResult CaptureOnce(StreamWriter writer, string presentMon,
-        int parentPid, long parentStartTicks, string sessionName)
+    internal static CaptureResult CaptureOnce(TextWriter writer, ProcessStartInfo start, Func<bool> parentAlive)
     {
+        const int parentPollMs = 500;
+        const int drainTimeoutMs = 2000;
         long started = Environment.TickCount64;
-        int lines = 0;
-        using var process = new Process
-        {
-            StartInfo = CreatePresentMonStartInfo(presentMon, sessionName),
-        };
+        using var process = new Process { StartInfo = start };
         try
         {
             process.Start();
@@ -7198,55 +7355,79 @@ internal static class FpsCapture
         {
             writer.WriteLine("ERROR " + ex.Message);
             Program.WriteLog("FPS : PresentMon n'a pas démarré - " + ex.Message);
-            return new CaptureResult(false, -1, 0, 0);
+            return new CaptureResult(false, -1, 0, 0, StreamDrained: true);
         }
 
-        var reader = new Thread(() =>
+        int lines = 0;
+        bool stoppedByParent = false;
+        bool drained = false;
+        long nextParentPoll = started;
+        long? drainDeadline = null;
+        StreamReader output = process.StandardOutput;
+        Task<string?>? pendingRead = null;
+        using var writeDeadline = new CancellationTokenSource();
+        try
         {
-            try
+            while (true)
             {
-                string? line;
-                while ((line = process.StandardOutput.ReadLine()) is not null)
+                long now = Environment.TickCount64;
+                if (now >= nextParentPoll)
                 {
-                    writer.WriteLine(line);
-                    Interlocked.Increment(ref lines);
+                    nextParentPoll = now + parentPollMs;
+                    if (!parentAlive())
+                    {
+                        stoppedByParent = true;
+                        break;
+                    }
+                    if (drainDeadline is null && process.HasExited)
+                        drainDeadline = now + drainTimeoutMs;
                 }
-            }
-            catch
-            {
-                // canal fermé : on arrête PresentMon
-            }
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch
-            {
-                // déjà terminé
-            }
-        })
-        { IsBackground = true };
-        reader.Start();
+                if (now >= drainDeadline)
+                    break;
 
-        // Surveille PID et heure de démarrage : un PID réutilisé ne peut pas
-        // maintenir artificiellement la capture en vie.
-        while (IsParentAlive(parentPid, parentStartTicks) && !process.HasExited)
-            Thread.Sleep(500);
+                pendingRead ??= output.ReadLineAsync();
+                if (!pendingRead.Wait(parentPollMs))
+                    continue;
 
-        if (!IsParentAlive(parentPid, parentStartTicks))
+                string? line = pendingRead.GetAwaiter().GetResult();
+                pendingRead = null;
+                if (line is null)
+                {
+                    drained = process.WaitForExit(drainTimeoutMs);
+                    break;
+                }
+
+                writeDeadline.CancelAfter(drainTimeoutMs);
+                writer.WriteLineAsync(line.AsMemory(), writeDeadline.Token).GetAwaiter().GetResult();
+                writeDeadline.CancelAfter(Timeout.Infinite);
+                lines++;
+            }
+        }
+        catch (Exception ex)
         {
-            Kill(process);
-            return new CaptureResult(true, -1, lines, Environment.TickCount64 - started);
+            Program.WriteLog("FPS : flux PresentMon interrompu - " + ex.GetBaseException().Message);
+        }
+        finally
+        {
+            if (!drained)
+                Kill(process);
+            if (pendingRead is null)
+                output.Dispose();
+            else
+            {
+                // La lecture restante n'accède qu'à stdout. Elle libère son flux
+                // une fois terminée ; une session incomplète n'est pas retentée.
+                _ = pendingRead.ContinueWith(completed =>
+                {
+                    _ = completed.Exception;
+                    output.Dispose();
+                }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
         }
 
-        if (!process.HasExited)
-        {
-            Kill(process);
-            return new CaptureResult(true, -1, lines, Environment.TickCount64 - started);
-        }
-
-        Program.WriteLog("FPS : PresentMon arrêté (code " + process.ExitCode + ")");
-        return new CaptureResult(false, process.ExitCode, lines, Environment.TickCount64 - started);
+        int exitCode = drained ? process.ExitCode : -1;
+        Program.WriteLog("FPS : fin de capture PresentMon (code " + exitCode + ")");
+        return new CaptureResult(stoppedByParent, exitCode, lines, Environment.TickCount64 - started, drained);
     }
 
     private static void Kill(Process process)
@@ -7256,14 +7437,13 @@ internal static class FpsCapture
             if (!process.HasExited)
             {
                 process.Kill(entireProcessTree: true);
-                process.WaitForExit(2000);
+                if (!process.WaitForExit(2000))
+                    Program.WriteLog("FPS : PresentMon encore actif après arrêt.");
             }
-            Program.WriteLog("FPS : PresentMon arrêté (code "
-                + (process.HasExited ? process.ExitCode : -1) + ")");
         }
-        catch
+        catch (Exception ex)
         {
-            // déjà terminé
+            Program.WriteLog("FPS : arrêt PresentMon impossible - " + ex.Message);
         }
     }
 }
@@ -9424,11 +9604,14 @@ internal sealed class CropForm : Form
 internal sealed class TrayContext : ApplicationContext
 {
     private readonly NotifyIcon _tray;
+    private readonly TemperatureTrayIcon _cpuTray;
+    private readonly TemperatureTrayIcon _gpuTray;
     private readonly ToolStripMenuItem _toggle;
     private readonly ToolStripMenuItem _startupItem;
     private readonly ToolStripMenuItem[] _profileSettingsItems;
     private readonly LcdController _lcd;
     private string _imagePath;
+    private readonly string? _portName;
     private readonly int _quality;
     private double _intervalSeconds;
     private ToolStripMenuItem[]? _themeSubItems;
@@ -9517,6 +9700,7 @@ internal sealed class TrayContext : ApplicationContext
     public TrayContext(string imagePath, string? portName, int quality, double intervalSeconds)
     {
         _imagePath = imagePath;
+        _portName = portName;
         _quality = quality;
         _intervalSeconds = intervalSeconds;
         _sleepMinutes = Program.LoadSleepMinutes();
@@ -9626,6 +9810,7 @@ internal sealed class TrayContext : ApplicationContext
 
         AddSleepSubMenu(menu);
         AddAlarmSubMenu(menu);
+        ToolStripMenuItem cooling = AddCoolingSubMenu(menu);
         AddThemeSubMenu(menu);
         ToolStripMenuItem profiles = AddProfileSubMenu(menu);
 
@@ -9650,7 +9835,7 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(_captureItem);
 
         _profileSettingsItems = menu.Items.OfType<ToolStripMenuItem>()
-            .Where(item => item != _startupItem && item != profiles)
+            .Where(item => item != _startupItem && item != profiles && item != cooling)
             .ToArray();
         bool defaultProfile = Program.IsDefaultProfile(Program.LoadProfileName());
         SetProfileEditing(!defaultProfile);
@@ -9665,6 +9850,10 @@ internal sealed class TrayContext : ApplicationContext
             Text = string.Empty,
             Visible = true,
         };
+        _cpuTray = new TemperatureTrayIcon(ThermalInfo.CpuPackageSensor + " - " + ThermalInfo.TrayCpuName,
+            Color.FromArgb(80, 245, 187), menu);
+        _gpuTray = new TemperatureTrayIcon("GPU - " + CoolingHardware.RadeonName,
+            Color.FromArgb(103, 171, 255), menu);
 
         // Au survol : affiche le récapitulatif après une courte attente.
         _tray.MouseMove += (_, _) =>
@@ -10830,14 +11019,7 @@ internal sealed class TrayContext : ApplicationContext
         {
             if (string.IsNullOrEmpty(exe))
                 throw new InvalidOperationException("Chemin de l'application introuvable.");
-            var start = new ProcessStartInfo
-            {
-                FileName = exe,
-                UseShellExecute = false,
-                WorkingDirectory = AppContext.BaseDirectory,
-            };
-            start.ArgumentList.Add("--after-restart");
-            Process.Start(start);
+            Process.Start(CreateProfileRestartInfo(exe, _portName, _quality));
         }
         catch (Exception ex)
         {
@@ -10848,6 +11030,25 @@ internal sealed class TrayContext : ApplicationContext
             return;
         }
         ExitThread();
+    }
+
+    internal static ProcessStartInfo CreateProfileRestartInfo(string exe, string? portName, int quality)
+    {
+        var start = new ProcessStartInfo
+        {
+            FileName = exe,
+            UseShellExecute = false,
+            WorkingDirectory = AppContext.BaseDirectory,
+        };
+        start.ArgumentList.Add("--after-restart");
+        if (!string.IsNullOrEmpty(portName))
+        {
+            start.ArgumentList.Add("--port");
+            start.ArgumentList.Add(portName);
+        }
+        start.ArgumentList.Add("--quality");
+        start.ArgumentList.Add(quality.ToString(CultureInfo.InvariantCulture));
+        return start;
     }
 
     private void UpdateSleepChecks()
@@ -10884,21 +11085,13 @@ internal sealed class TrayContext : ApplicationContext
     private string BuildSummary()
     {
         string state = _caseOff ? "en veille" : _toggle.Checked ? "activé" : "désactivé";
-        string panels;
-        if (Program.VisiblePanels == Program.PanelKind.All)
+        var shown = new List<string>();
+        for (int i = 0; i < PanelLabels.Length; i++)
         {
-            panels = "tous";
+            if ((Program.VisiblePanels & PanelKinds[i]) != 0)
+                shown.Add(PanelLabels[i]);
         }
-        else
-        {
-            var shown = new List<string>();
-            for (int i = 0; i < PanelLabels.Length; i++)
-            {
-                if ((Program.VisiblePanels & PanelKinds[i]) != 0)
-                    shown.Add(PanelLabels[i]);
-            }
-            panels = shown.Count == 0 ? "aucun" : string.Join(", ", shown);
-        }
+        string panels = shown.Count == 0 ? "aucun" : string.Join(", ", shown);
 
         string sleep;
         if (_sleepMinutes > 0)
@@ -11008,10 +11201,18 @@ internal sealed class TrayContext : ApplicationContext
     // Appelé chaque seconde : met en veille le(s) écran(s) choisi(s) après le délai d'inactivité.
     private void CheckIdle()
     {
-        CheckOverheat();
+        long now = Environment.TickCount64;
+        foreach (CoolingControl channel in CoolingHardware.Channels)
+        {
+            if (channel.TakeWarning() is string warning)
+                ShowBalloon(warning, ToolTipIcon.Warning);
+        }
+        ThermalInfo.HealthSnapshot health = ThermalInfo.GetHealth(now);
+        CheckOverheat(health, now);
+        UpdateTemperatureIcons(health.Tray);
 
         // Une surchauffe prime sur la mise en veille.
-        bool alarm = ThermalInfo.Overheat is not null;
+        bool alarm = health.Overheat is not null;
 
         bool inWindow = Program.IsWithinSleepWindow(_sleepWindow);
         if (inWindow != _inSleepWindow)
@@ -11063,12 +11264,84 @@ internal sealed class TrayContext : ApplicationContext
             ApplyIntervals();
     }
 
+    private void UpdateTemperatureIcons(ThermalInfo.TrayTemperatures temperatures)
+    {
+        _cpuTray.Update(temperatures.CpuPackage);
+        _gpuTray.Update(temperatures.RadeonCore);
+    }
+
+    private ToolStripMenuItem AddCoolingSubMenu(ContextMenuStrip menu)
+    {
+        var cooling = new ToolStripMenuItem("Refroidissement");
+        foreach (CoolingControl channel in CoolingHardware.Channels)
+        {
+            var item = new ToolStripMenuItem(channel.Label);
+            var automatic = new ToolStripMenuItem("Automatique", null, (_, _) => channel.Request(null));
+            var manual = new ToolStripMenuItem("Vitesse manuelle…", null, (_, _) => ChooseCoolingSpeed(channel));
+            var message = new ToolStripMenuItem { Enabled = false };
+            item.DropDownItems.AddRange(new ToolStripItem[] { automatic, manual, message });
+
+            void Refresh()
+            {
+                CoolingControl.Status status = channel.Current;
+                string rpm = status.Rpm is float rpmValue && float.IsFinite(rpmValue)
+                    ? $" · {rpmValue:0} tr/min" : "";
+                string duty = status.Duty is float dutyValue && float.IsFinite(dutyValue)
+                    ? $" · {dutyValue:0} %" : "";
+                item.Text = channel.Label + rpm + duty;
+                automatic.Checked = status.ManualSpeed is null;
+                manual.Checked = status.ManualSpeed is not null;
+                manual.Enabled = status.UnavailableReason is null;
+                string? detail = status.UnavailableReason;
+                if (detail is null && status.ManualSpeed is int speed)
+                    detail = status.Confirmed ? $"Consigne : {speed} %" : $"Vérification de la consigne : {speed} %";
+                message.Visible = detail is not null;
+                message.Text = detail ?? "";
+            }
+
+            cooling.DropDownOpening += (_, _) => Refresh();
+            item.DropDownOpening += (_, _) => Refresh();
+            cooling.DropDownItems.Add(item);
+        }
+        menu.Items.Add(cooling);
+        return cooling;
+    }
+
+    private void ChooseCoolingSpeed(CoolingControl channel)
+    {
+        CoolingControl.Status status = channel.Current;
+        if (status.UnavailableReason is string reason)
+        {
+            ShowBalloon(reason, ToolTipIcon.Warning);
+            return;
+        }
+        if (FocusOpenDialog<CoolingSpeedForm>())
+            return;
+
+        using var form = new CoolingSpeedForm(channel.Label, status);
+        if (ShowDialogOnce(form) == DialogResult.OK)
+            channel.Request(form.Speed);
+    }
+
     private ThermalInfo.OverheatInfo? _lastOverheat;
+    private readonly long _thermalWatchStartedAt = Environment.TickCount64;
+    private bool _thermalWarningShown;
+    private const long ThermalWarningGraceMs = 10_000;
 
     // Prévient (une fois par épisode) quand un composant surchauffe.
-    private void CheckOverheat()
+    private void CheckOverheat(ThermalInfo.HealthSnapshot health, long now)
     {
-        ThermalInfo.OverheatInfo? current = ThermalInfo.Overheat;
+        if (!_alarmEnabled || !health.IsUnavailable)
+            _thermalWarningShown = false;
+        else if (!_thermalWarningShown && now - _thermalWatchStartedAt >= ThermalWarningGraceMs)
+        {
+            _thermalWarningShown = true;
+            const string message = "Capteurs thermiques indisponibles : l’alarme de surchauffe est inactive.";
+            Program.WriteLog(message);
+            ShowBalloon(message, ToolTipIcon.Warning);
+        }
+
+        ThermalInfo.OverheatInfo? current = health.Overheat;
         if (current is null)
         {
             _lastOverheat = null;
@@ -11303,6 +11576,8 @@ internal sealed class TrayContext : ApplicationContext
         _hoverTimer.Dispose();
         _hoverForm.Dispose();
         _tray.Visible = false;
+        _cpuTray.Dispose();
+        _gpuTray.Dispose();
         _renderer.Dispose();
         _lcd.Dispose();
         _tray.Dispose();

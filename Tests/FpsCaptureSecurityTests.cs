@@ -66,6 +66,123 @@ public class FpsCaptureSecurityTests
     }
 
     [Fact]
+    public async Task StartCaptureAsync_LaisseArreterUneElevationEnCoursSansDeuxiemeDemande()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task start = FpsSampler.StartCaptureAsync(_ =>
+        {
+            entered.SetResult();
+            release.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            return null;
+        });
+
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(start.IsCompleted);
+
+            FpsSampler.StopCapture();
+            int launches = 0;
+            await FpsSampler.StartCaptureAsync(_ =>
+            {
+                launches++;
+                return null;
+            }).WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Equal(0, launches);
+        }
+        finally
+        {
+            FpsSampler.StopCapture();
+            release.TrySetResult();
+            await start.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        Assert.Null(FpsSampler.ConsumeError());
+    }
+
+    [Fact]
+    public void CaptureOnce_TransmetLesDernieresLignesApresLaSortieDuProcessus()
+    {
+        using var writer = new StringWriter();
+        ProcessStartInfo start = TestCapture("echo ligne-1&echo ligne-2&echo ligne-3");
+
+        FpsCapture.CaptureResult result = FpsCapture.CaptureOnce(writer, start, () => true);
+
+        Assert.True(result.StreamDrained);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(3, result.Lines);
+        Assert.Equal($"ligne-1{Environment.NewLine}ligne-2{Environment.NewLine}ligne-3{Environment.NewLine}",
+            writer.ToString());
+    }
+
+    [Fact]
+    public void CaptureOnce_UnCanalFermeNeComptePasLaLigneEchouee()
+    {
+        using var writer = new BrokenWriter();
+        FpsCapture.CaptureResult result = FpsCapture.CaptureOnce(writer, TestCapture("echo ligne"), () => true);
+
+        Assert.False(result.StreamDrained);
+        Assert.Equal(-1, result.ExitCode);
+        Assert.Equal(0, result.Lines);
+    }
+
+    [Fact]
+    public void CaptureOnce_SarreteQuandLeParentDisparaitSansAttendreUneLigne()
+    {
+        using var writer = new StringWriter();
+        var start = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"Start-Sleep -Seconds 15\"")
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            CreateNoWindow = true,
+        };
+        int checks = 0;
+
+        FpsCapture.CaptureResult result = FpsCapture.CaptureOnce(writer, start, () => ++checks == 1);
+
+        Assert.True(result.StoppedByParent);
+        Assert.False(result.StreamDrained);
+        Assert.Equal(0, result.Lines);
+        Assert.InRange(result.ElapsedMs, 0, 5_000);
+    }
+
+    private static ProcessStartInfo TestCapture(string command) => new("cmd.exe", "/d /c " + command)
+    {
+        UseShellExecute = false,
+        RedirectStandardOutput = true,
+        CreateNoWindow = true,
+    };
+
+    private sealed class BrokenWriter : StringWriter
+    {
+        public override Task WriteLineAsync(ReadOnlyMemory<char> buffer, CancellationToken cancellationToken = default)
+            => Task.FromException(new IOException("Canal fermé."));
+    }
+
+    [Fact]
+    public void ParseCsvLine_LitUneVirguleEtDesGuillemetsDansUnChamp()
+    {
+        Assert.Equal(new[] { "jeu,\"beta\".exe", "42", "16", "" },
+            FpsSampler.ParseCsvLine("\"jeu,\"\"beta\"\".exe\",42,16,"));
+        Assert.Empty(FpsSampler.ParseCsvLine("\"jeu,42,16"));
+    }
+
+    [Theory]
+    [InlineData("Infinity")]
+    [InlineData("NaN")]
+    [InlineData("1e400")]
+    [InlineData("-16")]
+    [InlineData("0")]
+    public void TryParseFrameTime_IgnoreLesMesuresInvalides(string text)
+    {
+        Assert.False(FpsSampler.TryParseFrameTime(text, out double milliseconds));
+        Assert.Equal(0, milliseconds);
+        Assert.True(FpsSampler.TryParseFrameTime("16.5", out milliseconds));
+        Assert.Equal(16.5, milliseconds);
+    }
+
+    [Fact]
     public void StopCapture_TueLeProcessusEnfantSuiviEtNettoieLETat()
     {
         Type sampler = typeof(FpsSampler);

@@ -39,6 +39,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Disposition visuelle** : une fenêtre réunit la liste de tous les tableaux (cases à cocher, plus une case « Auto » pour Réseau et Système, et le tableau exclusif « Processeurs logiques »), un aperçu de l'écran LCD à l'échelle - qui ne montre que les tableaux cochés, déplaçables par glisser -, un aperçu en direct de la trame réellement affichée avec la disposition en cours d'édition, l'alignement des tableaux, la fréquence de rafraîchissement et une liste déroulante « Processeurs logiques » pour choisir entre 1 colonne × 20 lignes et 2 colonnes × 10 lignes. La validation est refusée si la pile dépasse l'écran.
 - **Horloge élastique** : elle se réduit automatiquement (police comprise) pour que tous les autres tableaux visibles tiennent entièrement dans l'écran.
 - **Extinction de l'écran** d'un clic (l'image noire remplace l'affichage).
+- **Températures dans la zone de notification** : CPU Package du Core i5-14600K en vert et cœur de la Radeon RX 9060 XT en bleu. Le tableau Températures affiche les mêmes mesures lorsque ces capteurs sont disponibles. Windows choisit si les icônes sont visibles sur la barre des tâches ou sous `^`.
 
 ### 📊 Tableaux superposés
 
@@ -61,6 +62,12 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Mise en veille** : délai restant avant extinction, cible et plage horaire.
 - **Matériel** : version de Windows, processeur (vitesse réelle), carte graphique (VRAM utilisée/totale), mémoire.
 - **Processeurs logiques** : tableau **plein écran exclusif** affichant une courbe 0-100 % sur les 60 dernières secondes pour chaque processeur logique (20 processeurs logiques sur ce PC), avec le taux courant de chacun et la moyenne globale. L'affichage se choisit dans une liste déroulante de la fenêtre de disposition : **1 colonne × 20 lignes** (par défaut) ou **2 colonnes × 10 lignes**. Le sélectionner décoche tous les autres tableaux ; il reste affiché pendant les parties même si le mode performance en jeu est actif.
+
+### Refroidissement
+
+- **Clic droit → Refroidissement** : choix indépendant entre **Automatique** et **Vitesse manuelle…** pour le ventilateur général, la pompe et la Radeon RX 9060 XT. Le menu indique les mesures disponibles en pourcentage et en tr/min. En manuel, le curseur et le champ numérique règlent la même consigne.
+- Le pilotage utilise les canaux 2 et 3 de la carte ASRock B660 Steel Legend et l’interface ADLX du pilote AMD pour la Radeon. Fermer FanControl avant de passer en manuel : les deux applications ne doivent pas régler les mêmes canaux.
+- Le mode manuel est limité à la session. Les consignes minimales sont de 30 % pour les ventilateurs et de 40 % pour la pompe, avec la plage du pilote. EcranLCD rend la main au contrôleur en cas de température excessive, de retour RPM incohérent ou lors d’une fermeture normale. Un arrêt brutal du processus ne permet pas de garantir cette restauration.
 
 ### 🎮 FPS du jeu
 
@@ -144,7 +151,7 @@ L'éclairage est piloté directement par l'application, sans logiciel tiers : **
 
 ## Démarrage rapide
 
-1. Récupérez `EcranLCD.exe` (voir [Compilation](#compilation)).
+1. Téléchargez l'archive Windows x64 depuis la [dernière version](https://github.com/cedricpetite/EcranLCD/releases/latest) et extrayez tous les fichiers.
 2. Lancez-le : l'icône apparaît dans la zone de notification.
 3. Clic droit → **Fond d'écran → Choisir une image…** pour votre fond d'écran (ou **Disposition des tableaux…** pour tout régler).
 4. Clic droit → **Lancer au démarrage de Windows** si vous le souhaitez.
@@ -159,7 +166,7 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 
 | Valeur | Rôle |
 |---|---|
-| `ImagePath`, `CropPath`, `CropRect` | Image choisie et zone affichée |
+| `ImagePath`, `Crop_*` | Image choisie et cadrage par fichier ; les anciennes valeurs `CropPath` et `CropRect` restent lisibles |
 | `SlideshowFolder`, `SlideshowSeconds`, `SlideshowEnabled`, `SlideshowIndex` | Diaporama : dossier (`Images\Diaporama` par défaut), durée par image, activation et position |
 | `CaptureHotkeyEnabled` | Activation de la capture d'écran par F7 |
 | `RefreshInterval` | Fréquence d'envoi (secondes) |

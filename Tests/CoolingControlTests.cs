@@ -1,0 +1,89 @@
+namespace EcranLCD.Tests;
+
+public class CoolingControlTests
+{
+    [Fact]
+    public void LaPompeDemarreEnAutomatiqueEtSaConsigneRespecteLeMinimum()
+    {
+        var channel = new CoolingControl("Pompe", 40, 85);
+        var fan = new FakeFan();
+        var reading = new CoolingControl.Reading(fan, 45, 2200, 50);
+
+        channel.Update(reading, fanControlRunning: false, now: 1000);
+        Assert.Null(channel.Current.ManualSpeed);
+        Assert.Empty(fan.Commands);
+
+        channel.Request(15);
+        channel.Update(reading, fanControlRunning: false, now: 2000);
+        Assert.Equal(40, channel.Current.ManualSpeed);
+        Assert.False(channel.Current.Confirmed);
+
+        channel.Update(reading with { Duty = 40 }, fanControlRunning: false, now: 3000);
+        Assert.True(channel.Current.Confirmed);
+
+        channel.Request(null);
+        channel.Update(reading, fanControlRunning: false, now: 4000);
+        Assert.Null(channel.Current.ManualSpeed);
+        Assert.Equal(new int?[] { 40, null }, fan.Commands);
+    }
+
+    [Fact]
+    public void FanControlActifEmpecheUnePriseDeControle()
+    {
+        var channel = new CoolingControl("Ventilateur", 30, 85);
+        var fan = new FakeFan();
+        var reading = new CoolingControl.Reading(fan, 40, 700, 50);
+
+        channel.Request(60);
+        channel.Update(reading, fanControlRunning: true, now: 1000);
+
+        Assert.Empty(fan.Commands);
+        Assert.Null(channel.Current.ManualSpeed);
+        Assert.Contains("FanControl", channel.Current.UnavailableReason);
+    }
+
+    [Theory]
+    [InlineData(true, 50, 1800, 60)]  // FanControl reprend la main.
+    [InlineData(false, 85, 1800, 60)] // Limite thermique atteinte.
+    [InlineData(false, 0, 1800, 60)]  // Température indisponible.
+    [InlineData(false, 50, 0, 60)]    // Le ventilateur ne tourne pas.
+    [InlineData(false, 50, 1800, 40)]  // Le pilote n'applique pas la consigne.
+    public void RetourEnAutomatiqueEnCasDeDefaut(bool blocked, double temperature, float rpm, float duty)
+    {
+        var channel = new CoolingControl("Pompe", 40, 85);
+        var fan = new FakeFan();
+        channel.Request(60);
+        channel.Update(new CoolingControl.Reading(fan, 45, 2200, 50), fanControlRunning: false, now: 1000);
+
+        channel.Update(new CoolingControl.Reading(fan, duty, rpm, temperature), blocked, now: 6000);
+
+        Assert.Equal(new int?[] { 60, null }, fan.Commands);
+        Assert.Null(channel.Current.ManualSpeed);
+        Assert.Contains("automatique", channel.TakeWarning());
+    }
+
+    [Fact]
+    public void LePilotePeutRestreindreLaPlageManuelle()
+    {
+        var channel = new CoolingControl("Radeon", 30, 80);
+        var fan = new FakeFan { Minimum = 35, Maximum = 90 };
+        var reading = new CoolingControl.Reading(fan, 0, 0, 45);
+
+        channel.Request(100);
+        channel.Update(reading, fanControlRunning: false, now: 1000);
+
+        Assert.Equal(35, channel.Current.Minimum);
+        Assert.Equal(90, channel.Current.Maximum);
+        Assert.Equal(new int?[] { 90 }, fan.Commands);
+    }
+
+    private sealed class FakeFan : ICoolingFan
+    {
+        public float Minimum { get; init; }
+        public float Maximum { get; init; } = 100;
+        public bool CanRetryAutomatic => true;
+        internal List<int?> Commands { get; } = new();
+        public void SetManual(int percent) => Commands.Add(percent);
+        public void SetAutomatic() => Commands.Add(null);
+    }
+}

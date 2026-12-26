@@ -7,11 +7,12 @@ public class BuildInfoTests
     [Fact]
     public void VersionProjet_EstRenseigneeDansLesBinaires()
     {
+        var expected = new Version(1, 7, 0, 0);
         var assembly = typeof(Program).Assembly;
-        Assert.Equal(new Version(1, 6, 4, 0), assembly.GetName().Version);
+        Assert.Equal(expected, assembly.GetName().Version);
 
         FileVersionInfo info = FileVersionInfo.GetVersionInfo(assembly.Location);
-        Assert.Equal("1.6.4.0", info.FileVersion);
-        Assert.StartsWith("1.6.4", info.ProductVersion);
+        Assert.Equal(expected.ToString(), info.FileVersion);
+        Assert.StartsWith(expected.ToString(3), info.ProductVersion);
     }
 }

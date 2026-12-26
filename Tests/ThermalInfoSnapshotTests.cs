@@ -140,6 +140,96 @@ public class ThermalInfoSnapshotTests
     }
 
     [Fact]
+    public void Health_SignaleUnReleveVideOuPerimeEtRecupereAuReleveSuivant()
+    {
+        const long start = 10_000;
+        try
+        {
+            ThermalInfo.InvalidateMeasurements();
+            Assert.True(ThermalInfo.GetHealth(start).IsUnavailable);
+
+            ThermalInfo.ApplyMeasurements(start, 0, double.PositiveInfinity, double.NaN);
+            Assert.True(ThermalInfo.GetHealth(start).IsUnavailable);
+
+            ThermalInfo.ApplyMeasurements(start + 1_000, 50, 0, 0);
+            Assert.False(ThermalInfo.GetHealth(start + 1_000).IsUnavailable);
+            Assert.True(ThermalInfo.GetHealth(start + 6_001).IsUnavailable);
+
+            ThermalInfo.ApplyMeasurements(start + 7_000, 50, 0, 0);
+            Assert.False(ThermalInfo.GetHealth(start + 7_000).IsUnavailable);
+        }
+        finally
+        {
+            ThermalInfo.InvalidateMeasurements();
+        }
+    }
+
+    [Fact]
+    public void TemperaturesDeNotification_UtilisentLesCapteursExacts()
+    {
+        (string Name, double Value)[] readings =
+        [
+            ("CPU Package", 51), ("Core Max", 46), ("CPU Package", double.NaN),
+            ("GPU Core", 41), ("GPU Hot Spot", 65), ("GPU Memory", 55),
+        ];
+
+        Assert.Equal(51, ThermalInfo.FindExactTemperature(readings, ThermalInfo.CpuPackageSensor));
+        Assert.Null(ThermalInfo.FindExactTemperature([("Core Max", 46)], ThermalInfo.CpuPackageSensor));
+        Assert.Equal(41, ThermalInfo.FindExactTemperature(readings, "GPU Core"));
+        Assert.Null(ThermalInfo.FindExactTemperature(readings, "Core Average"));
+    }
+
+    [Fact]
+    public void TemperaturesDeNotification_SontEffaceesAuReleveManquantOuPerime()
+    {
+        const long start = 10_000;
+        try
+        {
+            var tray = new ThermalInfo.TrayTemperatures(46, 41);
+            ThermalInfo.ApplyMeasurements(start, 51, 41, 30, tray);
+            Assert.Equal(tray, ThermalInfo.GetHealth(start + 5_000).Tray);
+            Assert.Equal(default, ThermalInfo.GetHealth(start + 5_001).Tray);
+
+            var gpuOnly = new ThermalInfo.TrayTemperatures(null, 40);
+            ThermalInfo.ApplyMeasurements(start + 6_000, 52, 40, 30, gpuOnly);
+            Assert.Equal(gpuOnly, ThermalInfo.GetHealth(start + 6_000).Tray);
+
+            ThermalInfo.InvalidateMeasurements();
+            Assert.Equal(default, ThermalInfo.GetHealth(start + 6_000).Tray);
+        }
+        finally
+        {
+            ThermalInfo.InvalidateMeasurements();
+        }
+    }
+
+    [Fact]
+    public void Tableau_AfficheLesMemesTemperaturesQueLaZoneDeNotification()
+    {
+        const long start = 10_000;
+        try
+        {
+            ThermalInfo.ApplyMeasurements(start, cpuTemp: 51, gpuTemp: 64, ssdTemp: 30,
+                tray: new ThermalInfo.TrayTemperatures(46, 41));
+            ThermalInfo.TrayTemperatures tray = ThermalInfo.GetHealth(start).Tray;
+
+            Assert.Collection(ThermalInfo.Rows,
+                cpu => Assert.Equal(new ThermalInfo.Row("CPU", tray.CpuPackage!.Value), cpu),
+                gpu => Assert.Equal(new ThermalInfo.Row("GPU", tray.RadeonCore!.Value), gpu),
+                ssd => Assert.Equal(new ThermalInfo.Row("SSD", 30), ssd));
+
+            ThermalInfo.ApplyMeasurements(start + 1_000, cpuTemp: 52, gpuTemp: 42, ssdTemp: 30);
+            Assert.Equal(new ThermalInfo.Row("CPU", 52), ThermalInfo.Rows[0]);
+            Assert.Equal(new ThermalInfo.Row("GPU", 42), ThermalInfo.Rows[1]);
+            Assert.Equal(default, ThermalInfo.GetHealth(start + 1_000).Tray);
+        }
+        finally
+        {
+            ThermalInfo.InvalidateMeasurements();
+        }
+    }
+
+    [Fact]
     public void OpenRetry_AppliqueLeBackoffSansBloquerLesAppelsPrematures()
     {
         const long start = 1_000;
