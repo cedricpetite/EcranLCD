@@ -3,6 +3,14 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [Non publié]
+
+### Corrigé
+
+- **Capteurs GPU** : la température du cœur est désormais publiée dans `GpuCoreTemp`. Chaque carte utilise un instantané indépendant et le GPU au cœur le plus chaud alimente l'affichage et l'alarme, sans reprise des valeurs d'une autre carte.
+- **Mesures périmées** : une panne de lecture efface désormais toutes les propriétés CPU, carte mère et GPU, pas seulement les températures et l'alarme.
+- **Initialisation LHM** : un échec transitoire est retesté après 30 secondes au lieu de désactiver les capteurs pour toute la session.
+
 ## [1.6.3] - 2026-12-26
 
 ### Modifié

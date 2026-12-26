@@ -34,6 +34,7 @@ public class ArretBorneTests
 }
 
 // Alarme de surchauffe : état protégé, mesures périmées refusées, délai continu.
+[Collection("ThermalInfo")]
 public class AlarmeSurchauffeTests
 {
     private static void Reset()

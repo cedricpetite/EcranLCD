@@ -4522,12 +4522,34 @@ internal static class ThermalInfo
     internal sealed record StorageReading(string Name, double Temperature, double WearPercent,
         double PowerOnHours, double? MediaErrors);
 
+    // Instantané immutable d'une carte graphique. Chaque carte est lue avec ses
+    // propres valeurs, puis le GPU au cœur le plus chaud est retenu pour l'affichage
+    // et l'alarme. Les autres cartes ne peuvent plus lui transmettre leurs valeurs.
+    internal sealed record GpuSnapshot
+    {
+        internal double CoreTemp { get; init; }
+        internal double HotSpotTemp { get; init; }
+        internal double MemoryTemp { get; init; }
+        internal double VrmTemp { get; init; }
+        internal double MemoryBytes { get; init; }
+        internal double MemoryUsedBytes { get; init; }
+        internal double LoadPercent { get; init; }
+        internal double PowerWatts { get; init; }
+        internal double CoreVoltage { get; init; }
+        internal double CoreClockMhz { get; init; }
+        internal double MemoryClockMhz { get; init; }
+        internal double FanRpm { get; init; }
+        internal bool FanFound { get; init; }
+        internal bool HasReadings { get; init; }
+    }
+
     private static readonly List<Row> _rows = new();
     private static readonly List<FanReading> _fans = new();
     private static readonly List<StorageReading> _storages = new();
     private static Computer? _computer;
-    private static bool _failed;
+    private static long _nextOpenAttempt;
     private static long _lastSample = -100_000;
+    internal const long OpenRetryIntervalMs = 30_000;
 
     // Dernières mesures connues (0 = inconnue), protégées avec l'alarme par _overheatGate.
     private static double _cpuTemp;
@@ -4662,30 +4684,14 @@ internal static class ThermalInfo
             double clockSum = 0;
             int clockCount = 0;
             double cpuTemp = 0;
-            double gpuTemp = 0;
-            double gpuMemory = 0;
-            bool gpuMemoryFound = false;
-            double gpuMemoryUsed = 0;
-            bool gpuMemoryUsedFound = false;
-            double gpuLoadCore = 0;
-            bool gpuLoadCoreFound = false;
-            double gpuLoadMax = 0;
             double ssdTemp = 0;
             double cpuPower = 0;
-            double gpuPower = 0;
             double cpuVoltage = 0;
-            double gpuVoltage = 0;
             double? board33 = null;
             double? board3Standby = null;
             double? board5 = null;
             double? board12 = null;
-            double gpuHotSpot = 0;
-            double gpuMemoryTemp = 0;
-            double gpuVrmTemp = 0;
-            double gpuCoreClock = 0;
-            double gpuMemoryClock = 0;
-            double gpuFan = 0;
-            bool gpuFanFound = false;
+            GpuSnapshot? gpuSnapshot = null;
             var fans = new List<FanReading>();
             var storages = new List<StorageReading>();
 
@@ -4738,6 +4744,22 @@ internal static class ThermalInfo
                 double storageWear = -1;
                 double storageHours = -1;
                 double? storageErrors = null;
+
+                // Ces relevés appartiennent à ce matériel uniquement. Ils sont recréés
+                // à chaque itération pour éviter toute fuite de valeurs entre GPU.
+                double gpuMemory = 0;
+                bool gpuMemoryFound = false;
+                double gpuMemoryUsed = 0;
+                bool gpuMemoryUsedFound = false;
+                double gpuLoadCore = 0;
+                bool gpuLoadCoreFound = false;
+                double gpuLoadMax = 0;
+                double gpuPower = 0;
+                double gpuVoltage = 0;
+                double gpuCoreClock = 0;
+                double gpuMemoryClock = 0;
+                double gpuFan = 0;
+                bool gpuFanFound = false;
 
                 foreach (ISensor sensor in hardware.Sensors)
                 {
@@ -4862,8 +4884,6 @@ internal static class ThermalInfo
                 switch (type)
                 {
                     case HardwareType.Cpu:
-                        if (clockCount > 0)
-                            CpuClockMhz = clockSum / clockCount;
                         if (Pick(temperatures, "CPU Package", "Core Max") is double cpuValue)
                             cpuTemp = cpuValue;
                         break;
@@ -4878,49 +4898,39 @@ internal static class ThermalInfo
                                 storageWear, storageHours, storageErrors));
                         break;
                     default:
-                        if (gpuMemoryFound || gpuMemory > 0)
-                            GpuMemoryBytes = gpuMemory;
-                        if (gpuMemoryUsedFound || gpuMemoryUsed > 0)
-                            GpuMemoryUsedBytes = gpuMemoryUsed;
-                        if (gpuLoadCoreFound)
-                            GpuLoadPercent = gpuLoadCore;
-                        else if (gpuLoadMax > 0)
-                            GpuLoadPercent = gpuLoadMax;
-                        if (Pick(temperatures, "GPU Core") is double gpuValue)
-                            gpuTemp = gpuValue;
-                        if (Pick(temperatures, "GPU Hot Spot", "GPU Hotspot") is double hotSpot)
-                            gpuHotSpot = hotSpot;
-                        if (Pick(temperatures, "GPU Memory", "GPU Memory Junction") is double memoryTemp)
-                            gpuMemoryTemp = memoryTemp;
-                        if (Pick(temperatures, "GPU VRM", "GPU VR SoC", "GPU VRM Temperature") is double vrmTemp)
-                            gpuVrmTemp = vrmTemp;
-                        if (gpuCoreClock > 0)
-                            GpuCoreClockMhz = gpuCoreClock;
-                        if (gpuMemoryClock > 0)
-                            GpuMemoryClockMhz = gpuMemoryClock;
-                        if (gpuFanFound)
-                            GpuFanRpm = gpuFan;
-                        if (gpuVoltage > 0)
-                            GpuCoreVoltage = gpuVoltage;
-                        if (gpuPower > 0)
-                            GpuPowerWatts = gpuPower;
-                        GpuHotSpotTemp = gpuHotSpot;
-                        GpuMemoryTemp = gpuMemoryTemp;
-                        GpuVrmTemp = gpuVrmTemp;
+                        var currentGpu = new GpuSnapshot
+                        {
+                            CoreTemp = Pick(temperatures, "GPU Core") ?? 0,
+                            HotSpotTemp = Pick(temperatures, "GPU Hot Spot", "GPU Hotspot") ?? 0,
+                            MemoryTemp = Pick(temperatures, "GPU Memory", "GPU Memory Junction") ?? 0,
+                            VrmTemp = Pick(temperatures, "GPU VRM", "GPU VR SoC", "GPU VRM Temperature") ?? 0,
+                            MemoryBytes = gpuMemory,
+                            MemoryUsedBytes = gpuMemoryUsed,
+                            LoadPercent = gpuLoadCoreFound ? gpuLoadCore : gpuLoadMax,
+                            PowerWatts = gpuPower,
+                            CoreVoltage = gpuVoltage,
+                            CoreClockMhz = gpuCoreClock,
+                            MemoryClockMhz = gpuMemoryClock,
+                            FanRpm = gpuFan,
+                            FanFound = gpuFanFound,
+                            HasReadings = temperatures.Count > 0
+                                || gpuMemoryFound || gpuMemory > 0
+                                || gpuMemoryUsedFound || gpuMemoryUsed > 0
+                                || gpuLoadCoreFound || gpuLoadMax > 0
+                                || gpuPower > 0 || gpuVoltage > 0
+                                || gpuCoreClock > 0 || gpuMemoryClock > 0 || gpuFanFound,
+                        };
+                        gpuSnapshot = SelectGpuSnapshot(gpuSnapshot, currentGpu);
                         break;
                 }
             }
 
-            if (cpuPower > 0)
-                CpuPowerWatts = cpuPower;
-            if (cpuVoltage > 0)
-                CpuCoreVoltage = cpuVoltage;
-            Board3V3 = board33;
-            Board3VStandby = board3Standby;
-            Board5V = board5;
-            Board12V = board12;
-            if (gpuFanFound)
-                fans.Add(new FanReading("GPU", gpuFan));
+            ApplySystemMeasurements(clockCount > 0 ? clockSum / clockCount : 0,
+                cpuPower, cpuVoltage, board33, board3Standby, board5, board12);
+            ApplyGpuSnapshot(gpuSnapshot);
+            double gpuTemp = gpuSnapshot?.CoreTemp ?? 0;
+            if (gpuSnapshot?.FanFound == true)
+                fans.Add(new FanReading("GPU", gpuSnapshot.FanRpm));
 
             _fans.Clear();
             _fans.AddRange(fans.OrderBy(fan => FanOrder(fan.Label)));
@@ -4939,6 +4949,48 @@ internal static class ThermalInfo
         }
     }
 
+    // Publie un relevé CPU/carte mère complet : une valeur absente vaut zéro ou null,
+    // jamais la valeur du relevé précédent.
+    internal static void ApplySystemMeasurements(double clockMhz, double powerWatts,
+        double coreVoltage, double? board33, double? board3Standby, double? board5, double? board12)
+    {
+        CpuClockMhz = clockMhz;
+        CpuPowerWatts = powerWatts;
+        CpuCoreVoltage = coreVoltage;
+        Board3V3 = board33;
+        Board3VStandby = board3Standby;
+        Board5V = board5;
+        Board12V = board12;
+    }
+
+    // Publie toutes les propriétés du GPU retenu, y compris GpuCoreTemp.
+    internal static void ApplyGpuSnapshot(GpuSnapshot? snapshot)
+    {
+        GpuCoreTemp = snapshot?.CoreTemp ?? 0;
+        GpuHotSpotTemp = snapshot?.HotSpotTemp ?? 0;
+        GpuMemoryTemp = snapshot?.MemoryTemp ?? 0;
+        GpuVrmTemp = snapshot?.VrmTemp ?? 0;
+        GpuMemoryBytes = snapshot?.MemoryBytes ?? 0;
+        GpuMemoryUsedBytes = snapshot?.MemoryUsedBytes ?? 0;
+        GpuLoadPercent = snapshot?.LoadPercent ?? 0;
+        GpuPowerWatts = snapshot?.PowerWatts ?? 0;
+        GpuCoreVoltage = snapshot?.CoreVoltage ?? 0;
+        GpuCoreClockMhz = snapshot?.CoreClockMhz ?? 0;
+        GpuMemoryClockMhz = snapshot?.MemoryClockMhz ?? 0;
+        GpuFanRpm = snapshot?.FanRpm ?? 0;
+    }
+
+    // Le GPU au cœur le plus chaud pilote l'affichage et l'alarme. Un relevé vide
+    // ne remplace jamais un relevé valide, même si sa température est élevée.
+    internal static GpuSnapshot? SelectGpuSnapshot(GpuSnapshot? selected, GpuSnapshot current)
+    {
+        if (!current.HasReadings)
+            return selected;
+        if (selected is null || !selected.HasReadings || current.CoreTemp > selected.CoreTemp)
+            return current;
+        return selected;
+    }
+
     internal static void ApplyMeasurements(long now, double cpuTemp, double gpuTemp, double ssdTemp)
     {
         lock (_overheatGate)
@@ -4954,12 +5006,13 @@ internal static class ThermalInfo
         }
     }
 
-    // Une panne de lecture ne doit jamais conserver une température ou une alarme périmée.
+    // Une panne de lecture ne doit conserver aucune mesure ou alarme périmée.
     internal static void InvalidateMeasurements()
     {
         _rows.Clear();
         _fans.Clear();
         _storages.Clear();
+        ResetSensorProperties();
         lock (_overheatGate)
         {
             _cpuTemp = 0;
@@ -4968,6 +5021,12 @@ internal static class ThermalInfo
             _measuredAt = 0;
             ResetOverheatLocked();
         }
+    }
+
+    private static void ResetSensorProperties()
+    {
+        ApplySystemMeasurements(0, 0, 0, null, null, null, null);
+        ApplyGpuSnapshot(null);
     }
 
     private static void ResetOverheatLocked()
@@ -5055,20 +5114,28 @@ internal static class ThermalInfo
         return active;
     }
 
+    internal static long ComputeNextOpenAttempt(long now) => now + OpenRetryIntervalMs;
+
+    internal static bool IsOpenRetryDue(long now, long nextOpenAttempt) => now >= nextOpenAttempt;
+
     private static bool EnsureOpen()
     {
         if (_computer is not null)
             return true;
-        if (_failed)
+
+        long now = Environment.TickCount64;
+        if (!IsOpenRetryDue(now, _nextOpenAttempt))
             return false;
+        _nextOpenAttempt = ComputeNextOpenAttempt(now);
 
         // La carte mère est nécessaire aux ventilateurs et aux tensions. Si le
         // SuperIO n'est pas accessible, on continue sans elle (températures et GPU).
+        // Un échec transitoire est retesté après OpenRetryIntervalMs, pas après
+        // chaque rendu, et ne reste pas acquis pour toute la session.
         if (TryOpen(motherboard: true))
             return true;
         if (TryOpen(motherboard: false))
             return true;
-        _failed = true;
         return false;
     }
 
@@ -5126,8 +5193,10 @@ internal static class ThermalInfo
 
     public static void Dispose()
     {
-        _computer?.Close();
+        Computer? computer = _computer;
         _computer = null;
+        _nextOpenAttempt = 0;
+        computer?.Close();
     }
 }
 
