@@ -126,6 +126,40 @@ public class ProfileTests
     }
 
     [Fact]
+    public void SnapshotActiveToProfile_PreserveLesVariablesEtRemplaceLaDestination()
+    {
+        string root = NewRoot();
+        try
+        {
+            using (RegistryKey active = Registry.CurrentUser.CreateSubKey(root))
+            {
+                active.SetValue("Theme", "Néon");
+                active.SetValue("ImagePath", @"%TEMP%\fond.png", RegistryValueKind.ExpandString);
+                active.SetValue("ProfileName", "Bureau");
+            }
+            using (RegistryKey profile = Registry.CurrentUser.CreateSubKey(root + @"\Profiles\Copie"))
+            {
+                profile.SetValue("AncienneValeur", "à supprimer");
+                profile.SetValue("ProfileName", "Ancien nom");
+            }
+
+            Program.SnapshotActiveToProfile("Copie", root);
+
+            using RegistryKey snapshot = Registry.CurrentUser.OpenSubKey(root + @"\Profiles\Copie")!;
+            Assert.Equal("Néon", snapshot.GetValue("Theme"));
+            Assert.Equal(@"%TEMP%\fond.png",
+                snapshot.GetValue("ImagePath", null, RegistryValueOptions.DoNotExpandEnvironmentNames));
+            Assert.Equal(RegistryValueKind.ExpandString, snapshot.GetValueKind("ImagePath"));
+            Assert.Null(snapshot.GetValue("AncienneValeur"));
+            Assert.Null(snapshot.GetValue("ProfileName"));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, false);
+        }
+    }
+
+    [Fact]
     public void ChargementDeProfil_EchecEnCours_RestaureLesValeursActives()
     {
         string root = NewRoot();

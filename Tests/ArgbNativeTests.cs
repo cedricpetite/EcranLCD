@@ -118,6 +118,47 @@ public class ArgbNativeTests
         Assert.Equal("123456", ArgbLighting.FromPacked(packed).ToString());
     }
 
+    [Fact]
+    public void BuildArgbResult_SuccesComplet_RetourneLesAppareils()
+    {
+        string result = ArgbLighting.BuildArgbResult(2,
+            new[] { "Carte mère", "GPU" }, Array.Empty<string>(), "piloté");
+
+        Assert.Equal("2 appareil(s) sur 2 (Carte mère, GPU)", result);
+    }
+
+    [Fact]
+    public void BuildArgbResult_SuccesPartiel_LeveUneErreurDetaillée()
+    {
+        var error = Assert.Throws<ArgbException>(() => ArgbLighting.BuildArgbResult(1,
+            new[] { "Carte mère" }, new[] { "GPU : panne" }, "piloté"));
+
+        Assert.Contains("1/2 appareils", error.Message);
+        Assert.Contains("GPU : panne", error.Message);
+    }
+
+    [Fact]
+    public void BuildArgbResult_AucunAppareil_LeveUneErreur()
+    {
+        var error = Assert.Throws<ArgbException>(() => ArgbLighting.BuildArgbResult(0,
+            Array.Empty<string>(), new[] { "carte mère : panne" }, "éteint"));
+
+        Assert.Contains("Aucun appareil ARGB", error.Message);
+        Assert.Contains("éteint", error.Message);
+        Assert.Contains("carte mère : panne", error.Message);
+    }
+
+    [Fact]
+    public void GetArgbGeneralColor_DistingueAbsenceEtCouleur()
+    {
+        Assert.Null(TrayContext.GetArgbGeneralColor(null));
+
+        Color color = TrayContext.GetArgbGeneralColor(0xFF8040)!.Value;
+        Assert.Equal(255, color.R);
+        Assert.Equal(128, color.G);
+        Assert.Equal(64, color.B);
+    }
+
     // Après un changement de profil, la couleur mémorisée est réappliquée même en mode « Allumé ».
     [Theory]
     [InlineData("On", false, false, false)]

@@ -10,6 +10,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 - **Capteurs GPU** : la température du cœur est désormais publiée dans `GpuCoreTemp`. Chaque carte utilise un instantané indépendant et le GPU au cœur le plus chaud alimente l'affichage et l'alarme, sans reprise des valeurs d'une autre carte.
 - **Mesures périmées** : une panne de lecture efface désormais toutes les propriétés CPU, carte mère et GPU, pas seulement les températures et l'alarme.
 - **Initialisation LHM** : un échec transitoire est retesté après 30 secondes au lieu de désactiver les capteurs pour toute la session.
+- **Copie des profils** : les valeurs `REG_EXPAND_SZ` sont copiées sans expansion et la destination est restaurée si l’écriture échoue.
+- **Couleurs ARGB par zone** : elles sont conservées tant que la couleur générale n’a pas été appliquée avec succès. Un échec sur un seul appareil n’est plus enregistré comme un succès global.
 
 ## [1.6.3] - 2026-12-26
 

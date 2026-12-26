@@ -3573,27 +3573,43 @@ internal static class Program
             .ToArray();
     }
 
-    // Copie toutes les valeurs actives dans le profil (ProfileName exclu).
+    // Copie toutes les valeurs actives dans le profil (ProfileName exclu). Les
+    // valeurs sont lues sans expansion et la destination est restaurée sur erreur.
     internal static void SnapshotActiveToProfile(string name, string? root = null)
     {
         if (IsDefaultProfile(name))
             return;
         string path = ResolveSettingsPath(root);
         using RegistryKey active = Registry.CurrentUser.CreateSubKey(path);
-        using RegistryKey profile = Registry.CurrentUser.CreateSubKey(
-            path + "\\" + ProfilesKeyName + "\\" + name);
+        var values = ReadProfileValues(active, includeProfileName: false);
+        bool existed = ProfileExists(name, root);
 
-        foreach (string valueName in profile.GetValueNames())
-            profile.DeleteValue(valueName, throwOnMissingValue: false);
-
-        foreach (string valueName in active.GetValueNames())
+        try
         {
-            if (valueName == "ProfileName")
-                continue;
-            object? value = active.GetValue(valueName);
-            if (value is null)
-                continue;
-            profile.SetValue(valueName, value, active.GetValueKind(valueName));
+            using RegistryKey profile = Registry.CurrentUser.CreateSubKey(
+                path + "\\" + ProfilesKeyName + "\\" + name);
+            ReplaceActiveProfileValues(profile, values, preserveProfileName: false);
+        }
+        catch (Exception error)
+        {
+            if (existed)
+                throw;
+
+            // ReplaceActiveProfileValues restaure les valeurs. Si la clé était
+            // nouvelle, on retire aussi la coquille vide laissée par l'échec.
+            try
+            {
+                using RegistryKey? profiles = Registry.CurrentUser.OpenSubKey(
+                    path + "\\" + ProfilesKeyName, writable: true);
+                profiles?.DeleteSubKey(name, throwOnMissingSubKey: false);
+            }
+            catch (Exception cleanupError)
+            {
+                throw new AggregateException(
+                    "La copie du profil a échoué et le profil incomplet n'a pas pu être supprimé.",
+                    error, cleanupError);
+            }
+            throw;
         }
     }
 
@@ -3637,9 +3653,11 @@ internal static class Program
     }
 
     internal static void ReplaceActiveProfileValues(RegistryKey active,
-        Dictionary<string, (object Value, RegistryValueKind Kind)> values)
+        Dictionary<string, (object Value, RegistryValueKind Kind)> values,
+        bool preserveProfileName = true)
     {
-        var previous = ReadProfileValues(active, includeProfileName: values.ContainsKey("ProfileName"));
+        var previous = ReadProfileValues(active,
+            includeProfileName: !preserveProfileName || values.ContainsKey("ProfileName"));
         var written = new List<string>();
         try
         {
@@ -8309,6 +8327,27 @@ internal static class ArgbLighting
         return current ?? 0xFFFFFF;
     }
 
+    // Une opération n'est validée que si tous les appareils ciblés ont répondu.
+    // Un succès partiel est une erreur : l'appelant ne doit pas enregistrer le
+    // nouvel état comme si les deux appareils l'avaient appliqué.
+    internal static string BuildArgbResult(int controlled, IReadOnlyList<string> names,
+        IReadOnlyList<string> errors, string failureAction)
+    {
+        if (controlled == 0)
+        {
+            string detail = errors.Count > 0 ? " (" + string.Join(" ; ", errors) + ")" : "";
+            throw new ArgbException("Aucun appareil ARGB n'a pu être " + failureAction + detail + ".");
+        }
+        if (errors.Count > 0)
+        {
+            throw new ArgbException("Opération ARGB incomplète (" + controlled
+                + "/2 appareils) : " + string.Join(" ; ", errors) + ".");
+        }
+
+        string suffix = names.Count > 0 ? " (" + string.Join(", ", names) + ")" : "";
+        return controlled + " appareil(s) sur 2" + suffix;
+    }
+
     // Applique une couleur unie à la carte mère et au GPU.
     private static string ApplyColorCore(RgbColor color)
     {
@@ -8344,14 +8383,7 @@ internal static class ArgbLighting
             Program.WriteLog("ARGB : " + GpuName + " · échec · " + ex.Message);
         }
 
-        if (controlled == 0)
-        {
-            string detail = errors.Count > 0 ? " (" + string.Join(" ; ", errors) + ")" : "";
-            throw new ArgbException("Aucun appareil ARGB n'a pu être piloté" + detail + ".");
-        }
-
-        string suffix = names.Count > 0 ? " (" + string.Join(", ", names) + ")" : "";
-        return controlled + " appareil(s) sur 2" + suffix;
+        return BuildArgbResult(controlled, names, errors, "piloté");
     }
 
     // Applique une couleur à une seule zone (carte mère ou canal GPU).
@@ -8442,14 +8474,7 @@ internal static class ArgbLighting
             }
         }
 
-        if (controlled == 0)
-        {
-            string detail = errors.Count > 0 ? " (" + string.Join(" ; ", errors) + ")" : "";
-            throw new ArgbException("Aucun appareil ARGB n'a pu être piloté" + detail + ".");
-        }
-
-        string suffix = names.Count > 0 ? " (" + string.Join(", ", names) + ")" : "";
-        return controlled + " appareil(s) sur 2" + suffix;
+        return BuildArgbResult(controlled, names, errors, "piloté");
     }
 
     public static string TurnOff()
@@ -8491,14 +8516,7 @@ internal static class ArgbLighting
                 Program.WriteLog("ARGB : " + GpuName + " · extinction échouée · " + ex.Message);
             }
 
-            if (controlled == 0)
-            {
-                string detail = errors.Count > 0 ? " (" + string.Join(" ; ", errors) + ")" : "";
-                throw new ArgbException("Aucun appareil ARGB n'a pu être éteint" + detail + ".");
-            }
-
-            string suffix = names.Count > 0 ? " (" + string.Join(", ", names) + ")" : "";
-            return controlled + " appareil(s) sur 2" + suffix;
+            return BuildArgbResult(controlled, names, errors, "éteint");
         }
     }
 
@@ -9783,19 +9801,28 @@ internal sealed class TrayContext : ApplicationContext
             });
     }
 
-    // Retire toutes les couleurs propres aux zones : la couleur générale revient.
+    internal static Color? GetArgbGeneralColor(int? packed)
+    {
+        if (packed is not int value)
+            return null;
+        return Color.FromArgb((value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF);
+    }
+
+    // Retire les couleurs de zones seulement après application réussie de la
+    // couleur générale. Sans couleur générale, la configuration est conservée.
     internal void ResetArgbZones()
     {
-        Program.ClearArgbZoneColors();
-        int? saved = Program.LoadArgbColor();
-        if (saved is int packed)
+        Color? general = GetArgbGeneralColor(Program.LoadArgbColor());
+        if (general is null)
         {
-            var color = Color.FromArgb((packed >> 16) & 0xFF, (packed >> 8) & 0xFF, packed & 0xFF);
-            ApplyArgbColor(color);
+            NotifyArgbState();
+            ShowBalloon("Aucune couleur générale mémorisée : les couleurs de zones sont conservées.",
+                ToolTipIcon.Warning);
             return;
         }
-        NotifyArgbState();
-        ShowBalloon("Couleurs propres aux zones effacées.", ToolTipIcon.Info);
+
+        // ApplyArgbColor efface les zones dans onSuccess, après le succès matériel.
+        ApplyArgbColor(general.Value);
     }
 
     // Exécute une action ARGB (extinction, rallumage, couleur) sur un thread séparé.
