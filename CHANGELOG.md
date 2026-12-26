@@ -3,6 +3,19 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [1.6.3] - 2026-12-26
+
+### Modifié
+
+- **Profil « Par défaut »** : les réglages d'origine sont en lecture seule. La personnalisation passe par un profil nommé. La réinitialisation rétablit l'image `defaut.png` et l'éclairage ARGB rouge uniforme.
+- **Archive Windows x64** : `defaut.png` est livré à côté de l'exécutable.
+
+### Corrigé
+
+- **FPS** : la capture peut reprendre immédiatement après un arrêt demandé. Une déconnexion inattendue respecte le délai de reprise et une ancienne instance ne peut pas se connecter au canal suivant.
+- **Profils personnalisés** : si une écriture échoue au chargement, les réglages actifs déjà modifiés sont restaurés.
+- **Réseau avancé** : les réponses tardives de l'ancienne passerelle sont ignorées après un changement de réseau.
+
 ## [1.6.2] - 2026-12-26
 
 ### Corrigé
