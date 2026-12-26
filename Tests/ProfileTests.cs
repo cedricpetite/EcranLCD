@@ -177,4 +177,39 @@ public class ProfileTests
             Registry.CurrentUser.DeleteSubKeyTree(@"Software\EcranLCD-Tests", false);
         }
     }
+
+    [Fact]
+    public void SnapshotDeSortie_IgnoreApresReinitialisation()
+    {
+        string root = NewRoot();
+        try
+        {
+            using (RegistryKey key = Registry.CurrentUser.CreateSubKey(root))
+            {
+                key.SetValue("Theme", "Néon");
+                key.SetValue("ProfileName", Program.DefaultProfileName,
+                    RegistryValueKind.String);
+            }
+            Program.SnapshotActiveToProfile(Program.DefaultProfileName, root);
+
+            Program.ResetSettingsToDefaults(root);
+
+            // La sortie qui suit la réinitialisation ne doit pas écraser le profil enregistré.
+            Assert.False(Program.SnapshotActiveProfileOnExit(true, root));
+            using (RegistryKey profile = Registry.CurrentUser.OpenSubKey(
+                root + @"\Profiles\" + Program.DefaultProfileName)!)
+                Assert.Equal("Néon", profile.GetValue("Theme"));
+
+            // Sans le drapeau, la sortie normale remplace bien le profil par les valeurs actives.
+            Assert.True(Program.SnapshotActiveProfileOnExit(false, root));
+            using (RegistryKey profile = Registry.CurrentUser.OpenSubKey(
+                root + @"\Profiles\" + Program.DefaultProfileName)!)
+                Assert.Null(profile.GetValue("Theme"));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, false);
+            Registry.CurrentUser.DeleteSubKeyTree(@"Software\EcranLCD-Tests", false);
+        }
+    }
 }

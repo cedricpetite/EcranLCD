@@ -16,6 +16,7 @@ using ISensor = LibreHardwareMonitor.Hardware.ISensor;
 using SensorType = LibreHardwareMonitor.Hardware.SensorType;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
@@ -311,6 +312,54 @@ internal static class Program
 
     private static int Run(string[] args)
     {
+        // Les traitements élevés doivent s'exécuter avant tout chargement de binaire
+        // ou de bibliothèque depuis le dossier de l'application.
+        if (args.Contains("--firewall-rules"))
+        {
+            try
+            {
+                InstallationSecurity.EnsureTrustedForElevation();
+                string exe = Environment.ProcessPath
+                    ?? throw new InvalidOperationException("Chemin de l'exécutable introuvable.");
+                FirewallBlock.CreateRules(exe);
+                if (FirewallBlock.RulesPresent(exe) != true)
+                    throw new InvalidOperationException("Les règles de pare-feu ne sont pas actives après leur création.");
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                WriteLog("pare-feu : " + ex.Message);
+                return 1;
+            }
+        }
+
+        // Copie élevée lancée pour la capture des FPS : démarre PresentMon et
+        // transmet son CSV par le canal nommé jusqu'à l'arrêt de l'application.
+        if (args.Contains("--fps-capture"))
+        {
+            try
+            {
+                InstallationSecurity.EnsureTrustedForElevation();
+                int index = Array.IndexOf(args, "--fps-capture");
+                string pipeName = index + 1 < args.Length ? args[index + 1] : "";
+                int parentPid = index + 2 < args.Length
+                    && int.TryParse(args[index + 2], NumberStyles.Integer, CultureInfo.InvariantCulture,
+                        out int parsed)
+                    ? parsed
+                    : 0;
+                return FpsCapture.Run(pipeName, parentPid);
+            }
+            catch (Exception ex)
+            {
+                WriteLog("FPS : " + ex.Message);
+                return 1;
+            }
+        }
+
+        // Un lancement explicitement élevé ne doit charger que des fichiers d'installation fiables.
+        if (FirewallBlock.IsElevated())
+            InstallationSecurity.EnsureTrustedForElevation();
+
         PreloadHardwareLib();
 
         string? imagePath = null;
@@ -590,38 +639,6 @@ internal static class Program
             }
         }
 
-        // Diagnostic : crée les règles de pare-feu bloquant le trafic de l'application.
-        // Nécessite l'élévation (l'application relance une copie élevée si besoin).
-        if (args.Contains("--firewall-rules"))
-        {
-            try
-            {
-                string exe = Environment.ProcessPath
-                    ?? throw new InvalidOperationException("Chemin de l'exécutable introuvable.");
-                FirewallBlock.CreateRules(exe);
-                return 0;
-            }
-            catch (Exception ex)
-            {
-                WriteLog("pare-feu : " + ex.Message);
-                return 1;
-            }
-        }
-
-        // Copie élevée lancée pour la capture des FPS : démarre PresentMon et
-        // transmet son CSV par le canal nommé jusqu'à l'arrêt de l'application.
-        if (args.Contains("--fps-capture"))
-        {
-            int index = Array.IndexOf(args, "--fps-capture");
-            string pipeName = index + 1 < args.Length ? args[index + 1] : "";
-            int parentPid = index + 2 < args.Length
-                && int.TryParse(args[index + 2], NumberStyles.Integer, CultureInfo.InvariantCulture,
-                    out int parsed)
-                ? parsed
-                : 0;
-            return FpsCapture.Run(pipeName, parentPid);
-        }
-
         using var mutex = new Mutex(true, @"Local\EcranLCD", out bool firstInstance);
         if (!firstInstance && args.Contains("--after-restart"))
             firstInstance = WaitForSingleInstance(mutex, TimeSpan.FromSeconds(15));
@@ -664,6 +681,27 @@ internal static class Program
         catch
         {
             // le chargement normal reste tenté ensuite
+        }
+    }
+
+    // Joint un thread avec un délai borné : true s'il est terminé ou n'a jamais démarré.
+    internal static readonly TimeSpan ThreadJoinTimeout = TimeSpan.FromSeconds(3);
+
+    internal static bool JoinThread(Thread? thread, TimeSpan timeout)
+    {
+        if (thread is null)
+            return true;
+        if (thread == Thread.CurrentThread)
+            return false;
+        if ((thread.ThreadState & System.Threading.ThreadState.Unstarted) != 0)
+            return true;
+        try
+        {
+            return thread.Join(timeout);
+        }
+        catch (ThreadStateException)
+        {
+            return true;
         }
     }
 
@@ -3568,6 +3606,16 @@ internal static class Program
         active.SetValue("ProfileName", DefaultProfileName, RegistryValueKind.String);
     }
 
+    // Enregistre le profil actif à la sortie, sauf après une réinitialisation :
+    // les valeurs actives vidées ne doivent pas écraser un profil enregistré.
+    internal static bool SnapshotActiveProfileOnExit(bool skip, string? root = null)
+    {
+        if (skip)
+            return false;
+        SnapshotActiveToProfile(LoadProfileName(root), root);
+        return true;
+    }
+
     // Écoute le démarrage d'une nouvelle instance après un changement de profil.
     internal static bool WaitForSingleInstance(Mutex mutex, TimeSpan timeout)
     {
@@ -4106,6 +4154,105 @@ internal static class NativeMethods
     internal static extern bool GetWindowRect(IntPtr window, out WindowRect rect);
 }
 
+// Contrôle de confiance du dossier d'installation avant toute opération élevée.
+// Les binaires et bibliothèques chargés dans un processus élevé ne doivent pas
+// pouvoir être remplacés par un utilisateur non privilégié.
+internal static class InstallationSecurity
+{
+    private const string SystemSid = "S-1-5-18";
+    private const string AdministratorsSid = "S-1-5-32-544";
+    private const string CreatorOwnerSid = "S-1-3-0";
+    private const string TrustedInstallerSid =
+        "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+
+    private const long DangerousRights = (long)(
+        FileSystemRights.WriteData
+        | FileSystemRights.AppendData
+        | FileSystemRights.WriteExtendedAttributes
+        | FileSystemRights.WriteAttributes
+        | FileSystemRights.Delete
+        | FileSystemRights.DeleteSubdirectoriesAndFiles
+        | FileSystemRights.ChangePermissions
+        | FileSystemRights.TakeOwnership
+        | (FileSystemRights)0x10000000 // GENERIC_ALL
+        | (FileSystemRights)0x40000000); // GENERIC_WRITE
+
+    internal static void EnsureTrustedForElevation()
+    {
+        string exe = Environment.ProcessPath
+            ?? throw new InvalidOperationException("Chemin de l'exécutable introuvable.");
+        string directory = Path.GetDirectoryName(exe)
+            ?? throw new InvalidOperationException("Dossier d'installation introuvable.");
+
+        using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+        bool currentUserIsAdmin = new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+        string? currentUserSid = identity.User?.Value;
+
+        EnsureDirectoryTrusted(directory, currentUserSid, currentUserIsAdmin);
+        EnsureFileTrusted(exe, currentUserSid, currentUserIsAdmin);
+        foreach (string file in Directory.EnumerateFiles(directory))
+        {
+            string extension = Path.GetExtension(file);
+            if (extension.Equals(".exe", StringComparison.OrdinalIgnoreCase)
+                || extension.Equals(".dll", StringComparison.OrdinalIgnoreCase))
+                EnsureFileTrusted(file, currentUserSid, currentUserIsAdmin);
+        }
+    }
+
+    private static void EnsureDirectoryTrusted(string directory, string? currentUserSid,
+        bool currentUserIsAdmin)
+    {
+        var info = new DirectoryInfo(directory);
+        if (!info.Exists)
+            throw new InvalidOperationException("Dossier d'installation introuvable : " + directory);
+        DirectorySecurity security = info.GetAccessControl(
+            AccessControlSections.Access | AccessControlSections.Owner);
+        EnsureSecurityTrusted(security, "Le dossier d'installation", directory,
+            currentUserSid, currentUserIsAdmin);
+    }
+
+    private static void EnsureFileTrusted(string file, string? currentUserSid, bool currentUserIsAdmin)
+    {
+        var info = new FileInfo(file);
+        if (!info.Exists)
+            throw new InvalidOperationException("Fichier d'installation introuvable : " + file);
+        FileSecurity security = info.GetAccessControl(
+            AccessControlSections.Access | AccessControlSections.Owner);
+        EnsureSecurityTrusted(security, "Le fichier", file, currentUserSid, currentUserIsAdmin);
+    }
+
+    internal static void EnsureSecurityTrusted(FileSystemSecurity security, string kind, string path,
+        string? currentUserSid, bool currentUserIsAdmin)
+    {
+        if (security.GetOwner(typeof(SecurityIdentifier)) is not SecurityIdentifier owner
+            || !IsTrusted(owner, currentUserSid, currentUserIsAdmin))
+            throw new InvalidOperationException(
+                kind + " « " + path + " » appartient à un compte non fiable pour une opération élevée.");
+
+        foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+        {
+            if (rule.AccessControlType != AccessControlType.Allow
+                || ((long)rule.FileSystemRights & DangerousRights) == 0)
+                continue;
+            if (rule.IdentityReference is SecurityIdentifier sid
+                && IsTrusted(sid, currentUserSid, currentUserIsAdmin))
+                continue;
+            throw new InvalidOperationException(
+                kind + " « " + path + " » accorde des droits d'écriture à un compte non fiable ("
+                + rule.IdentityReference + ").");
+        }
+    }
+
+    private static bool IsTrusted(SecurityIdentifier sid, string? currentUserSid, bool currentUserIsAdmin)
+    {
+        string value = sid.Value;
+        if (value == SystemSid || value == AdministratorsSid
+            || value == CreatorOwnerSid || value == TrustedInstallerSid)
+            return true;
+        return currentUserIsAdmin && currentUserSid is not null && value == currentUserSid;
+    }
+}
+
 // Règles de pare-feu bloquant tout trafic entrant et sortant de l'application.
 // La lecture ne demande aucun droit particulier ; la création exige l'élévation.
 internal static class FirewallBlock
@@ -4120,8 +4267,8 @@ internal static class FirewallBlock
         return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
-    // null : indéterminable (droits insuffisants) ; sinon les deux règles existent-elles
-    // bien pour cet exécutable ?
+    // null : indéterminable (droits insuffisants) ; sinon les deux règles effectives
+    // bloquent-elles bien cet exécutable ?
     internal static bool? RulesPresent(string exePath)
     {
         try
@@ -4129,18 +4276,18 @@ internal static class FirewallBlock
             dynamic policy = CreatePolicy();
             bool inbound = false;
             bool outbound = false;
+            string expectedPath = NormalizePath(exePath);
             foreach (dynamic rule in (System.Collections.IEnumerable)policy.Rules)
             {
                 try
                 {
-                    if (!string.Equals((string?)rule.ApplicationName, exePath,
+                    if (!string.Equals(NormalizePath((string?)rule.ApplicationName), expectedPath,
                             StringComparison.OrdinalIgnoreCase))
                         continue;
 
-                    string name = rule.Name;
-                    if (string.Equals(name, InboundName, StringComparison.OrdinalIgnoreCase))
+                    if (RuleMatches(rule, InboundName, 1 /* entrant */))
                         inbound = true;
-                    else if (string.Equals(name, OutboundName, StringComparison.OrdinalIgnoreCase))
+                    else if (RuleMatches(rule, OutboundName, 2 /* sortant */))
                         outbound = true;
                 }
                 catch
@@ -4154,6 +4301,44 @@ internal static class FirewallBlock
         catch
         {
             return null;
+        }
+    }
+
+    internal static bool RuleMatches(dynamic rule, string name, int direction)
+    {
+        if (!string.Equals((string?)rule.Name, name, StringComparison.OrdinalIgnoreCase))
+            return false;
+        try
+        {
+            if (!Convert.ToBoolean(rule.Enabled, CultureInfo.InvariantCulture))
+                return false;
+            if (Convert.ToInt32(rule.Direction, CultureInfo.InvariantCulture) != direction)
+                return false;
+            if (Convert.ToInt32(rule.Action, CultureInfo.InvariantCulture) != 0 /* bloquer */)
+                return false;
+            if (Convert.ToInt32(rule.Protocol, CultureInfo.InvariantCulture) != 256 /* tous */)
+                return false;
+            if ((Convert.ToInt32(rule.Profiles, CultureInfo.InvariantCulture) & 0x7FFFFFFF) != 0x7FFFFFFF)
+                return false;
+            return string.Equals((string?)rule.Grouping, Group, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string NormalizePath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return "";
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch
+        {
+            return path;
         }
     }
 
@@ -4222,10 +4407,12 @@ internal static class ThermalInfo
     private static bool _failed;
     private static long _lastSample = -100_000;
 
-    // Dernières mesures connues (0 = inconnue).
+    // Dernières mesures connues (0 = inconnue), protégées avec l'alarme par _overheatGate.
     private static double _cpuTemp;
     private static double _gpuTemp;
     private static double _ssdTemp;
+    private static long _measuredAt;
+    private const long MaxMeasurementAgeMs = 5000;
 
     // Toutes les valeurs sont relues une fois par seconde : les variations
     // peuvent être rapides. Le relevé du processeur coûte ~220 ms via PawnIO,
@@ -4244,12 +4431,12 @@ internal static class ThermalInfo
 
     private const long OverheatDelayMs = 5000;
 
-    private static volatile bool _alarmEnabled = true;
-    private static volatile int _cpuThreshold = DefaultCpuThreshold;
-    private static volatile int _gpuThreshold = DefaultGpuThreshold;
-    private static volatile int _ssdThreshold = DefaultSsdThreshold;
-
+    // Configuration, températures et état de l'alarme sont lus et écrits sous _overheatGate.
     private static readonly object _overheatGate = new();
+    private static bool _alarmEnabled = true;
+    private static int _cpuThreshold = DefaultCpuThreshold;
+    private static int _gpuThreshold = DefaultGpuThreshold;
+    private static int _ssdThreshold = DefaultSsdThreshold;
     private static OverheatInfo? _overheat;
     private static long _cpuHotSince;
     private static long _gpuHotSince;
@@ -4261,23 +4448,27 @@ internal static class ThermalInfo
     // Applique les réglages de l'alarme (seuils par composant, mémorisés dans le registre).
     public static void ConfigureAlarm(bool enabled, int cpu, int gpu, int ssd)
     {
-        _alarmEnabled = enabled;
-        _cpuThreshold = Math.Clamp(cpu, MinThreshold, MaxThreshold);
-        _gpuThreshold = Math.Clamp(gpu, MinThreshold, MaxThreshold);
-        _ssdThreshold = Math.Clamp(ssd, MinThreshold, MaxThreshold);
-        _cpuHotSince = 0;
-        _gpuHotSince = 0;
-        _ssdHotSince = 0;
-        _cpuOverheatActive = false;
-        _gpuOverheatActive = false;
-        _ssdOverheatActive = false;
         lock (_overheatGate)
-            _overheat = null;
+        {
+            _alarmEnabled = enabled;
+            _cpuThreshold = Math.Clamp(cpu, MinThreshold, MaxThreshold);
+            _gpuThreshold = Math.Clamp(gpu, MinThreshold, MaxThreshold);
+            _ssdThreshold = Math.Clamp(ssd, MinThreshold, MaxThreshold);
+            ResetOverheatLocked();
+        }
     }
 
     public static OverheatInfo? Overheat
     {
-        get { lock (_overheatGate) return _overheat; }
+        get
+        {
+            lock (_overheatGate)
+            {
+                if (_measuredAt == 0 || Environment.TickCount64 - _measuredAt > MaxMeasurementAgeMs)
+                    return null;
+                return _overheat;
+            }
+        }
     }
 
     public static IReadOnlyList<Row> Rows => _rows;
@@ -4336,9 +4527,7 @@ internal static class ThermalInfo
     {
         if (!EnsureOpen())
         {
-            _rows.Clear();
-            _fans.Clear();
-            _storages.Clear();
+            InvalidateMeasurements();
             return;
         }
 
@@ -4350,6 +4539,8 @@ internal static class ThermalInfo
         {
             double clockSum = 0;
             int clockCount = 0;
+            double cpuTemp = 0;
+            double gpuTemp = 0;
             double gpuMemory = 0;
             bool gpuMemoryFound = false;
             double gpuMemoryUsed = 0;
@@ -4551,8 +4742,8 @@ internal static class ThermalInfo
                     case HardwareType.Cpu:
                         if (clockCount > 0)
                             CpuClockMhz = clockSum / clockCount;
-                        if (Pick(temperatures, "CPU Package", "Core Max") is double cpuTemp)
-                            _cpuTemp = cpuTemp;
+                        if (Pick(temperatures, "CPU Package", "Core Max") is double cpuValue)
+                            cpuTemp = cpuValue;
                         break;
                     case HardwareType.Storage:
                         // Maximum des SSD de ce relevé, sans conserver le maximum historique.
@@ -4573,8 +4764,8 @@ internal static class ThermalInfo
                             GpuLoadPercent = gpuLoadCore;
                         else if (gpuLoadMax > 0)
                             GpuLoadPercent = gpuLoadMax;
-                        if (Pick(temperatures, "GPU Core") is double gpuTemp)
-                            _gpuTemp = gpuTemp;
+                        if (Pick(temperatures, "GPU Core") is double gpuValue)
+                            gpuTemp = gpuValue;
                         if (Pick(temperatures, "GPU Hot Spot", "GPU Hotspot") is double hotSpot)
                             gpuHotSpot = hotSpot;
                         if (Pick(temperatures, "GPU Memory", "GPU Memory Junction") is double memoryTemp)
@@ -4598,7 +4789,6 @@ internal static class ThermalInfo
                 }
             }
 
-            _ssdTemp = ssdTemp;
             if (cpuPower > 0)
                 CpuPowerWatts = cpuPower;
             if (cpuVoltage > 0)
@@ -4616,15 +4806,57 @@ internal static class ThermalInfo
             _storages.AddRange(storages);
 
             _rows.Clear();
-            AddRow("CPU", _cpuTemp > 0 ? _cpuTemp : null);
-            AddRow("GPU", _gpuTemp > 0 ? _gpuTemp : null);
-            AddRow("SSD", _ssdTemp > 0 ? _ssdTemp : null);
-            UpdateOverheat(now);
+            AddRow("CPU", cpuTemp > 0 ? cpuTemp : null);
+            AddRow("GPU", gpuTemp > 0 ? gpuTemp : null);
+            AddRow("SSD", ssdTemp > 0 ? ssdTemp : null);
+            ApplyMeasurements(now, cpuTemp, gpuTemp, ssdTemp);
         }
         catch
         {
-            _rows.Clear();
+            InvalidateMeasurements();
         }
+    }
+
+    internal static void ApplyMeasurements(long now, double cpuTemp, double gpuTemp, double ssdTemp)
+    {
+        lock (_overheatGate)
+        {
+            // Un trou de mesure (veille, gel) ne doit pas servir de délai continu.
+            if (_measuredAt != 0 && now - _measuredAt > MaxMeasurementAgeMs)
+                ResetOverheatLocked();
+            _cpuTemp = cpuTemp;
+            _gpuTemp = gpuTemp;
+            _ssdTemp = ssdTemp;
+            _measuredAt = now;
+            UpdateOverheatLocked(now);
+        }
+    }
+
+    // Une panne de lecture ne doit jamais conserver une température ou une alarme périmée.
+    internal static void InvalidateMeasurements()
+    {
+        _rows.Clear();
+        _fans.Clear();
+        _storages.Clear();
+        lock (_overheatGate)
+        {
+            _cpuTemp = 0;
+            _gpuTemp = 0;
+            _ssdTemp = 0;
+            _measuredAt = 0;
+            ResetOverheatLocked();
+        }
+    }
+
+    private static void ResetOverheatLocked()
+    {
+        _cpuHotSince = 0;
+        _gpuHotSince = 0;
+        _ssdHotSince = 0;
+        _cpuOverheatActive = false;
+        _gpuOverheatActive = false;
+        _ssdOverheatActive = false;
+        _overheat = null;
     }
 
     private static int ParseFanIndex(string name)
@@ -4642,20 +4874,13 @@ internal static class ThermalInfo
         _ => 2,
     };
 
-    // Met à jour l'alarme de surchauffe : un composant reste au-dessus du seuil
-    // pendant 5 s avant de déclencher le message (hystérésis de 2 °C).
-    private static void UpdateOverheat(long now)
+    // Met à jour l'alarme de surchauffe, sous _overheatGate : un composant reste
+    // au-dessus du seuil pendant 5 s avant de déclencher le message (hystérésis de 2 °C).
+    private static void UpdateOverheatLocked(long now)
     {
         if (!_alarmEnabled)
         {
-            _cpuHotSince = 0;
-            _gpuHotSince = 0;
-            _ssdHotSince = 0;
-            _cpuOverheatActive = false;
-            _gpuOverheatActive = false;
-            _ssdOverheatActive = false;
-            lock (_overheatGate)
-                _overheat = null;
+            ResetOverheatLocked();
             return;
         }
 
@@ -4675,8 +4900,7 @@ internal static class ThermalInfo
         Consider(gpu, "GPU", _gpuTemp, _gpuThreshold);
         Consider(ssd, "SSD", _ssdTemp, _ssdThreshold);
 
-        lock (_overheatGate)
-            _overheat = info;
+        _overheat = info;
     }
 
     // Cinq secondes continues au-dessus du seuil avant le premier déclenchement.
@@ -6566,9 +6790,11 @@ internal sealed class Renderer : IDisposable
     private readonly int _quality;
     private readonly object _gate = new();
     private readonly object _frameGate = new();
+    private readonly ManualResetEventSlim _stop = new();
     private volatile int _intervalMs;
     private volatile bool _exit;
     private volatile bool _rebuildBase;
+    private int _cleaned;
     private Thread? _thread;
 
     private Bitmap? _source;
@@ -6635,29 +6861,37 @@ internal sealed class Renderer : IDisposable
 
     private void Loop()
     {
-        while (!_exit)
+        try
         {
-            long started = Environment.TickCount64;
-            try
+            while (!_exit)
             {
-                Tick();
-            }
-            catch (Exception ex)
-            {
-                // on conserve la trame précédente, mais on trace la première occurrence
-                string message = ex.GetType().Name + ": " + ex.Message;
-                if (message != _lastError)
+                long started = Environment.TickCount64;
+                try
                 {
-                    _lastError = message;
-                    Program.WriteLog("rendu : " + message);
+                    Tick();
                 }
-            }
+                catch (Exception ex)
+                {
+                    // on conserve la trame précédente, mais on trace la première occurrence
+                    string message = ex.GetType().Name + ": " + ex.Message;
+                    if (message != _lastError)
+                    {
+                        _lastError = message;
+                        Program.WriteLog("rendu : " + message);
+                    }
+                }
 
-            // La boucle tourne au moins une fois par seconde (pour la surveillance
-            // thermique), même si l'écran n'est rafraîchi que moins souvent.
-            int tick = Math.Min(_intervalMs, 1000);
-            int wait = (int)(tick - (Environment.TickCount64 - started));
-            Thread.Sleep(Math.Clamp(wait, 20, 2000));
+                // La boucle tourne au moins une fois par seconde (pour la surveillance
+                // thermique), même si l'écran n'est rafraîchi que moins souvent.
+                int tick = Math.Min(_intervalMs, 1000);
+                int wait = (int)(tick - (Environment.TickCount64 - started));
+                if (_stop.Wait(Math.Clamp(wait, 20, 2000)))
+                    break;
+            }
+        }
+        finally
+        {
+            CleanupResources();
         }
     }
 
@@ -6804,21 +7038,32 @@ internal sealed class Renderer : IDisposable
 
     public void Dispose()
     {
+        if (_exit)
+            return;
         _exit = true;
-        if (_thread is not null && _thread != Thread.CurrentThread)
+        _stop.Set();
+        Thread? thread = _thread;
+        if (thread == Thread.CurrentThread)
+            return;
+        if (Program.JoinThread(thread, Program.ThreadJoinTimeout)
+            || thread is null)
         {
-            try
-            {
-                // Les ressources ne sont libérées qu'après la fin effective du thread.
-                _thread.Join();
-            }
-            catch (ThreadStateException)
-            {
-                // thread jamais démarré
-            }
+            CleanupResources();
         }
+        else
+        {
+            // Le thread terminera son nettoyage dans Loop ; l'arrêt de l'interface
+            // ne doit jamais attendre indéfiniment un relevé de capteurs bloqué.
+            Program.WriteLog("rendu : arrêt différé");
+        }
+    }
 
+    private void CleanupResources()
+    {
+        if (Interlocked.Exchange(ref _cleaned, 1) != 0)
+            return;
         _graphics?.Dispose();
+        _graphics = null;
         lock (_frameGate)
         {
             _frame?.Dispose();
@@ -6828,14 +7073,17 @@ internal sealed class Renderer : IDisposable
             _base?.Dispose();
             _base = null;
         }
-        _source?.Dispose();
-        _system.Dispose();
-        _cores.Dispose();
         lock (_gate)
         {
+            _source?.Dispose();
+            _source = null;
             _pendingSource?.Dispose();
             _pendingSource = null;
         }
+        _system.Dispose();
+        _cores.Dispose();
+        ThermalInfo.Dispose();
+        _stop.Dispose();
     }
 }
 
@@ -7031,6 +7279,7 @@ internal sealed class PolychromeUsbController : IDisposable
     };
 
     private IntPtr _handle;
+    private readonly object _handleGate = new();
     private readonly byte[] _writeBuffer = new byte[ReportLength];
     private readonly byte[] _readBuffer = new byte[ReportLength];
 
@@ -7226,11 +7475,12 @@ internal sealed class PolychromeUsbController : IDisposable
         if (request.Length != ReportLength)
             throw new ArgumentException("Trame HID de longueur invalide.", nameof(request));
         Array.Copy(request, _writeBuffer, ReportLength);
+        IntPtr handle = _handle;
 
-        if (!WriteFile(_handle, _writeBuffer, ReportLength, out uint written, IntPtr.Zero) || written != ReportLength)
+        if (!WriteFile(handle, _writeBuffer, ReportLength, out uint written, IntPtr.Zero) || written != ReportLength)
             throw new ArgbException("Écriture HID vers la carte mère refusée (code "
                 + Marshal.GetLastWin32Error() + ").");
-        if (!ReadFile(_handle, _readBuffer, ReportLength, out uint read, IntPtr.Zero) || read < ReportLength)
+        if (!ReadFile(handle, _readBuffer, ReportLength, out uint read, IntPtr.Zero) || read < ReportLength)
             throw new ArgbException("Réponse HID de la carte mère absente (code "
                 + Marshal.GetLastWin32Error() + ").");
 
@@ -7244,10 +7494,14 @@ internal sealed class PolychromeUsbController : IDisposable
 
     public void Dispose()
     {
-        if (_handle == IntPtr.Zero)
-            return;
-        CloseHandle(_handle);
-        _handle = IntPtr.Zero;
+        lock (_handleGate)
+        {
+            if (_handle == IntPtr.Zero)
+                return;
+            CancelIoEx(_handle, IntPtr.Zero);
+            CloseHandle(_handle);
+            _handle = IntPtr.Zero;
+        }
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -7304,6 +7558,10 @@ internal sealed class PolychromeUsbController : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ReadFile(IntPtr hFile, byte[] buffer, uint bytesToRead,
         out uint bytesRead, IntPtr overlapped);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CancelIoEx(IntPtr hFile, IntPtr lpOverlapped);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -8074,11 +8332,13 @@ internal static class ArgbLighting
         private readonly CancellationTokenSource _cancel = new();
         private readonly Thread _thread;
         private readonly ArgbZone _zone;
+        private static readonly TimeSpan StopGracePeriod = TimeSpan.FromMilliseconds(500);
         private RgbColor _idleColor = null!;
         private AsrockGpuController? _gpu;
-        private PolychromeUsbController? _board;
-        private bool _restore;
+        private volatile PolychromeUsbController? _board;
+        private volatile bool _restore;
         private bool _disposed;
+        private int _finished;
 
         public event Action<string>? Error;
 
@@ -8163,36 +8423,65 @@ internal static class ArgbLighting
             }
             finally
             {
-                if (_restore && (_board is not null || _gpu is not null))
+                try
+                {
+                    if (_restore && (_board is not null || _gpu is not null))
+                    {
+                        try
+                        {
+                            Write(_idleColor);
+                        }
+                        catch (Exception ex)
+                        {
+                            Program.WriteLog("Voyant disque (restauration) : " + ex.Message);
+                        }
+                    }
+                }
+                finally
                 {
                     try
                     {
-                        Write(_idleColor);
+                        _gpu?.Dispose();
+                        _board?.Dispose();
+                        _meter.Dispose();
                     }
-                    catch (Exception ex)
+                    finally
                     {
-                        Program.WriteLog("Voyant disque (restauration) : " + ex.Message);
+                        Interlocked.Exchange(ref _finished, 1);
                     }
                 }
-                _gpu?.Dispose();
-                _board?.Dispose();
-                _meter.Dispose();
             }
         }
 
         public void Stop(bool restoreBaseColors)
         {
-            if (_cancel.IsCancellationRequested)
-                return;
             _restore = restoreBaseColors;
             _cancel.Cancel();
-            if (_thread.ThreadState == System.Threading.ThreadState.Unstarted)
+
+            if (_thread == Thread.CurrentThread)
+                return;
+            if ((_thread.ThreadState & System.Threading.ThreadState.Unstarted) != 0)
             {
-                _meter.Dispose();
+                if (Interlocked.Exchange(ref _finished, 1) == 0)
+                    _meter.Dispose();
                 return;
             }
-            if (_thread != Thread.CurrentThread)
-                _thread.Join();
+
+            // Laisse d'abord au thread le temps de restaurer les couleurs et de se terminer.
+            if (Program.JoinThread(_thread, StopGracePeriod))
+                return;
+
+            // Une lecture HID sans délai peut bloquer : fermer le handle la débloque.
+            try
+            {
+                _board?.Dispose();
+            }
+            catch
+            {
+                // handle déjà fermé
+            }
+            if (!Program.JoinThread(_thread, Program.ThreadJoinTimeout))
+                Program.WriteLog("voyant disque : arrêt différé");
         }
 
         public void Dispose()
@@ -8202,7 +8491,8 @@ internal static class ArgbLighting
             _disposed = true;
             if (!_cancel.IsCancellationRequested)
                 Stop(false);
-            _cancel.Dispose();
+            if (Volatile.Read(ref _finished) != 0)
+                _cancel.Dispose();
         }
     }
 }
@@ -8221,6 +8511,7 @@ internal sealed class LcdController : IDisposable
     private SerialPort? _port;
     private string? _lastError;
     private byte[]? _lastFrame;
+    private int _cleaned;
 
     public LcdController(string? portName, double intervalSeconds, byte[] image, byte[] black, bool enabled)
     {
@@ -8260,54 +8551,99 @@ internal sealed class LcdController : IDisposable
             return;
         _exit = true;
         _stop.Set();
-        if (_thread is not null && _thread != Thread.CurrentThread)
+
+        // Ferme le port hors du thread UI pour débloquer une écriture en cours.
+        SerialPort? port = Interlocked.Exchange(ref _port, null);
+        if (port is not null)
+            ThreadPool.QueueUserWorkItem(_ => DisposePort(port));
+
+        Thread? thread = _thread;
+        if (thread is null)
         {
-            try
-            {
-                _thread.Join();
-            }
-            catch (ThreadStateException)
-            {
-                // thread jamais démarré
-            }
+            CleanupResources();
+            return;
         }
-        ClosePort();
-        _stop.Dispose();
+        if (thread == Thread.CurrentThread)
+            return;
+        if (Program.JoinThread(thread, Program.ThreadJoinTimeout))
+            CleanupResources();
+        else
+            Program.WriteLog("LCD : arrêt différé");
     }
 
     private void Loop()
     {
-        while (!_exit)
+        try
         {
-            byte[] frame = _enabled ? _image : _black;
-            try
+            while (!_exit)
             {
-                _port ??= OpenPort();
-                // Une image inchangée n'est pas renvoyée : l'écran garde la précédente.
-                if (!ReferenceEquals(frame, _lastFrame))
+                byte[] frame = _enabled ? _image : _black;
+                try
                 {
-                    _port.Write(frame, 0, frame.Length);
-                    _lastFrame = frame;
-                }
-                _lastError = null;
-            }
-            catch (Exception ex)
-            {
-                ClosePort();
-                string message = "Écran LCD indisponible : " + ex.Message;
-                if (message != _lastError)
-                {
-                    _lastError = message;
-                    Error?.Invoke(message);
-                }
-                _stop.Wait(3000);
-                continue;
-            }
+                    SerialPort? port = Volatile.Read(ref _port);
+                    if (port is null)
+                    {
+                        port = OpenPort();
+                        if (_exit)
+                        {
+                            DisposePort(port);
+                            break;
+                        }
+                        _port = port;
+                    }
+                    if (_exit)
+                        break;
 
-            _stop.Wait(_intervalMs);
+                    // Une image inchangée n'est pas renvoyée : l'écran garde la précédente.
+                    if (!ReferenceEquals(frame, _lastFrame))
+                    {
+                        port.Write(frame, 0, frame.Length);
+                        _lastFrame = frame;
+                    }
+                    _lastError = null;
+                }
+                catch (Exception ex)
+                {
+                    ClosePort();
+                    if (_exit)
+                        break;
+                    string message = "Écran LCD indisponible : " + ex.Message;
+                    if (message != _lastError)
+                    {
+                        _lastError = message;
+                        Error?.Invoke(message);
+                    }
+                    _stop.Wait(3000);
+                    continue;
+                }
+
+                _stop.Wait(_intervalMs);
+            }
         }
+        finally
+        {
+            CleanupResources();
+        }
+    }
 
+    private void CleanupResources()
+    {
+        if (Interlocked.Exchange(ref _cleaned, 1) != 0)
+            return;
         ClosePort();
+        _stop.Dispose();
+    }
+
+    private static void DisposePort(SerialPort? port)
+    {
+        try
+        {
+            port?.Dispose();
+        }
+        catch
+        {
+            // sans importance
+        }
     }
 
     private SerialPort OpenPort()
@@ -8349,15 +8685,7 @@ internal sealed class LcdController : IDisposable
 
     private void ClosePort()
     {
-        try
-        {
-            _port?.Dispose();
-        }
-        catch
-        {
-            // sans importance
-        }
-        _port = null;
+        DisposePort(Interlocked.Exchange(ref _port, null));
         _lastFrame = null; // après reconnexion, la trame courante est renvoyée
     }
 }
@@ -8681,6 +9009,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly Renderer _renderer;
     private readonly Control _marshal;
     private volatile bool _exiting;
+    private bool _skipProfileSnapshot;
     private string _argbMode;
     private bool _argbOff;
     private bool _diskActivityEnabled;
@@ -10014,6 +10343,7 @@ internal sealed class TrayContext : ApplicationContext
         {
             _slideshowTimer.Stop();
             Program.ResetSettingsToDefaults();
+            _skipProfileSnapshot = true;
             RestartApplication();
         }
         catch (Exception ex)
@@ -10312,8 +10642,13 @@ internal sealed class TrayContext : ApplicationContext
             return;
 
         bool? present = FirewallBlock.RulesPresent(exe);
-        if (present != false)
+        if (present == true)
             return;
+        if (present is null)
+        {
+            Program.WriteLog("pare-feu : état des règles impossible à vérifier.");
+            return;
+        }
 
         try
         {
@@ -10330,9 +10665,28 @@ internal sealed class TrayContext : ApplicationContext
                     Verb = "runas",
                 };
                 using Process? child = Process.Start(info);
-                child?.WaitForExit(120_000);
+                if (child is null)
+                    throw new InvalidOperationException("Impossible de lancer la création des règles.");
+                if (!child.WaitForExit(120_000))
+                {
+                    try
+                    {
+                        child.Kill();
+                    }
+                    catch
+                    {
+                        // déjà terminé
+                    }
+                    throw new InvalidOperationException("La création des règles de pare-feu a expiré.");
+                }
+                if (child.ExitCode != 0)
+                    throw new InvalidOperationException("La création des règles de pare-feu a échoué (code "
+                        + child.ExitCode + ").");
             }
 
+            if (FirewallBlock.RulesPresent(exe) != true)
+                throw new InvalidOperationException(
+                    "Les règles de pare-feu ne bloquent pas effectivement l'application.");
             Program.WriteLog("pare-feu : règles de blocage vérifiées.");
         }
         catch (Exception ex)
@@ -10457,10 +10811,9 @@ internal sealed class TrayContext : ApplicationContext
         _exiting = true;
         FpsSampler.StopCapture();
 
-        // Le profil actif garde toujours les derniers réglages.
         try
         {
-            Program.SnapshotActiveToProfile(Program.LoadProfileName());
+            Program.SnapshotActiveProfileOnExit(_skipProfileSnapshot);
         }
         catch (Exception ex)
         {
@@ -10484,7 +10837,6 @@ internal sealed class TrayContext : ApplicationContext
         _lcd.Dispose();
         _tray.Dispose();
         _marshal.Dispose();
-        ThermalInfo.Dispose();
         _iconOn.Dispose();
         _iconOff.Dispose();
         base.ExitThreadCore();
