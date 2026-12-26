@@ -487,9 +487,11 @@ internal static class Program
             {
                 using var board = PolychromeUsbController.Open();
                 report.AppendLine("Carte mère : " + PolychromeUsbController.DisplayName + " (HID 26CE:01A2)");
-                report.AppendLine("  RGSwap=0x" + board.RgSwapMask.ToString("X2") + " zones=" + board.Zones.Count);
+                report.AppendLine(CultureInfo.InvariantCulture,
+                    $"  RGSwap=0x{board.RgSwapMask:X2} zones={board.Zones.Count}");
                 foreach (PolychromeUsbController.Zone zone in board.Zones)
-                    report.AppendLine($"  zone {zone.Type} {zone.Name} : {zone.LedCount} LED(s), RGSwap={zone.RgSwap}");
+                    report.AppendLine(CultureInfo.InvariantCulture,
+                        $"  zone {zone.Type} {zone.Name} : {zone.LedCount} LED(s), RGSwap={zone.RgSwap}");
                 RgbColor? current = board.TryReadCurrentColor();
                 report.AppendLine("  couleur lue : " + (current?.ToString() ?? "inconnue"));
             }
@@ -502,7 +504,8 @@ internal static class Program
                 using var gpu = AsrockGpuController.Open();
                 report.AppendLine("GPU : " + AsrockGpuController.DisplayName + " (I2C 0x36 via ADL)");
                 foreach ((int channel, int leds) in gpu.Channels)
-                    report.AppendLine($"  canal {channel} {AsrockGpuProtocol.ChannelName(channel)} : {leds} LED(s)");
+                    report.AppendLine(CultureInfo.InvariantCulture,
+                        $"  canal {channel} {AsrockGpuProtocol.ChannelName(channel)} : {leds} LED(s)");
             }
             catch (Exception ex)
             {
@@ -614,7 +617,8 @@ internal static class Program
             try
             {
                 string? error = null;
-                ArgbZone.TryParse(Program.LoadDiskLightZone(), out ArgbZone zone);
+                if (!ArgbZone.TryParse(Program.LoadDiskLightZone(), out ArgbZone zone))
+                    throw new ArgbException("Zone ARGB introuvable pour le voyant disque.");
                 using var light = new ArgbLighting.DiskLight(zone);
                 light.Error += message => error = message;
                 light.Start();
@@ -734,8 +738,8 @@ internal static class Program
             string file = Path.Combine(dir, "ecranlcd.log");
             if (File.Exists(file) && new FileInfo(file).Length > 512 * 1024)
                 File.Delete(file);
-            File.AppendAllText(file, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  "
-                + message + Environment.NewLine);
+            string timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            File.AppendAllText(file, timestamp + "  " + message + Environment.NewLine);
         }
         catch
         {
@@ -5585,6 +5589,7 @@ internal static class AudioInfo
     private static volatile Snapshot _current = new(false, "", 0, false);
     private static long _lastSample;
     private static int _busy;
+    private static int _lastPropertyClearError;
 
     internal static Snapshot Current => _current;
 
@@ -5657,17 +5662,22 @@ internal static class AudioInfo
                     }
                     finally
                     {
-                        PropVariantClear(ref value);
+                        int result = PropVariantClear(ref value);
+                        if (result < 0 && Interlocked.Exchange(ref _lastPropertyClearError, result) != result)
+                        {
+                            Program.WriteLog("Audio : impossible de libérer la propriété du périphérique (HRESULT 0x"
+                                + result.ToString("X8", CultureInfo.InvariantCulture) + ").");
+                        }
                     }
                 }
             }
 
             Guid iid = typeof(IAudioEndpointVolume).GUID;
             if (device.Activate(ref iid, 0, IntPtr.Zero, out volumeObject) == 0
-                && volumeObject is IAudioEndpointVolume volume)
+                && volumeObject is IAudioEndpointVolume volume
+                && volume.GetMasterVolumeLevelScalar(out float level) >= 0
+                && volume.GetMute(out bool muted) >= 0)
             {
-                volume.GetMasterVolumeLevelScalar(out float level);
-                volume.GetMute(out bool muted);
                 return new Snapshot(true, name.Length > 0 ? name : "Sortie audio",
                     Math.Clamp(level * 100.0, 0, 100), muted);
             }
@@ -6482,8 +6492,8 @@ internal static class FpsSampler
         if (window == IntPtr.Zero)
             return (0, "");
 
-        NativeMethods.GetWindowThreadProcessId(window, out uint pid);
-        if (pid == 0 || pid == (uint)Environment.ProcessId)
+        if (NativeMethods.GetWindowThreadProcessId(window, out uint pid) == 0
+            || pid == 0 || pid == (uint)Environment.ProcessId)
             return (0, "");
 
         if (!NativeMethods.GetWindowRect(window, out NativeMethods.WindowRect rect))
@@ -7861,14 +7871,16 @@ internal sealed class AdlI2CBus : IDisposable
             throw new ArgbException("ADL ne retourne aucun adaptateur graphique (code " + result + ").");
 
         int size = Marshal.SizeOf<AdapterInfoX2>();
+        string expectedVendor = "VEN_" + VendorAmd.ToString("X4", CultureInfo.InvariantCulture);
+        string expectedDevice = "DEV_" + DeviceNavi44.ToString("X4", CultureInfo.InvariantCulture);
+        string expectedSubsystem = string.Format(CultureInfo.InvariantCulture, "SUBSYS_{0:X4}{1:X4}",
+            SubsystemDeviceRx9060Xt, SubsystemVendorAsrock);
         for (int i = 0; i < count; i++)
         {
             AdapterInfoX2 adapter = Marshal.PtrToStructure<AdapterInfoX2>(IntPtr.Add(info, i * size));
             string pnp = Encoding.ASCII.GetString(adapter.strPNPString).TrimEnd('\0');
-            string expectedSubsystem = string.Format(CultureInfo.InvariantCulture, "SUBSYS_{0:X4}{1:X4}",
-                SubsystemDeviceRx9060Xt, SubsystemVendorAsrock);
-            if (pnp.Contains("VEN_" + VendorAmd.ToString("X4"), StringComparison.OrdinalIgnoreCase)
-                && pnp.Contains("DEV_" + DeviceNavi44.ToString("X4"), StringComparison.OrdinalIgnoreCase)
+            if (pnp.Contains(expectedVendor, StringComparison.OrdinalIgnoreCase)
+                && pnp.Contains(expectedDevice, StringComparison.OrdinalIgnoreCase)
                 && pnp.Contains(expectedSubsystem, StringComparison.OrdinalIgnoreCase))
             {
                 _adapterIndex = adapter.iAdapterIndex;
@@ -7939,8 +7951,13 @@ internal sealed class AdlI2CBus : IDisposable
     {
         if (_context == IntPtr.Zero)
             return;
-        Adl2MainControlDestroy(_context);
+        int result = Adl2MainControlDestroy(_context);
         _context = IntPtr.Zero;
+        if (result != AdlOk)
+        {
+            Program.WriteLog("ARGB (GPU) : fermeture du contexte ADL échouée (code "
+                + result.ToString(CultureInfo.InvariantCulture) + ").");
+        }
     }
 
     [DllImport(AdlLibrary, EntryPoint = "ADL2_Main_Control_Create", CallingConvention = CallingConvention.StdCall)]
@@ -9580,8 +9597,6 @@ internal sealed class TrayContext : ApplicationContext
         NotifyArgbState();
     }
 
-    internal string DiskLightZone => Program.LoadDiskLightZone();
-
     // Choix de la fenêtre ARGB : Allumé, Éteint ou Automatique.
     internal void SetArgbMode(string mode)
     {
@@ -10618,7 +10633,7 @@ internal sealed class TrayContext : ApplicationContext
             Row("Diaporama", _slideshowEnabled
                 ? "toutes les " + _slideshowSeconds + " s"
                 : "désactivé"),
-            Row("Fréquence", _intervalSeconds.ToString("0.##") + " s"),
+            Row("Fréquence", _intervalSeconds.ToString("0.##", CultureInfo.CurrentCulture) + " s"),
             Row("Alignement", Program.Alignment == Program.PanelAlignment.Bottom ? "en bas" : "en haut"),
             Row("Tableaux", panels),
             Row("Veille", sleep),
@@ -11759,8 +11774,7 @@ internal sealed class GlobalKeyHook : IDisposable
     {
         if (nCode >= 0 && Marshal.ReadInt32(lParam) == (int)_virtualKey)
         {
-            int message = (int)wParam;
-            if (message is WmKeyDown or WmSysKeyDown)
+            if (wParam == (IntPtr)WmKeyDown || wParam == (IntPtr)WmSysKeyDown)
             {
                 // Ignore la répétition automatique de la touche maintenue.
                 bool repeat = _down;
@@ -11769,7 +11783,7 @@ internal sealed class GlobalKeyHook : IDisposable
                     Pressed?.Invoke();
                 return (IntPtr)1;
             }
-            if (message is WmKeyUp or WmSysKeyUp)
+            if (wParam == (IntPtr)WmKeyUp || wParam == (IntPtr)WmSysKeyUp)
             {
                 _down = false;
                 return (IntPtr)1;
@@ -12550,7 +12564,7 @@ internal sealed class ArgbForm : Form
 
         var zones = Program.LoadArgbZoneColors();
         _noColor.Checked = current is null && zones.Count == 0;
-        string diskZoneId = _owner.DiskLightZone;
+        string diskZoneId = Program.LoadDiskLightZone();
         _updating = true;
         for (int i = 0; i < _diskZone.Items.Count; i++)
         {
