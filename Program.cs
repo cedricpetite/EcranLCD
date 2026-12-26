@@ -17,6 +17,7 @@ using SensorType = LibreHardwareMonitor.Hardware.SensorType;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
@@ -2819,30 +2820,33 @@ internal static class Program
 
     internal static string? FindPanelPort()
     {
-        using (RegistryKey? usb = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\USB"))
+        using RegistryKey? usb = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\USB");
+        return FindPanelPort(usb);
+    }
+
+    internal static string? FindPanelPort(RegistryKey? usb)
+    {
+        if (usb is null)
+            return null;
+
+        foreach (string vidKeyName in usb.GetSubKeyNames()
+                     .Where(n => n.StartsWith("VID_33C3", StringComparison.OrdinalIgnoreCase)))
         {
-            if (usb is not null)
+            using RegistryKey? vidKey = usb.OpenSubKey(vidKeyName);
+            if (vidKey is null)
+                continue;
+            foreach (string instance in vidKey.GetSubKeyNames())
             {
-                foreach (string vidKeyName in usb.GetSubKeyNames()
-                             .Where(n => n.StartsWith("VID_33C3", StringComparison.OrdinalIgnoreCase)))
-                {
-                    using RegistryKey? vidKey = usb.OpenSubKey(vidKeyName);
-                    if (vidKey is null)
-                        continue;
-                    foreach (string instance in vidKey.GetSubKeyNames())
-                    {
-                        using RegistryKey? instanceKey = vidKey.OpenSubKey(instance);
-                        using RegistryKey? parameters = instanceKey?.OpenSubKey("Device Parameters");
-                        if (parameters?.GetValue("PortName") is string name && name.Length > 0)
-                            return name;
-                    }
-                }
+                using RegistryKey? instanceKey = vidKey.OpenSubKey(instance);
+                using RegistryKey? parameters = instanceKey?.OpenSubKey("Device Parameters");
+                if (parameters?.GetValue("PortName") is string name && name.Length > 0)
+                    return name;
             }
         }
 
-        string[] ports = SerialPort.GetPortNames().OrderBy(p => p).ToArray();
-        return ports.FirstOrDefault(p => p.Equals("COM3", StringComparison.OrdinalIgnoreCase))
-            ?? ports.FirstOrDefault();
+        // Ne jamais deviner : écrire des trames LCD sur un autre périphérique série
+        // peut le perturber. L'appelant affiche alors « aucun port série détecté ».
+        return null;
     }
 
     internal const string SettingsKeyPath = @"Software\EcranLCD";
@@ -4420,6 +4424,26 @@ internal static class FirewallBlock
     internal const string InboundName = "EcranLCD - bloquer entrant";
     internal const string OutboundName = "EcranLCD - bloquer sortant";
 
+    // Les anciens noms sont conservés pour migrer les règles existantes. Les
+    // nouvelles règles portent un identifiant stable du chemin de l'installation.
+    internal static string GetInstallId(string exePath)
+    {
+        string normalized = NormalizePath(exePath).ToUpperInvariant();
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
+        return Convert.ToHexString(hash.AsSpan(0, 8));
+    }
+
+    internal static string GetRuleName(string exePath, int direction)
+    {
+        string baseName = direction switch
+        {
+            1 => InboundName,
+            2 => OutboundName,
+            _ => throw new ArgumentOutOfRangeException(nameof(direction)),
+        };
+        return baseName + " [" + GetInstallId(exePath) + "]";
+    }
+
     internal static bool IsElevated()
     {
         using WindowsIdentity identity = WindowsIdentity.GetCurrent();
@@ -4433,9 +4457,15 @@ internal static class FirewallBlock
         try
         {
             dynamic policy = CreatePolicy();
+            if (!IsFirewallEnabled(policy,
+                    Convert.ToInt32(policy.CurrentProfileTypes, CultureInfo.InvariantCulture)))
+                return false;
+
             bool inbound = false;
             bool outbound = false;
             string expectedPath = NormalizePath(exePath);
+            string inboundName = GetRuleName(exePath, 1);
+            string outboundName = GetRuleName(exePath, 2);
             foreach (dynamic rule in (System.Collections.IEnumerable)policy.Rules)
             {
                 try
@@ -4444,9 +4474,9 @@ internal static class FirewallBlock
                             StringComparison.OrdinalIgnoreCase))
                         continue;
 
-                    if (RuleMatches(rule, InboundName, 1 /* entrant */))
+                    if (RuleMatches(rule, inboundName, 1 /* entrant */))
                         inbound = true;
-                    else if (RuleMatches(rule, OutboundName, 2 /* sortant */))
+                    else if (RuleMatches(rule, outboundName, 2 /* sortant */))
                         outbound = true;
                 }
                 catch
@@ -4463,6 +4493,21 @@ internal static class FirewallBlock
         }
     }
 
+    internal static bool IsFirewallEnabled(dynamic policy, int profileTypes)
+    {
+        foreach (int profile in new[] { 1, 2, 4 } /* domaine, privé, public */)
+        {
+            if ((profileTypes & profile) == 0)
+                continue;
+            if (!Convert.ToBoolean(policy.FirewallEnabled[profile], CultureInfo.InvariantCulture))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool IsUnrestricted(string? value) =>
+        string.IsNullOrWhiteSpace(value) || value.Trim() == "*";
+
     internal static bool RuleMatches(dynamic rule, string name, int direction)
     {
         if (!string.Equals((string?)rule.Name, name, StringComparison.OrdinalIgnoreCase))
@@ -4478,6 +4523,18 @@ internal static class FirewallBlock
             if (Convert.ToInt32(rule.Protocol, CultureInfo.InvariantCulture) != 256 /* tous */)
                 return false;
             if ((Convert.ToInt32(rule.Profiles, CultureInfo.InvariantCulture) & 0x7FFFFFFF) != 0x7FFFFFFF)
+                return false;
+            if (!IsUnrestricted((string?)rule.LocalPorts)
+                || !IsUnrestricted((string?)rule.RemotePorts)
+                || !IsUnrestricted((string?)rule.LocalAddresses)
+                || !IsUnrestricted((string?)rule.RemoteAddresses)
+                || !IsUnrestricted((string?)rule.IcmpTypesAndCodes))
+                return false;
+            if (!string.Equals((string?)rule.InterfaceTypes, "All", StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (Convert.ToBoolean(rule.EdgeTraversal, CultureInfo.InvariantCulture))
+                return false;
+            if (!string.IsNullOrEmpty((string?)rule.ServiceName))
                 return false;
             return string.Equals((string?)rule.Grouping, Group, StringComparison.OrdinalIgnoreCase);
         }
@@ -4504,12 +4561,19 @@ internal static class FirewallBlock
     internal static void CreateRules(string exePath)
     {
         dynamic policy = CreatePolicy();
-        RemoveRule(policy, InboundName);
-        RemoveRule(policy, OutboundName);
-        AddRule(policy, InboundName,
+        string inboundName = GetRuleName(exePath, 1);
+        string outboundName = GetRuleName(exePath, 2);
+
+        RemoveRule(policy, inboundName, exePath);
+        RemoveRule(policy, outboundName, exePath);
+        // Migration : ne supprimer les anciens noms que s'ils ciblent ce chemin.
+        RemoveRule(policy, InboundName, exePath);
+        RemoveRule(policy, OutboundName, exePath);
+
+        AddRule(policy, inboundName,
             "Bloque tout trafic entrant vers EcranLCD (règle créée automatiquement par EcranLCD).",
             exePath, 1 /* entrant */);
-        AddRule(policy, OutboundName,
+        AddRule(policy, outboundName,
             "Bloque tout trafic sortant depuis EcranLCD (règle créée automatiquement par EcranLCD).",
             exePath, 2 /* sortant */);
     }
@@ -4518,15 +4582,24 @@ internal static class FirewallBlock
         Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2")
             ?? throw new InvalidOperationException("Pare-feu Windows indisponible."))!;
 
-    private static void RemoveRule(dynamic policy, string name)
+    private static void RemoveRule(dynamic policy, string name, string exePath)
     {
         try
         {
-            policy.Rules.Remove(name);
+            string expectedPath = NormalizePath(exePath);
+            foreach (dynamic rule in (System.Collections.IEnumerable)policy.Rules)
+            {
+                if (!string.Equals((string?)rule.Name, name, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(NormalizePath((string?)rule.ApplicationName), expectedPath,
+                        StringComparison.OrdinalIgnoreCase))
+                    continue;
+                policy.Rules.Remove(name);
+                break;
+            }
         }
         catch
         {
-            // règle absente
+            // Règle absente ou illisible : RulesPresent effectuera le contrôle final.
         }
     }
 
@@ -10941,7 +11014,9 @@ internal sealed class TrayContext : ApplicationContext
             return;
         if (present is null)
         {
-            Program.WriteLog("pare-feu : état des règles impossible à vérifier.");
+            const string message = "pare-feu : état des règles impossible à vérifier.";
+            Program.WriteLog(message);
+            Post(() => ShowBalloon(message, ToolTipIcon.Warning));
             return;
         }
 

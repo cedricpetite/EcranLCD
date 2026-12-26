@@ -13,6 +13,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 - **Copie des profils** : les valeurs `REG_EXPAND_SZ` sont copiées sans expansion et la destination est restaurée si l’écriture échoue.
 - **Couleurs ARGB par zone** : elles sont conservées tant que la couleur générale n’a pas été appliquée avec succès. Un échec sur un seul appareil n’est plus enregistré comme un succès global.
 - **Disposition des tableaux** : ordre, visibilité, hauteur, alignement, intervalle et recalcul sont publiés dans une même section critique, sans mélange ancien/nouvel état pendant le rendu.
+- **Port série** : l'application ne choisit plus un port arbitraire si l'écran `VID_33C3` est introuvable.
+- **Pare-feu** : les scopes, interfaces et l'état du pare-feu sur les profils actifs sont vérifiés. Les règles portent un identifiant propre à chaque installation et la migration ne supprime que les anciennes règles du même chemin.
 
 ## [1.6.3] - 2026-12-26
 

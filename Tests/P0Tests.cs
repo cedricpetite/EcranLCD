@@ -276,6 +276,26 @@ public sealed class FauxReglePareFeu
     public int Protocol { get; set; } = 256;
     public int Profiles { get; set; } = 0x7FFFFFFF;
     public string Grouping { get; set; } = FirewallBlock.Group;
+    public string LocalPorts { get; set; } = "";
+    public string RemotePorts { get; set; } = "";
+    public string LocalAddresses { get; set; } = "*";
+    public string RemoteAddresses { get; set; } = "*";
+    public string IcmpTypesAndCodes { get; set; } = "";
+    public string InterfaceTypes { get; set; } = "All";
+    public bool EdgeTraversal { get; set; }
+    public string ServiceName { get; set; } = "";
+}
+
+public sealed class FauxProfilsPareFeu
+{
+    private readonly Dictionary<int, bool> _enabled = new();
+    public bool this[int profile] => _enabled.TryGetValue(profile, out bool enabled) && enabled;
+    public void Set(int profile, bool enabled) => _enabled[profile] = enabled;
+}
+
+public sealed class FauxPolitiquePareFeu
+{
+    public FauxProfilsPareFeu FirewallEnabled { get; } = new();
 }
 
 // Pare-feu : une règle n'est valide que si toutes ses propriétés effectives bloquent.
@@ -300,6 +320,14 @@ public class FirewallBlockTests
             (r => r.Protocol = 6, FirewallBlock.InboundName, 1),
             (r => r.Profiles = 0x7FFFFFFE, FirewallBlock.InboundName, 1),
             (r => r.Grouping = "Autre", FirewallBlock.InboundName, 1),
+            (r => r.LocalPorts = "80", FirewallBlock.InboundName, 1),
+            (r => r.RemotePorts = "443", FirewallBlock.InboundName, 1),
+            (r => r.LocalAddresses = "192.0.2.1", FirewallBlock.InboundName, 1),
+            (r => r.RemoteAddresses = "192.0.2.2", FirewallBlock.InboundName, 1),
+            (r => r.IcmpTypesAndCodes = "8", FirewallBlock.InboundName, 1),
+            (r => r.InterfaceTypes = "LAN", FirewallBlock.InboundName, 1),
+            (r => r.EdgeTraversal = true, FirewallBlock.InboundName, 1),
+            (r => r.ServiceName = "UnService", FirewallBlock.InboundName, 1),
         };
 
         foreach (var alteration in alterations)
@@ -308,5 +336,35 @@ public class FirewallBlockTests
             alteration.Modifier(rule);
             Assert.False(FirewallBlock.RuleMatches(rule, alteration.Nom, alteration.Direction));
         }
+    }
+
+    [Fact]
+    public void PareFeuDesactiveSurUnProfilActif_EstRefuse()
+    {
+        var policy = new FauxPolitiquePareFeu();
+        policy.FirewallEnabled.Set(1, true);
+        policy.FirewallEnabled.Set(2, false);
+        policy.FirewallEnabled.Set(4, true);
+
+        Assert.False(FirewallBlock.IsFirewallEnabled(policy, 2));
+        Assert.True(FirewallBlock.IsFirewallEnabled(policy, 1 | 4));
+        Assert.False(FirewallBlock.IsFirewallEnabled(policy, 1 | 2 | 4));
+
+        policy.FirewallEnabled.Set(2, true);
+        Assert.True(FirewallBlock.IsFirewallEnabled(policy, 1 | 2 | 4));
+    }
+
+    [Fact]
+    public void InstallId_EstStableEtDistingueLesChemins()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "EcranLCD", "EcranLCD.exe");
+        string id = FirewallBlock.GetInstallId(path);
+
+        Assert.Equal(16, id.Length);
+        Assert.Equal(id, FirewallBlock.GetInstallId(path.ToUpperInvariant()));
+        Assert.NotEqual(id, FirewallBlock.GetInstallId(path + ".other"));
+        Assert.Equal(FirewallBlock.GetRuleName(path, 1), FirewallBlock.GetRuleName(path, 1));
+        Assert.NotEqual(FirewallBlock.GetRuleName(path, 1), FirewallBlock.GetRuleName(path + ".other", 1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => FirewallBlock.GetRuleName(path, 0));
     }
 }
