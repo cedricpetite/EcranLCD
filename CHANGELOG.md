@@ -3,6 +3,12 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [1.8.1] - 2026-12-26
+
+### Corrigé
+
+- **Températures dans la barre des tâches** : CPU est affiché à gauche de GPU, dans le même ordre que dans TrafficMonitor.
+
 ## [1.8.0] - 2026-12-26
 
 ### Ajouté

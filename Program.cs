@@ -9926,10 +9926,11 @@ internal sealed class TrayContext : ApplicationContext
             Text = string.Empty,
             Visible = true,
         };
-        _cpuTray = new TemperatureTrayIcon(ThermalInfo.CpuPackageSensor + " - " + ThermalInfo.TrayCpuName,
-            TemperatureTrayIcon.CpuColor, menu);
+        // Ordre de création choisi pour afficher CPU à gauche de GPU dans la barre des tâches.
         _gpuTray = new TemperatureTrayIcon("GPU - " + CoolingHardware.RadeonName,
             TemperatureTrayIcon.GpuColor, menu);
+        _cpuTray = new TemperatureTrayIcon(ThermalInfo.CpuPackageSensor + " - " + ThermalInfo.TrayCpuName,
+            TemperatureTrayIcon.CpuColor, menu);
         SetTaskbarMonitorVisible(taskbarMonitorEnabledItem.Checked);
 
         // Au survol : affiche le récapitulatif après une courte attente.
