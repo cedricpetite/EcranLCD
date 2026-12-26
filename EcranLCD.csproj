@@ -48,6 +48,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Content Include="defaut.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+    </Content>
     <EmbeddedResource Include="app.ico" LogicalName="EcranLCD.app.ico" />
     <EmbeddedResource Include="app-off.ico" LogicalName="EcranLCD.app-off.ico" />
   </ItemGroup>

@@ -81,7 +81,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 
 ### 🗂 Profils
 
-- **Clic droit → Profils** : « Par défaut » est en lecture seule. Il affiche `defaut.png`, à placer à côté de `EcranLCD.exe`, et applique un éclairage rouge uniforme. Si `defaut.png` manque, l'application cherche l'ancienne image `image.jpg`.
+- **Clic droit → Profils** : « Par défaut » est en lecture seule. Il affiche `defaut.png`, livré à côté de `EcranLCD.exe`, et applique un éclairage rouge uniforme. Si `defaut.png` manque, l'application cherche l'ancienne image `image.jpg`.
 - **Nouveau profil…** copie les réglages courants dans un profil personnalisé et déverrouille les menus de réglage. Ces profils sont enregistrés sous `HKCU\Software\EcranLCD\Profiles\<nom>`.
 - Un clic sur un profil enregistre d'abord les réglages du profil courant s'il est personnalisé, charge le profil choisi et relance l'application.
 - Un profil personnalisé est enregistré automatiquement à la fermeture ou via **Enregistrer les réglages actuels**. **Supprimer le profil actuel…** retire ce profil et revient à « Par défaut ». Le nom du profil actif apparaît dans l'infobulle.
