@@ -15,6 +15,11 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 - **Disposition des tableaux** : ordre, visibilité, hauteur, alignement, intervalle et recalcul sont publiés dans une même section critique, sans mélange ancien/nouvel état pendant le rendu.
 - **Processus et composition** : le relevé des processus tourne sur un worker single-flight et les hauteurs de panneaux sont calculées une fois par composition au lieu d’être recalculées à chaque position.
 - **Réseau** : une erreur d’énumération invalide l’interface et l’historique ; une interface en erreur repart de zéro au lieu de réutiliser ses anciens compteurs.
+- **Ressources** : les nettoyages ADL, rendu et voyant disque sont isolés pour qu’une exception n’empêche pas les libérations suivantes. Le journal est sérialisé entre threads.
+- **Entrées bornées** : intervalle de rafraîchissement et délai de veille sont limités à des valeurs finies sûres, y compris après corruption du registre.
+- **Capture F7** : le callback reste enraciné tant que Windows n’a pas confirmé la désinstallation du crochet.
+- **Build et tests** : la CI vérifie Release, l’analyse renforcée, une couverture non vide et le format. Les tests à état partagé sont sérialisés et ne suppriment plus la racine registre commune.
+- **Version** : les binaires portent désormais la version du projet, actuellement 1.6.4. Les helpers de formulaire et les déclarations Windows dupliquées sont mutualisés.
 - **Port série** : l'application ne choisit plus un port arbitraire si l'écran `VID_33C3` est introuvable.
 - **Pare-feu** : les scopes, interfaces et l'état du pare-feu sur les profils actifs sont vérifiés. Les règles portent un identifiant propre à chaque installation et la migration ne supprime que les anciennes règles du même chemin.
 - **Capture FPS** : chaque capture utilise une session PresentMon unique, sans arrêt global des autres sessions. Le parent est identifié par PID et heure de démarrage, et le helper suivi est arrêté à la fermeture du canal ou sur demande d'arrêt.

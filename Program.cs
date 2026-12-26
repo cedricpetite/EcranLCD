@@ -201,6 +201,15 @@ internal static class Ui
         ForeColor = Color.FromArgb(235, 235, 240),
     };
 
+    internal static Label SectionLabel(string text, int y) => new()
+    {
+        Text = text,
+        Location = new Point(16, y),
+        AutoSize = true,
+        ForeColor = Color.FromArgb(251, 191, 36),
+        Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+    };
+
     private static Pen ThemePen(ref Pen target, Func<Theme, Color> color)
     {
         Ensure();
@@ -426,7 +435,7 @@ internal static class Program
             DriveSnapshot[] drives = ReadDrives();
 
             var traffic = new TrafficSampler();
-            var system = new SystemSampler();
+            using var system = new SystemSampler();
             using var cores = new CpuCoreSampler();
             if (Environment.GetEnvironmentVariable("ECRANLCD_PREVIEW") == "1")
             {
@@ -667,7 +676,8 @@ internal static class Program
             if (!File.Exists(image))
                 image = defaultImage;
         }
-        double interval = (defaultProfile ? null : intervalSeconds) ?? LoadRefreshInterval();
+        double interval = NormalizeRefreshInterval(
+            (defaultProfile ? null : intervalSeconds) ?? LoadRefreshInterval());
 
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -733,6 +743,8 @@ internal static class Program
         }
     }
 
+    private static readonly object LogGate = new();
+
     // Journal minimal : une ligne par nouvelle erreur, dans %LOCALAPPDATA%\EcranLCD.
     internal static void WriteLog(string message)
     {
@@ -741,15 +753,42 @@ internal static class Program
             string dir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EcranLCD");
             Directory.CreateDirectory(dir);
-            string file = Path.Combine(dir, "ecranlcd.log");
-            if (File.Exists(file) && new FileInfo(file).Length > 512 * 1024)
-                File.Delete(file);
-            string timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
-            File.AppendAllText(file, timestamp + "  " + message + Environment.NewLine);
+            WriteLogToFile(Path.Combine(dir, "ecranlcd.log"), message);
         }
         catch
         {
             // le journal ne doit jamais perturber l'affichage
+        }
+    }
+
+    internal static void WriteLogToFile(string file, string message)
+    {
+        lock (LogGate)
+        {
+            try
+            {
+                if (File.Exists(file) && new FileInfo(file).Length > 512 * 1024)
+                    File.Delete(file);
+                string timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                File.AppendAllText(file, timestamp + "  " + message + Environment.NewLine);
+            }
+            catch
+            {
+                // le journal ne doit jamais perturber l'affichage
+            }
+        }
+    }
+
+    // Isole les libérations : une erreur ne doit pas empêcher les suivantes.
+    internal static void RunCleanup(Action action, string component)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception ex)
+        {
+            WriteLog(component + " (nettoyage) : " + ex.Message);
         }
     }
 
@@ -972,7 +1011,7 @@ internal static class Program
             using Bitmap panel = LoadPanelImage(path);
             DriveSnapshot[] drives = ReadDrives();
             var traffic = new TrafficSampler();
-            var system = new SystemSampler();
+            using var system = new SystemSampler();
             using var cores = new CpuCoreSampler();
             var random = new Random(7);
             for (int i = 0; i < 60; i++)
@@ -1018,15 +1057,21 @@ internal static class Program
                 + " | GPU " + ThermalInfo.GpuLoadPercent.ToString("0.0", CultureInfo.InvariantCulture) + " %");
 
             var computer = new Computer { IsCpuEnabled = true, IsGpuEnabled = true, IsStorageEnabled = true };
-            computer.Open();
-            foreach (IHardware hardware in computer.Hardware)
+            try
             {
-                hardware.Update();
-                report.Add(Measure("LHM " + hardware.HardwareType + " Update", 10, () => hardware.Update()));
-                foreach (IHardware sub in hardware.SubHardware)
-                    report.Add(Measure("  LHM sous-" + sub.HardwareType + " Update", 10, () => sub.Update()));
+                computer.Open();
+                foreach (IHardware hardware in computer.Hardware)
+                {
+                    hardware.Update();
+                    report.Add(Measure("LHM " + hardware.HardwareType + " Update", 10, () => hardware.Update()));
+                    foreach (IHardware sub in hardware.SubHardware)
+                        report.Add(Measure("  LHM sous-" + sub.HardwareType + " Update", 10, () => sub.Update()));
+                }
             }
-            computer.Close();
+            finally
+            {
+                Program.RunCleanup(computer.Close, "bench LHM");
+            }
         }
         catch (Exception ex)
         {
@@ -3223,13 +3268,24 @@ internal static class Program
         key.DeleteValue("AlarmThreshold", false); // remplacé par les trois seuils
     }
 
+    internal const double MinRefreshIntervalSeconds = 0.1;
+    internal const double MaxRefreshIntervalSeconds = 60.0;
+
+    internal static double NormalizeRefreshInterval(double seconds) =>
+        double.IsFinite(seconds)
+            ? Math.Clamp(seconds, MinRefreshIntervalSeconds, MaxRefreshIntervalSeconds)
+            : 0.5;
+
+    internal static int RefreshIntervalMilliseconds(double seconds) =>
+        (int)Math.Round(NormalizeRefreshInterval(seconds) * 1000);
+
     // Fréquence de rafraîchissement (en secondes), mémorisée dans le registre.
     internal static double LoadRefreshInterval()
     {
         using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
         if (key?.GetValue("RefreshInterval") is string value
             && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds))
-            return seconds;
+            return NormalizeRefreshInterval(seconds);
         return 0.5;
     }
 
@@ -3412,17 +3468,24 @@ internal static class Program
         key.SetValue("PerformanceMode", enabled ? 1 : 0, RegistryValueKind.DWord);
     }
 
+    internal const int MaxSleepMinutes = 7 * 24 * 60; // une semaine, sans débordement int
+
+    internal static int NormalizeSleepMinutes(int minutes) =>
+        Math.Clamp(minutes, 0, MaxSleepMinutes);
+
     // Délai de mise en veille en minutes (0 = désactivé, 1 h par défaut).
     internal static int LoadSleepMinutes()
     {
         using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
-        return key?.GetValue("MonitorSleepMinutes") is int minutes ? Math.Max(0, minutes) : 60;
+        return key?.GetValue("MonitorSleepMinutes") is int minutes
+            ? NormalizeSleepMinutes(minutes)
+            : 60;
     }
 
     internal static void SaveSleepMinutes(int minutes)
     {
         using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
-        key.SetValue("MonitorSleepMinutes", minutes, RegistryValueKind.DWord);
+        key.SetValue("MonitorSleepMinutes", NormalizeSleepMinutes(minutes), RegistryValueKind.DWord);
     }
 
     // Écran(s) concerné(s) par la mise en veille : boîtier, ordinateur ou les deux.
@@ -6887,7 +6950,7 @@ internal static class FpsSampler
                     // Publie l'enfant et démarre le lecteur dans le même verrou :
                     // StopCapture ne peut plus passer entre ces deux opérations.
                     _captureChild = child;
-                    child = null; // le champ _captureChild en assume la propriété
+                    child = null; // le champ _captureChild devient responsable du handle
                     var thread = new Thread(() => ReadPipe(pipe))
                     {
                         IsBackground = true,
@@ -7289,7 +7352,7 @@ internal sealed class Renderer : IDisposable
     {
         _source = source;
         _quality = quality;
-        _intervalMs = Math.Max(100, (int)Math.Round(intervalSeconds * 1000));
+        _intervalMs = Program.RefreshIntervalMilliseconds(intervalSeconds);
         _lcd = lcd;
         _status = status;
     }
@@ -7311,7 +7374,7 @@ internal sealed class Renderer : IDisposable
     public void RemakeBase() => _rebuildBase = true;
 
     public void SetInterval(double seconds) =>
-        Interlocked.Exchange(ref _intervalMs, Math.Max(100, (int)Math.Round(seconds * 1000)));
+        Interlocked.Exchange(ref _intervalMs, Program.RefreshIntervalMilliseconds(seconds));
 
     // Compose la première trame (appelé avant le démarrage du thread).
     public byte[] RenderFirst()
@@ -7536,28 +7599,28 @@ internal sealed class Renderer : IDisposable
     {
         if (Interlocked.Exchange(ref _cleaned, 1) != 0)
             return;
-        _graphics?.Dispose();
+        Program.RunCleanup(() => _graphics?.Dispose(), "rendu (graphics)");
         _graphics = null;
         lock (_frameGate)
         {
-            _frame?.Dispose();
+            Program.RunCleanup(() => _frame?.Dispose(), "rendu (frame)");
             _frame = null;
-            _previewFrame?.Dispose();
+            Program.RunCleanup(() => _previewFrame?.Dispose(), "rendu (aperçu)");
             _previewFrame = null;
-            _base?.Dispose();
+            Program.RunCleanup(() => _base?.Dispose(), "rendu (fond)");
             _base = null;
         }
         lock (_gate)
         {
-            _source?.Dispose();
+            Program.RunCleanup(() => _source?.Dispose(), "rendu (source)");
             _source = null;
-            _pendingSource?.Dispose();
+            Program.RunCleanup(() => _pendingSource?.Dispose(), "rendu (source en attente)");
             _pendingSource = null;
         }
-        _system.Dispose();
-        _cores.Dispose();
-        ThermalInfo.Dispose();
-        _stop.Dispose();
+        Program.RunCleanup(_system.Dispose, "rendu (système)");
+        Program.RunCleanup(_cores.Dispose, "rendu (cœurs)");
+        Program.RunCleanup(ThermalInfo.Dispose, "rendu (capteurs)");
+        Program.RunCleanup(_stop.Dispose, "rendu (signal d'arrêt)");
     }
 }
 
@@ -8146,27 +8209,21 @@ internal sealed class AdlI2CBus : IDisposable
         try
         {
             int result = Adl2MainControlCreate(bus._allocCallback, 1, out IntPtr context);
+            bus._context = context;
             if (result != AdlOk || context == IntPtr.Zero)
                 throw new ArgbException("Initialisation d'ADL impossible (code " + result + ").");
-            bus._context = context;
             bus.FindAdapter();
             return bus;
         }
-        catch (DllNotFoundException ex)
+        catch (Exception ex)
         {
-            throw new ArgbException("Bibliothèque ADL d'AMD introuvable (atiadlxx.dll).", ex);
-        }
-        catch (BadImageFormatException ex)
-        {
-            throw new ArgbException("Bibliothèque ADL d'AMD incompatible.", ex);
-        }
-        catch (EntryPointNotFoundException ex)
-        {
-            throw new ArgbException("Fonction ADL introuvable dans atiadlxx.dll.", ex);
-        }
-        catch
-        {
-            bus.Dispose();
+            Program.RunCleanup(bus.Dispose, "ARGB (GPU, initialisation)");
+            if (ex is DllNotFoundException)
+                throw new ArgbException("Bibliothèque ADL d'AMD introuvable (atiadlxx.dll).", ex);
+            if (ex is BadImageFormatException)
+                throw new ArgbException("Bibliothèque ADL d'AMD incompatible.", ex);
+            if (ex is EntryPointNotFoundException)
+                throw new ArgbException("Fonction ADL introuvable dans atiadlxx.dll.", ex);
             throw;
         }
     }
@@ -8921,18 +8978,12 @@ internal static class ArgbLighting
                 }
                 finally
                 {
-                    try
-                    {
-                        _gpu?.Dispose();
-                        _board?.Dispose();
-                        _meter.Dispose();
-                    }
-                    finally
-                    {
-                        Interlocked.Exchange(ref _finished, 1);
-                        if (_disposed && Interlocked.Exchange(ref _cancelDisposed, 1) == 0)
-                            _cancel.Dispose();
-                    }
+                    Program.RunCleanup(() => _gpu?.Dispose(), "voyant disque (GPU)");
+                    Program.RunCleanup(() => _board?.Dispose(), "voyant disque (carte mère)");
+                    Program.RunCleanup(_meter.Dispose, "voyant disque (compteurs)");
+                    Interlocked.Exchange(ref _finished, 1);
+                    if (_disposed && Interlocked.Exchange(ref _cancelDisposed, 1) == 0)
+                        Program.RunCleanup(_cancel.Dispose, "voyant disque (annulation)");
                 }
             }
         }
@@ -8997,7 +9048,7 @@ internal sealed class LcdController : IDisposable
     public LcdController(string? portName, double intervalSeconds, byte[] image, byte[] black, bool enabled)
     {
         _portName = portName;
-        _intervalMs = Math.Max(100, (int)Math.Round(intervalSeconds * 1000));
+        _intervalMs = Program.RefreshIntervalMilliseconds(intervalSeconds);
         _image = image;
         _black = black;
         _enabled = enabled;
@@ -9016,7 +9067,7 @@ internal sealed class LcdController : IDisposable
     // Change la période d'envoi (en secondes), sans redémarrer l'application.
     public void SetInterval(double intervalSeconds)
     {
-        int ms = Math.Max(100, (int)Math.Round(intervalSeconds * 1000));
+        int ms = Program.RefreshIntervalMilliseconds(intervalSeconds);
         Interlocked.Exchange(ref _intervalMs, ms);
     }
 
@@ -10702,11 +10753,17 @@ internal sealed class TrayContext : ApplicationContext
 
         parent.DropDownItems.Add(new ToolStripSeparator());
         parent.DropDownItems.Add(new ToolStripMenuItem("Enregistrer les réglages actuels",
-            null, (_, _) => SaveCurrentProfile()) { Enabled = canEdit });
+            null, (_, _) => SaveCurrentProfile())
+        {
+            Enabled = canEdit
+        });
         parent.DropDownItems.Add(new ToolStripMenuItem("Nouveau profil…",
             null, (_, _) => CreateProfile()));
         parent.DropDownItems.Add(new ToolStripMenuItem("Supprimer le profil actuel…",
-            null, (_, _) => DeleteCurrentProfile()) { Enabled = canEdit });
+            null, (_, _) => DeleteCurrentProfile())
+        {
+            Enabled = canEdit
+        });
         parent.DropDownItems.Add(new ToolStripSeparator());
         parent.DropDownItems.Add(new ToolStripMenuItem("Réinitialiser les paramètres par défaut…",
             null, (_, _) => ResetAllSettings()));
@@ -12064,6 +12121,28 @@ internal sealed class GlobalKeyHook : IDisposable
     private const int WmSysKeyDown = 0x0104;
     private const int WmSysKeyUp = 0x0105;
 
+    private static readonly object HookGate = new();
+    private static readonly HashSet<Delegate> ActiveCallbacks = new();
+
+    internal static int ActiveCallbackCount
+    {
+        get { lock (HookGate) return ActiveCallbacks.Count; }
+    }
+
+    internal static void TrackCallback(Delegate callback)
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        lock (HookGate)
+            ActiveCallbacks.Add(callback);
+    }
+
+    internal static void UntrackCallback(Delegate callback)
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        lock (HookGate)
+            ActiveCallbacks.Remove(callback);
+    }
+
     private delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
 
     private readonly uint _virtualKey;
@@ -12084,17 +12163,28 @@ internal sealed class GlobalKeyHook : IDisposable
         if (_hook != IntPtr.Zero)
             return true;
         _down = false;
-        _hook = SetWindowsHookEx(WhKeyboardLl, _callback, GetModuleHandle(null), 0);
-        return _hook != IntPtr.Zero;
+        IntPtr hook = SetWindowsHookEx(WhKeyboardLl, _callback, GetModuleHandle(null), 0);
+        if (hook == IntPtr.Zero)
+            return false;
+        _hook = hook;
+        TrackCallback(_callback);
+        return true;
     }
 
     public void Uninstall()
     {
         if (_hook == IntPtr.Zero)
             return;
-        UnhookWindowsHookEx(_hook);
+        if (!UnhookWindowsHookEx(_hook))
+        {
+            // Garder le callback enraciné tant que Windows conserve le hook.
+            Program.WriteLog("Capture F7 : désinstallation du crochet échouée (code "
+                + Marshal.GetLastWin32Error().ToString(CultureInfo.InvariantCulture) + ").");
+            return;
+        }
         _hook = IntPtr.Zero;
         _down = false;
+        UntrackCallback(_callback);
     }
 
     private IntPtr OnKey(int nCode, IntPtr wParam, IntPtr lParam)
@@ -12177,10 +12267,10 @@ internal sealed class CaptureFrameForm : Form
     // Prend le premier plan malgré le verrouillage de Windows (F7 vient d'un crochet).
     private static void ForceForeground(IntPtr window)
     {
-        IntPtr foreground = GetForegroundWindow();
+        IntPtr foreground = NativeMethods.GetForegroundWindow();
         uint foregroundThread = foreground == IntPtr.Zero
             ? 0
-            : GetWindowThreadProcessId(foreground, out _);
+            : NativeMethods.GetWindowThreadProcessId(foreground, out _);
         uint currentThread = GetCurrentThreadId();
         bool attached = foregroundThread != 0 && foregroundThread != currentThread
             && AttachThreadInput(currentThread, foregroundThread, true);
@@ -12196,12 +12286,6 @@ internal sealed class CaptureFrameForm : Form
                 AttachThreadInput(currentThread, foregroundThread, false);
         }
     }
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetForegroundWindow();
-
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
 
     [DllImport("user32.dll")]
     private static extern bool AttachThreadInput(uint attach, uint attachTo, bool value);
@@ -12454,7 +12538,7 @@ internal sealed class SlideshowForm : Form
         ForeColor = Color.FromArgb(220, 220, 228);
         ClientSize = new Size(480, 268);
 
-        Controls.Add(Section("Dossier d'images", 12));
+        Controls.Add(Ui.SectionLabel("Dossier d'images", 12));
         _folderText = new TextBox
         {
             Location = new Point(16, 32),
@@ -12489,7 +12573,7 @@ internal sealed class SlideshowForm : Form
         };
         Controls.Add(_count);
 
-        Controls.Add(Section("Durée d'affichage", 94));
+        Controls.Add(Ui.SectionLabel("Durée d'affichage", 94));
         _seconds = new NumericUpDown
         {
             Location = new Point(16, 114),
@@ -12586,15 +12670,6 @@ internal sealed class SlideshowForm : Form
 
     private void UpdateValidate() => _validate.Enabled = !_enabled.Checked || _imageCount > 0;
 
-    private static Label Section(string text, int y) => new()
-    {
-        Text = text,
-        Location = new Point(16, y),
-        AutoSize = true,
-        ForeColor = Color.FromArgb(251, 191, 36),
-        Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-    };
-
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
@@ -12634,7 +12709,7 @@ internal sealed class ArgbForm : Form
         ForeColor = Color.FromArgb(220, 220, 228);
         ClientSize = new Size(420, 504);
 
-        Controls.Add(Section("Mode", 12));
+        Controls.Add(Ui.SectionLabel("Mode", 12));
         var modeRow = new FlowLayoutPanel
         {
             Location = new Point(16, 32),
@@ -12651,7 +12726,7 @@ internal sealed class ArgbForm : Form
         modeRow.Controls.AddRange(new Control[] { _on, _off, _auto });
         Controls.Add(modeRow);
 
-        Controls.Add(Section("Couleur", 70));
+        Controls.Add(Ui.SectionLabel("Couleur", 70));
         var colorRow = new FlowLayoutPanel
         {
             Location = new Point(16, 90),
@@ -12739,7 +12814,7 @@ internal sealed class ArgbForm : Form
         };
         Controls.Add(_diskZone);
 
-        Controls.Add(Section("Zones", 210));
+        Controls.Add(Ui.SectionLabel("Zones", 210));
         _zonePanel = new FlowLayoutPanel
         {
             Location = new Point(16, 230),
@@ -12847,15 +12922,6 @@ internal sealed class ArgbForm : Form
     {
         public override string ToString() => Text;
     }
-
-    private static Label Section(string text, int y) => new()
-    {
-        Text = text,
-        Location = new Point(16, y),
-        AutoSize = true,
-        ForeColor = Color.FromArgb(251, 191, 36),
-        Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-    };
 
     private static RadioButton ModeRadio(string text) => new()
     {

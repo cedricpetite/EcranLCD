@@ -14,5 +14,23 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: Compiler et tester
-        run: dotnet test Tests/EcranLCD.Tests.csproj --nologo
+      - name: Compiler et tester en Release
+        run: >-
+          dotnet test Tests/EcranLCD.Tests.csproj
+          -c Release
+          -p:AnalysisLevel=latest-recommended
+          -p:DebugType=portable
+          --collect:"XPlat Code Coverage"
+          --nologo
+
+      - name: Vérifier que la couverture est non vide
+        shell: pwsh
+        run: |
+          $report = Get-ChildItem -Recurse -Filter coverage.cobertura.xml | Select-Object -First 1
+          if ($null -eq $report) { throw "Rapport de couverture absent." }
+          [xml]$xml = Get-Content -LiteralPath $report.FullName -Raw
+          if ([double]$xml.coverage.'line-rate' -le 0) { throw "Couverture vide." }
+          "Taux de lignes : $($xml.coverage.'line-rate')"
+
+      - name: Vérifier le format
+        run: dotnet format EcranLCD.csproj --verify-no-changes --no-restore --verbosity minimal

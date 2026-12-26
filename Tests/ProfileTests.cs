@@ -61,7 +61,6 @@ public class ProfileTests
         finally
         {
             Registry.CurrentUser.DeleteSubKeyTree(root, false);
-            Registry.CurrentUser.DeleteSubKeyTree(@"Software\EcranLCD-Tests", false);
         }
     }
 
@@ -121,7 +120,6 @@ public class ProfileTests
         finally
         {
             Registry.CurrentUser.DeleteSubKeyTree(root, false);
-            Registry.CurrentUser.DeleteSubKeyTree(@"Software\EcranLCD-Tests", false);
         }
     }
 
@@ -240,7 +238,6 @@ public class ProfileTests
         finally
         {
             Registry.CurrentUser.DeleteSubKeyTree(root, false);
-            Registry.CurrentUser.DeleteSubKeyTree(@"Software\EcranLCD-Tests", false);
         }
     }
 
@@ -292,7 +289,6 @@ public class ProfileTests
         finally
         {
             Registry.CurrentUser.DeleteSubKeyTree(root, false);
-            Registry.CurrentUser.DeleteSubKeyTree(@"Software\EcranLCD-Tests", false);
         }
     }
 

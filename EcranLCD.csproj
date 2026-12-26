@@ -9,7 +9,9 @@
     <AssemblyName>EcranLCD</AssemblyName>
     <RootNamespace>EcranLCD</RootNamespace>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <DebugType>none</DebugType>
+    <Version>1.6.4</Version>
+    <DebugType Condition="'$(Configuration)' == 'Debug'">portable</DebugType>
+    <DebugType Condition="'$(Configuration)' != 'Debug'">none</DebugType>
   </PropertyGroup>
 
   <ItemGroup>
