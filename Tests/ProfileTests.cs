@@ -89,6 +89,8 @@ public class ProfileTests
                 key.SetValue("ArgbMode", "Off", RegistryValueKind.String);
                 key.SetValue("ArgbColor", 0xFF8040, RegistryValueKind.DWord);
                 key.SetValue("ArgbZones", "board:3=008080", RegistryValueKind.String);
+                key.SetValue("PanelWidthPercent", 75, RegistryValueKind.DWord);
+                key.SetValue("PanelTransparency", 35, RegistryValueKind.DWord);
                 key.SetValue("ProfileName", "Jeu", RegistryValueKind.String);
             }
 
@@ -103,6 +105,8 @@ public class ProfileTests
                 Assert.Equal("Off", snapshot.GetValue("ArgbMode"));
                 Assert.Equal(0xFF8040, snapshot.GetValue("ArgbColor"));
                 Assert.Equal("board:3=008080", snapshot.GetValue("ArgbZones"));
+                Assert.Equal(75, snapshot.GetValue("PanelWidthPercent"));
+                Assert.Equal(35, snapshot.GetValue("PanelTransparency"));
                 Assert.Null(snapshot.GetValue("ProfileName"));
             }
 
@@ -123,10 +127,146 @@ public class ProfileTests
                 Assert.Equal("1.5", active.GetValue("RefreshInterval"));
                 Assert.Equal(0, active.GetValue("Enabled"));
                 Assert.Null(active.GetValue("Extra"));
+                Assert.Equal(75, active.GetValue("PanelWidthPercent"));
+                Assert.Equal(35, active.GetValue("PanelTransparency"));
                 Assert.Equal("Bureau", active.GetValue("ProfileName"));
             }
 
             Assert.False(Program.LoadProfileIntoActive("Inconnu", root));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, false);
+        }
+    }
+
+    [Fact]
+    public void SnapshotEtChargement_CopientLesSousClesDeReglagesEtPreserventLesStats()
+    {
+        string root = NewRoot();
+        try
+        {
+            using (RegistryKey active = Registry.CurrentUser.CreateSubKey(root))
+            {
+                active.SetValue("ProfileName", "Jeu", RegistryValueKind.String);
+                using (RegistryKey taskbar = active.CreateSubKey("TaskbarMonitor"))
+                {
+                    taskbar.SetValue("Visible", 1, RegistryValueKind.DWord);
+                    taskbar.SetValue("FontFamily", "Arial", RegistryValueKind.String);
+                    taskbar.SetValue("DisplayLayout", "Compact|Gpu", RegistryValueKind.String);
+                    taskbar.SetValue("DailyTraffic", "2026-12-27 1111", RegistryValueKind.String);
+                }
+                using (RegistryKey animation = active.CreateSubKey("StartupAnimation"))
+                {
+                    animation.SetValue("Enabled", 0, RegistryValueKind.DWord);
+                    animation.SetValue("Style", "DarkNode", RegistryValueKind.String);
+                }
+                using (RegistryKey stats = active.CreateSubKey("Stats"))
+                    stats.SetValue("DailyTraffic", "2026-12-27 2048", RegistryValueKind.String);
+            }
+
+            Program.SnapshotActiveToProfile("Jeu", root);
+
+            using (RegistryKey snapshot = Registry.CurrentUser.OpenSubKey(root + @"\Profiles\Jeu")!)
+            {
+                using RegistryKey taskbar = snapshot.OpenSubKey("TaskbarMonitor")!;
+                Assert.Equal(1, taskbar.GetValue("Visible"));
+                Assert.Equal("Arial", taskbar.GetValue("FontFamily"));
+                Assert.Equal("Compact|Gpu", taskbar.GetValue("DisplayLayout"));
+                Assert.Null(taskbar.GetValue("DailyTraffic"));
+                using RegistryKey animation = snapshot.OpenSubKey("StartupAnimation")!;
+                Assert.Equal(0, animation.GetValue("Enabled"));
+                Assert.Equal("DarkNode", animation.GetValue("Style"));
+                Assert.Null(snapshot.OpenSubKey("Stats"));
+            }
+
+            using (RegistryKey active = Registry.CurrentUser.CreateSubKey(root))
+            {
+                using (RegistryKey taskbar = active.CreateSubKey("TaskbarMonitor"))
+                {
+                    taskbar.SetValue("Visible", 0, RegistryValueKind.DWord);
+                    taskbar.SetValue("Extra", "à supprimer", RegistryValueKind.String);
+                    taskbar.SetValue("DailyTraffic", "2026-12-27 3333", RegistryValueKind.String);
+                }
+                using (RegistryKey animation = active.CreateSubKey("StartupAnimation"))
+                    animation.SetValue("Style", "LiquidSkull", RegistryValueKind.String);
+                using (RegistryKey stats = active.CreateSubKey("Stats"))
+                    stats.SetValue("DailyTraffic", "2026-12-27 9999", RegistryValueKind.String);
+            }
+
+            Assert.True(Program.LoadProfileIntoActive("Jeu", root));
+            using (RegistryKey active = Registry.CurrentUser.OpenSubKey(root)!)
+            {
+                using RegistryKey taskbar = active.OpenSubKey("TaskbarMonitor")!;
+                Assert.Equal(1, taskbar.GetValue("Visible"));
+                Assert.Equal("Arial", taskbar.GetValue("FontFamily"));
+                Assert.Null(taskbar.GetValue("Extra"));
+                Assert.Null(taskbar.GetValue("DailyTraffic"));
+                using RegistryKey animation = active.OpenSubKey("StartupAnimation")!;
+                Assert.Equal(0, animation.GetValue("Enabled"));
+                Assert.Equal("DarkNode", animation.GetValue("Style"));
+                using RegistryKey stats = active.OpenSubKey("Stats")!;
+                Assert.Equal("2026-12-27 9999", stats.GetValue("DailyTraffic"));
+            }
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, false);
+        }
+    }
+
+    [Fact]
+    public void DemarrageWindows_ResteGlobalEtNEstPasCopieDansLesProfils()
+    {
+        string root = NewRoot();
+        try
+        {
+            using (RegistryKey active = Registry.CurrentUser.CreateSubKey(root))
+            {
+                active.SetValue("ProfileName", "Jeu", RegistryValueKind.String);
+                active.SetValue("Theme", "Néon");
+                active.SetValue("StartupEnabled", 1, RegistryValueKind.DWord);
+            }
+
+            Program.SnapshotActiveToProfile("Jeu", root);
+            using (RegistryKey stored = Registry.CurrentUser.OpenSubKey(root + @"\Profiles\Jeu")!)
+            {
+                Assert.Equal("Néon", stored.GetValue("Theme"));
+                Assert.Null(stored.GetValue("StartupEnabled"));
+            }
+
+            // Une ancienne copie du réglage dans le profil est ignorée, et le
+            // réglage global actif reste intact lors du chargement.
+            using (RegistryKey stored = Registry.CurrentUser.OpenSubKey(
+                root + @"\Profiles\Jeu", writable: true)!)
+            {
+                stored.SetValue("StartupEnabled", 0, RegistryValueKind.DWord);
+            }
+            using (RegistryKey active = Registry.CurrentUser.CreateSubKey(root))
+                active.SetValue("StartupEnabled", 1, RegistryValueKind.DWord);
+
+            Assert.True(Program.LoadProfileIntoActive("Jeu", root));
+            using (RegistryKey active = Registry.CurrentUser.OpenSubKey(root)!)
+                Assert.Equal(1, active.GetValue("StartupEnabled"));
+
+            // La réinitialisation du profil « Par défaut » ne touche pas non plus
+            // au réglage global.
+            Program.ResetSettingsToDefaults(root);
+            using (RegistryKey active = Registry.CurrentUser.OpenSubKey(root)!)
+                Assert.Equal(1, active.GetValue("StartupEnabled"));
+
+            // Un nouvel enregistrement du profil retire l'ancienne copie.
+            using (RegistryKey active = Registry.CurrentUser.CreateSubKey(root))
+            {
+                active.SetValue("ProfileName", "Jeu", RegistryValueKind.String);
+                active.SetValue("StartupEnabled", 0, RegistryValueKind.DWord);
+            }
+            Assert.True(Program.LoadProfileIntoActive("Jeu", root, activate: true));
+            Program.SnapshotActiveToProfile("Jeu", root);
+            using (RegistryKey stored = Registry.CurrentUser.OpenSubKey(root + @"\Profiles\Jeu")!)
+                Assert.Null(stored.GetValue("StartupEnabled"));
+            using (RegistryKey active = Registry.CurrentUser.OpenSubKey(root)!)
+                Assert.Equal(0, active.GetValue("StartupEnabled"));
         }
         finally
         {
@@ -267,6 +407,16 @@ public class ProfileTests
                 key.SetValue("ArgbOff", 1);
                 key.SetValue("ArgbZones", "board:7=FF80C0");
                 key.SetValue("DiskActivityLight", 1);
+                key.SetValue("PanelWidthPercent", 60, RegistryValueKind.DWord);
+                key.SetValue("PanelTransparency", 65, RegistryValueKind.DWord);
+                key.SetValue("StartupEnabled", 0, RegistryValueKind.DWord);
+                key.SetValue("CoolingPumpSpeed", 65, RegistryValueKind.DWord);
+                using (RegistryKey taskbar = key.CreateSubKey("TaskbarMonitor"))
+                    taskbar.SetValue("Visible", 1, RegistryValueKind.DWord);
+                using (RegistryKey animation = key.CreateSubKey("StartupAnimation"))
+                    animation.SetValue("Enabled", 0, RegistryValueKind.DWord);
+                using (RegistryKey stats = key.CreateSubKey("Stats"))
+                    stats.SetValue("DailyTraffic", "2026-12-27 2048", RegistryValueKind.String);
             }
             Program.SnapshotActiveToProfile("Jeu", root);
             Program.SnapshotActiveToProfile("Bureau", root);
@@ -283,6 +433,14 @@ public class ProfileTests
                 Assert.Null(active.GetValue("ArgbOff"));
                 Assert.Null(active.GetValue("ArgbZones"));
                 Assert.Null(active.GetValue("DiskActivityLight"));
+                Assert.Null(active.GetValue("PanelWidthPercent"));
+                Assert.Null(active.GetValue("PanelTransparency"));
+                Assert.Equal(0, active.GetValue("StartupEnabled"));
+                Assert.Null(active.GetValue("CoolingPumpSpeed"));
+                Assert.Null(active.OpenSubKey("TaskbarMonitor"));
+                Assert.Null(active.OpenSubKey("StartupAnimation"));
+                using RegistryKey stats = active.OpenSubKey("Stats")!;
+                Assert.Equal("2026-12-27 2048", stats.GetValue("DailyTraffic"));
             }
 
             // Les profils restent intacts, contenu compris.

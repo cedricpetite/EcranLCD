@@ -13,18 +13,21 @@ internal interface ICoolingFan
     void SetAutomatic();
 }
 
-internal sealed class CoolingControl(string label, int minimum, double temperatureLimit)
+internal sealed class CoolingControl(string label, int minimum, double temperatureLimit, string? key = null)
 {
     internal readonly record struct Reading(ICoolingFan? Control, float? Duty, float? Rpm, double Temperature);
 
+    internal string Key => key ?? label;
+
     internal readonly record struct Status(float? Duty, float? Rpm, int Minimum, int Maximum,
-        int? ManualSpeed, bool Confirmed, string? UnavailableReason);
+        int? ManualSpeed, bool Confirmed, string? UnavailableReason, bool Sampled);
 
     private const long FeedbackTimeoutMs = 5_000;
     private readonly object _gate = new();
-    private Status _status = new(null, null, minimum, 100, null, false, "Détection du canal en cours.");
+    private Status _status = new(null, null, minimum, 100, null, false, "Détection du canal en cours.", false);
     private (int? Speed, bool Pending) _request;
     private string? _warning;
+    private bool _sampled;
 
     // Seul le thread de relevé des capteurs lit ou modifie ce contrôleur.
     private ICoolingFan? _owner;
@@ -98,9 +101,11 @@ internal sealed class CoolingControl(string label, int minimum, double temperatu
                 Warn("Retour en automatique : la vitesse demandée n’a pas été confirmée.");
         }
 
+        if (reading is not null)
+            _sampled = true;
         var status = new Status(reading?.Duty, reading?.Rpm, lower, upper,
             _owner is null ? null : _target, _confirmed,
-            _restorePending ? "Retour en automatique non confirmé." : reason);
+            _restorePending ? "Retour en automatique non confirmé." : reason, _sampled);
         lock (_gate)
             _status = status;
     }
@@ -185,9 +190,9 @@ internal sealed class CoolingControl(string label, int minimum, double temperatu
 internal static class CoolingHardware
 {
     internal const string RadeonName = "AMD Radeon RX 9060 XT";
-    internal static readonly CoolingControl General = new("Ventilateur général", 30, 85);
-    internal static readonly CoolingControl Pump = new("Pompe", 40, 85);
-    internal static readonly CoolingControl Radeon = new("Radeon RX 9060 XT", 30, 80);
+    internal static readonly CoolingControl General = new("Ventilateur général", 30, 85, "General");
+    internal static readonly CoolingControl Pump = new("Pompe", 40, 85, "Pump");
+    internal static readonly CoolingControl Radeon = new("Radeon RX 9060 XT", 30, 80, "Radeon");
     private static readonly ConditionalWeakTable<IControl, BoardFan> BoardControls = new();
     private static AdlxFanControl? _radeonControl;
     private static long _nextAdlxAttempt;

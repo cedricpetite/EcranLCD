@@ -361,6 +361,35 @@ public class TaskbarMonitorTests
     }
 
     [Fact]
+    public void LeTraficAncienEstMigreVersLesStatistiquesCommunes()
+    {
+        string root = @"Software\EcranLCD-Tests\" + Guid.NewGuid().ToString("N");
+        string legacyPath = root + @"\TaskbarMonitor";
+        string statsPath = root + @"\Stats";
+        try
+        {
+            using (RegistryKey legacy = Registry.CurrentUser.CreateSubKey(legacyPath))
+            {
+                legacy.SetValue("Visible", 1, RegistryValueKind.DWord);
+                legacy.SetValue("DailyTraffic", "2026-12-27 4096", RegistryValueKind.String);
+            }
+
+            TaskbarMonitorSettings.MigrateLegacyTraffic(legacyPath, statsPath);
+
+            using (RegistryKey legacy = Registry.CurrentUser.OpenSubKey(legacyPath)!)
+                Assert.Null(legacy.GetValue("DailyTraffic"));
+            using (RegistryKey stats = Registry.CurrentUser.OpenSubKey(statsPath)!)
+                Assert.Equal("2026-12-27 4096", stats.GetValue("DailyTraffic"));
+            Assert.Equal(4096, TaskbarMonitorSettings.LoadTraffic(statsPath).Bytes);
+            Assert.True(TaskbarMonitorSettings.LoadVisible(legacyPath));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, false);
+        }
+    }
+
+    [Fact]
     public void LeTotalDuJourEstReprisEtChangeDeJourSansCumulerLaVeille()
     {
         var day = new DateOnly(2026, 12, 26);

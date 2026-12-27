@@ -1,7 +1,44 @@
+using Microsoft.Win32;
+
 namespace EcranLCD.Tests;
 
 public class CoolingControlTests
 {
+    [Fact]
+    public void LaConsigneManuelleEstPersisteeParCanal()
+    {
+        string root = @"Software\EcranLCD-Tests\" + Guid.NewGuid().ToString("N");
+        try
+        {
+            Assert.Null(Program.LoadCoolingSpeed("Pump", root));
+            Program.SaveCoolingSpeed("Pump", 55, root);
+            Assert.Equal(55, Program.LoadCoolingSpeed("Pump", root));
+            Assert.Null(Program.LoadCoolingSpeed("General", root));
+
+            Program.SaveCoolingSpeed("Pump", null, root);
+            Assert.Null(Program.LoadCoolingSpeed("Pump", root));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, false);
+        }
+    }
+
+    [Fact]
+    public void LeCanalNEstDisponiblePourUneConsigneQuApresUnReleve()
+    {
+        var channel = new CoolingControl("Pompe", 40, 85);
+        var fan = new FakeFan();
+
+        Assert.False(channel.Current.Sampled);
+        channel.Update(null, fanControlRunning: false, now: 1000);
+        Assert.False(channel.Current.Sampled);
+
+        channel.Update(new CoolingControl.Reading(fan, 45, 2200, 50),
+            fanControlRunning: false, now: 2000);
+        Assert.True(channel.Current.Sampled);
+    }
+
     [Fact]
     public void LaPompeDemarreEnAutomatiqueEtSaConsigneRespecteLeMinimum()
     {

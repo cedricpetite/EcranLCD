@@ -160,7 +160,10 @@ internal static class Ui
     internal static SolidBrush ScaleBrush => Brush(ref _scale, t => Color.FromArgb(150, t.Header));
     internal static SolidBrush Empty => Brush(ref _empty, t => Color.FromArgb(110, t.Header));
     internal static SolidBrush Track => Brush(ref _track, t => Color.FromArgb(40, t.Header));
-    internal static SolidBrush Panel => Brush(ref _panel, t => Color.FromArgb(t.PanelAlpha, t.PanelColor));
+    internal static SolidBrush Panel => Brush(ref _panel, PanelColor);
+
+    private static Color PanelColor(Theme theme) =>
+        Color.FromArgb(Program.ApplyPanelTransparency(theme.PanelAlpha), theme.PanelColor);
 
     // Pinceau dont la couleur est changée avant chaque usage (dégradés dynamiques).
     internal static SolidBrush Mutable => Brush(ref _mutable, t => t.Header);
@@ -269,7 +272,7 @@ internal static class Ui
         _scale = new SolidBrush(Color.FromArgb(150, t.Header));
         _empty = new SolidBrush(Color.FromArgb(110, t.Header));
         _track = new SolidBrush(Color.FromArgb(40, t.Header));
-        _panel = new SolidBrush(Color.FromArgb(t.PanelAlpha, t.PanelColor));
+        _panel = new SolidBrush(PanelColor(t));
         _mutable = new SolidBrush(t.Header);
         _mutableAlt = new SolidBrush(t.Header);
         _border = new Pen(Color.FromArgb(t.BorderAlpha, t.Border), t.BorderWidth);
@@ -413,12 +416,14 @@ internal static class Program
         if (install)
         {
             InstallStartup(imagePath);
+            SaveStartupEnabled(true);
             return 0;
         }
 
         if (uninstall)
         {
             UninstallStartup();
+            SaveStartupEnabled(false);
             return 0;
         }
 
@@ -661,6 +666,7 @@ internal static class Program
         if (!firstInstance)
             return 0;
 
+        TaskbarMonitorSettings.MigrateLegacyTraffic();
         bool defaultProfile = IsDefaultProfile(LoadProfileName());
         if (defaultProfile)
             ResetSettingsToDefaults();
@@ -692,6 +698,8 @@ internal static class Program
         VisiblePanels = LoadVisiblePanels();
         AutoHeightPanels = LoadAutoHeightPanels();
         CpuCoresColumns = LoadCpuCoresColumns();
+        PanelWidthPercent = LoadPanelWidthPercent();
+        PanelTransparency = LoadPanelTransparency();
         PanelOrder = LoadPanelOrder();
         PerformanceMode = LoadPerformanceMode();
         Theme.Current = Theme.Find(LoadThemeName());
@@ -880,8 +888,16 @@ internal static class Program
                 0, 0, panel.Width, panel.Height, GraphicsUnit.Pixel);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            if (IsVisible(PanelKind.Disks))
-                DrawDiskPanel(g, drives, DiskTop(g, drives.Length));
+            GraphicsContainer? widthContainer = BeginPanelWidthTransform(g);
+            try
+            {
+                if (IsVisible(PanelKind.Disks))
+                    DrawDiskPanel(g, drives, DiskTop(g, drives.Length));
+            }
+            finally
+            {
+                EndPanelWidthTransform(g, widthContainer);
+            }
             return frame;
         }
         finally
@@ -919,40 +935,48 @@ internal static class Program
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
             // Le panneau des disques est déjà dessiné : on ajoute les tableaux visibles.
-            if (IsVisible(PanelKind.Performance))
-                DrawPerformancePanel(g, PanelTopOf(g, driveCount, PanelKind.Performance));
-            if (IsVisible(PanelKind.Clock))
-                DrawClockPanel(g, DateTime.Now, PanelTopOf(g, driveCount, PanelKind.Clock), driveCount);
-            if (IsVisible(PanelKind.Network))
-                DrawTrafficPanel(g, traffic, TrafficTop(g, driveCount), driveCount);
-            if (IsVisible(PanelKind.Fps))
-                DrawFpsPanel(g, FpsTop(g, driveCount), driveCount);
-            if (IsVisible(PanelKind.System))
-                DrawSystemPanel(g, system, SystemTop(g, driveCount), driveCount);
-            if (IsVisible(PanelKind.Temperature))
-                DrawTemperaturePanel(g, TemperatureTop(g, driveCount));
-            if (IsVisible(PanelKind.Sleep))
-                DrawSleepPanel(g, sleep, PanelTopOf(g, driveCount, PanelKind.Sleep));
-            if (IsVisible(PanelKind.Hardware))
-                DrawHardwarePanel(g, PanelTopOf(g, driveCount, PanelKind.Hardware));
-            if (IsVisible(PanelKind.Processes))
-                DrawProcessPanel(g, PanelTopOf(g, driveCount, PanelKind.Processes));
-            if (IsVisible(PanelKind.CpuCores))
-                DrawCpuCoresPanel(g, cores, PanelTopOf(g, driveCount, PanelKind.CpuCores));
-            if (IsVisible(PanelKind.Fans))
-                DrawFansPanel(g, PanelTopOf(g, driveCount, PanelKind.Fans));
-            if (IsVisible(PanelKind.Power))
-                DrawPowerPanel(g, PanelTopOf(g, driveCount, PanelKind.Power));
-            if (IsVisible(PanelKind.GpuAdvanced))
-                DrawGpuAdvancedPanel(g, PanelTopOf(g, driveCount, PanelKind.GpuAdvanced));
-            if (IsVisible(PanelKind.Storage))
-                DrawStoragePanel(g, PanelTopOf(g, driveCount, PanelKind.Storage));
-            if (IsVisible(PanelKind.Memory))
-                DrawMemoryPanel(g, PanelTopOf(g, driveCount, PanelKind.Memory));
-            if (IsVisible(PanelKind.NetworkAdvanced))
-                DrawNetworkAdvancedPanel(g, PanelTopOf(g, driveCount, PanelKind.NetworkAdvanced));
-            if (IsVisible(PanelKind.Audio))
-                DrawAudioPanel(g, PanelTopOf(g, driveCount, PanelKind.Audio));
+            GraphicsContainer? widthContainer = BeginPanelWidthTransform(g);
+            try
+            {
+                if (IsVisible(PanelKind.Performance))
+                    DrawPerformancePanel(g, PanelTopOf(g, driveCount, PanelKind.Performance));
+                if (IsVisible(PanelKind.Clock))
+                    DrawClockPanel(g, DateTime.Now, PanelTopOf(g, driveCount, PanelKind.Clock), driveCount);
+                if (IsVisible(PanelKind.Network))
+                    DrawTrafficPanel(g, traffic, TrafficTop(g, driveCount), driveCount);
+                if (IsVisible(PanelKind.Fps))
+                    DrawFpsPanel(g, FpsTop(g, driveCount), driveCount);
+                if (IsVisible(PanelKind.System))
+                    DrawSystemPanel(g, system, SystemTop(g, driveCount), driveCount);
+                if (IsVisible(PanelKind.Temperature))
+                    DrawTemperaturePanel(g, TemperatureTop(g, driveCount));
+                if (IsVisible(PanelKind.Sleep))
+                    DrawSleepPanel(g, sleep, PanelTopOf(g, driveCount, PanelKind.Sleep));
+                if (IsVisible(PanelKind.Hardware))
+                    DrawHardwarePanel(g, PanelTopOf(g, driveCount, PanelKind.Hardware));
+                if (IsVisible(PanelKind.Processes))
+                    DrawProcessPanel(g, PanelTopOf(g, driveCount, PanelKind.Processes));
+                if (IsVisible(PanelKind.CpuCores))
+                    DrawCpuCoresPanel(g, cores, PanelTopOf(g, driveCount, PanelKind.CpuCores));
+                if (IsVisible(PanelKind.Fans))
+                    DrawFansPanel(g, PanelTopOf(g, driveCount, PanelKind.Fans));
+                if (IsVisible(PanelKind.Power))
+                    DrawPowerPanel(g, PanelTopOf(g, driveCount, PanelKind.Power));
+                if (IsVisible(PanelKind.GpuAdvanced))
+                    DrawGpuAdvancedPanel(g, PanelTopOf(g, driveCount, PanelKind.GpuAdvanced));
+                if (IsVisible(PanelKind.Storage))
+                    DrawStoragePanel(g, PanelTopOf(g, driveCount, PanelKind.Storage));
+                if (IsVisible(PanelKind.Memory))
+                    DrawMemoryPanel(g, PanelTopOf(g, driveCount, PanelKind.Memory));
+                if (IsVisible(PanelKind.NetworkAdvanced))
+                    DrawNetworkAdvancedPanel(g, PanelTopOf(g, driveCount, PanelKind.NetworkAdvanced));
+                if (IsVisible(PanelKind.Audio))
+                    DrawAudioPanel(g, PanelTopOf(g, driveCount, PanelKind.Audio));
+            }
+            finally
+            {
+                EndPanelWidthTransform(g, widthContainer);
+            }
 
             // Alarme de surchauffe : toujours visible, même si le tableau est masqué.
             if (ThermalInfo.Overheat is { } overheat)
@@ -1218,6 +1242,36 @@ internal static class Program
     {
         get => _cpuCoresColumns;
         set => _cpuCoresColumns = Math.Clamp(value, MinCpuCoresColumns, MaxCpuCoresColumns);
+    }
+
+    // Largeur horizontale des tableaux et de leur contenu, centrée sur l'écran.
+    // 100 % conserve la disposition d'origine, sans toucher à l'image de fond.
+    internal const int MinPanelWidthPercent = 50;
+    internal const int MaxPanelWidthPercent = 100;
+    private static int _panelWidthPercent = MaxPanelWidthPercent;
+
+    internal static int PanelWidthPercent
+    {
+        get => _panelWidthPercent;
+        set => _panelWidthPercent = Math.Clamp(value, MinPanelWidthPercent, MaxPanelWidthPercent);
+    }
+
+    // Transparence appliquée aux seuls fonds des tableaux. 0 % conserve l'alpha
+    // du thème ; 100 % les rend totalement transparents, sans toucher à l'image.
+    internal const int MinPanelTransparency = 0;
+    internal const int MaxPanelTransparency = 100;
+    private static int _panelTransparency;
+
+    internal static int PanelTransparency
+    {
+        get => _panelTransparency;
+        set => _panelTransparency = Math.Clamp(value, MinPanelTransparency, MaxPanelTransparency);
+    }
+
+    internal static int ApplyPanelTransparency(int alpha)
+    {
+        double opacity = (MaxPanelTransparency - PanelTransparency) / (double)MaxPanelTransparency;
+        return (int)Math.Round(Math.Clamp(alpha, 0, 255) * opacity);
     }
 
     // Publie une disposition complète sous LayoutGate. Les réglages associés,
@@ -2855,6 +2909,27 @@ internal static class Program
         return path;
     }
 
+    // Met à l'échelle les tableaux autour du centre horizontal. Le conteneur
+    // préserve la transformation et le clip du fond déjà dessiné.
+    internal static GraphicsContainer? BeginPanelWidthTransform(Graphics g)
+    {
+        if (PanelWidthPercent == MaxPanelWidthPercent)
+            return null;
+
+        GraphicsContainer container = g.BeginContainer();
+        float center = PanelWidth / 2f;
+        g.TranslateTransform(center, 0);
+        g.ScaleTransform(PanelWidthPercent / (float)MaxPanelWidthPercent, 1);
+        g.TranslateTransform(-center, 0);
+        return container;
+    }
+
+    internal static void EndPanelWidthTransform(Graphics g, GraphicsContainer? container)
+    {
+        if (container is not null)
+            g.EndContainer(container);
+    }
+
     // Fond translucide + liseré du thème courant.
     private static void DrawPanelBackground(Graphics g, RectangleF panel)
     {
@@ -3216,6 +3291,29 @@ internal static class Program
     {
         using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath, writable: true);
         key?.DeleteValue("ArgbZones", false);
+        key?.DeleteValue("ArgbPalette", false);
+    }
+
+    // Palette de référence de la dernière image choisie (couleurs dominantes).
+    // Sans ArgbPalette (version précédente), reprend les couleurs propres aux zones.
+    internal static IReadOnlyList<int> LoadArgbPalette()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        IReadOnlyList<int> palette = ArgbImagePalette.ParsePalette(key?.GetValue("ArgbPalette") as string);
+        if (palette.Count > 0)
+            return palette;
+        var colors = ArgbLighting.ParseZoneColors(key?.GetValue("ArgbZones") as string);
+        return colors.Values.Distinct().Take(8).ToList();
+    }
+
+    internal static void SaveArgbPalette(IReadOnlyList<int> palette)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        string text = ArgbImagePalette.FormatPalette(palette);
+        if (text.Length > 0)
+            key.SetValue("ArgbPalette", text, RegistryValueKind.String);
+        else
+            key.DeleteValue("ArgbPalette", false);
     }
 
     // Voyant d'activité disque sur la zone ARGB choisie (Top Side du GPU par défaut).
@@ -3244,6 +3342,32 @@ internal static class Program
         key.SetValue("DiskLightZone", ArgbLighting.NormalizeDiskLightZone(zoneId),
             RegistryValueKind.String);
     }
+
+    // Couleurs du voyant disque : lecture, écriture et lecture/écriture simultanées.
+    internal static int LoadDiskLightColor(DiskLightColorSlot slot)
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        int fallback = slot switch
+        {
+            DiskLightColorSlot.Read => ArgbLighting.DefaultDiskReadPacked,
+            DiskLightColorSlot.Write => ArgbLighting.DefaultDiskWritePacked,
+            _ => ArgbLighting.DefaultDiskBothPacked,
+        };
+        return key?.GetValue(DiskLightColorValueName(slot)) is int value ? value & 0xFFFFFF : fallback;
+    }
+
+    internal static void SaveDiskLightColor(DiskLightColorSlot slot, int packed)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue(DiskLightColorValueName(slot), packed & 0xFFFFFF, RegistryValueKind.DWord);
+    }
+
+    private static string DiskLightColorValueName(DiskLightColorSlot slot) => slot switch
+    {
+        DiskLightColorSlot.Read => "DiskLightReadColor",
+        DiskLightColorSlot.Write => "DiskLightWriteColor",
+        _ => "DiskLightBothColor",
+    };
 
     // Alarme de surchauffe : activée ou non, et seuil de déclenchement (60-100 °C).
     internal static bool LoadAlarmEnabled()
@@ -3331,6 +3455,46 @@ internal static class Program
         using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
         key.SetValue("PanelAlignment", alignment == PanelAlignment.Bottom ? "Bottom" : "Top",
             RegistryValueKind.String);
+    }
+
+    internal static int ParsePanelWidthPercent(string? value)
+    {
+        return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int width)
+            ? Math.Clamp(width, MinPanelWidthPercent, MaxPanelWidthPercent)
+            : MaxPanelWidthPercent;
+    }
+
+    internal static int LoadPanelWidthPercent()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return ParsePanelWidthPercent(key?.GetValue("PanelWidthPercent")?.ToString());
+    }
+
+    internal static void SavePanelWidthPercent(int widthPercent)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("PanelWidthPercent",
+            Math.Clamp(widthPercent, MinPanelWidthPercent, MaxPanelWidthPercent), RegistryValueKind.DWord);
+    }
+
+    internal static int ParsePanelTransparency(string? value)
+    {
+        return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int transparency)
+            ? Math.Clamp(transparency, MinPanelTransparency, MaxPanelTransparency)
+            : MinPanelTransparency;
+    }
+
+    internal static int LoadPanelTransparency()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsKeyPath);
+        return ParsePanelTransparency(key?.GetValue("PanelTransparency")?.ToString());
+    }
+
+    internal static void SavePanelTransparency(int transparency)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
+        key.SetValue("PanelTransparency",
+            Math.Clamp(transparency, MinPanelTransparency, MaxPanelTransparency), RegistryValueKind.DWord);
     }
 
     // Tableaux affichés, mémorisés dans le registre (liste de noms séparés par des virgules).
@@ -3585,6 +3749,49 @@ internal static class Program
 
     private static readonly string[] ArgbModes = { "On", "Off", "Auto" };
 
+    // Démarrage avec Windows : réglage de profil, synchronisé avec la clé Run.
+    internal static bool? LoadStartupEnabled(string? root = null)
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(ResolveSettingsPath(root));
+        return key?.GetValue("StartupEnabled") is int value ? value != 0 : null;
+    }
+
+    internal static void SaveStartupEnabled(bool enabled, string? root = null)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(ResolveSettingsPath(root));
+        key.SetValue("StartupEnabled", enabled ? 1 : 0, RegistryValueKind.DWord);
+    }
+
+    internal static void ApplyStartupSetting(bool enabled)
+    {
+        if (IsStartupInstalled() == enabled)
+            return;
+        if (enabled)
+            InstallStartup(null);
+        else
+            UninstallStartup();
+    }
+
+    // Consigne manuelle du refroidissement par canal (absente = automatique).
+    internal static int? LoadCoolingSpeed(string channel, string? root = null)
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(ResolveSettingsPath(root));
+        return key?.GetValue("Cooling" + channel + "Speed") is int percent
+            && percent is >= 1 and <= 100
+            ? percent
+            : null;
+    }
+
+    internal static void SaveCoolingSpeed(string channel, int? percent, string? root = null)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(ResolveSettingsPath(root));
+        string name = "Cooling" + channel + "Speed";
+        if (percent is int value)
+            key.SetValue(name, Math.Clamp(value, 1, 100), RegistryValueKind.DWord);
+        else
+            key.DeleteValue(name, throwOnMissingValue: false);
+    }
+
     // Plage de l'extinction automatique de l'éclairage : 21 h → 7 h.
     internal static bool IsWithinArgbAutoWindow()
     {
@@ -3723,22 +3930,24 @@ internal static class Program
             .ToArray();
     }
 
-    // Copie toutes les valeurs actives dans le profil (ProfileName exclu). Les
-    // valeurs sont lues sans expansion et la destination est restaurée sur erreur.
+    // Copie toutes les valeurs et sous-clés de réglage actifs dans le profil
+    // (ProfileName, Profiles et Stats exclus). Les valeurs sont lues sans expansion
+    // et la destination est restaurée sur erreur.
     internal static void SnapshotActiveToProfile(string name, string? root = null)
     {
         if (IsDefaultProfile(name))
             return;
         string path = ResolveSettingsPath(root);
         using RegistryKey active = Registry.CurrentUser.CreateSubKey(path);
-        var values = ReadProfileValues(active, includeProfileName: false);
+        ProfileSnapshot snapshot = ReadProfileSnapshot(active, root: true);
         bool existed = ProfileExists(name, root);
 
         try
         {
             using RegistryKey profile = Registry.CurrentUser.CreateSubKey(
                 path + "\\" + ProfilesKeyName + "\\" + name);
-            ReplaceActiveProfileValues(profile, values, preserveProfileName: false);
+            ReplaceProfileSnapshot(profile, snapshot, preserveProfileName: false,
+                preserveSharedSubKeys: false);
         }
         catch (Exception error)
         {
@@ -3778,22 +3987,148 @@ internal static class Program
         if (profile is null)
             return false;
 
-        var values = ReadProfileValues(profile, includeProfileName: false);
+        ProfileSnapshot snapshot = ReadProfileSnapshot(profile, root: true);
         if (activate)
-            values["ProfileName"] = (name, RegistryValueKind.String);
+            snapshot.Values["ProfileName"] = (name, RegistryValueKind.String);
 
         using RegistryKey active = Registry.CurrentUser.CreateSubKey(path);
-        ReplaceActiveProfileValues(active, values);
+        ReplaceProfileSnapshot(active, snapshot, preserveProfileName: true,
+            preserveSharedSubKeys: true, preserveStartup: true);
         return true;
     }
 
+    // Les réglages imbriqués (bandeau système, animation) suivent le profil ;
+    // Profiles et Stats restent communs à toutes les sessions.
+    private sealed class ProfileSnapshot
+    {
+        internal Dictionary<string, (object Value, RegistryValueKind Kind)> Values { get; } =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        internal Dictionary<string, ProfileSnapshot> SubKeys { get; } =
+            new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static bool IsSharedSubKey(string name) =>
+        name.Equals(ProfilesKeyName, StringComparison.OrdinalIgnoreCase)
+        || name.Equals("Stats", StringComparison.OrdinalIgnoreCase);
+
+    private static ProfileSnapshot ReadProfileSnapshot(RegistryKey key, bool root,
+        bool skipLegacyTraffic = false)
+    {
+        var snapshot = new ProfileSnapshot();
+        foreach (string name in key.GetValueNames())
+        {
+            if (name.Equals("ProfileName", StringComparison.OrdinalIgnoreCase)
+                || (root && name.Equals("StartupEnabled", StringComparison.OrdinalIgnoreCase))
+                || (skipLegacyTraffic && name.Equals("DailyTraffic", StringComparison.OrdinalIgnoreCase)))
+                continue;
+            object value = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames)
+                ?? throw new IOException("Impossible de lire la valeur de profil « " + name + " ».");
+            snapshot.Values.Add(name, (value, key.GetValueKind(name)));
+        }
+
+        foreach (string name in key.GetSubKeyNames())
+        {
+            if (root && IsSharedSubKey(name))
+                continue;
+            using RegistryKey? child = key.OpenSubKey(name);
+            if (child is not null)
+            {
+                bool skipTraffic = root
+                    && name.Equals("TaskbarMonitor", StringComparison.OrdinalIgnoreCase);
+                snapshot.SubKeys.Add(name, ReadProfileSnapshot(child, root: false, skipTraffic));
+            }
+        }
+        return snapshot;
+    }
+
+    private static void ReplaceProfileSnapshot(RegistryKey key, ProfileSnapshot snapshot,
+        bool preserveProfileName, bool preserveSharedSubKeys, bool preserveStartup = false)
+    {
+        ReplaceActiveProfileValues(key, snapshot.Values, preserveProfileName, preserveStartup);
+        ReplaceProfileSubKeys(key, snapshot.SubKeys, preserveSharedSubKeys);
+    }
+
+    private static void ReplaceProfileSubKeys(RegistryKey key,
+        IReadOnlyDictionary<string, ProfileSnapshot> desired, bool preserveSharedSubKeys)
+    {
+        var previous = new Dictionary<string, ProfileSnapshot>(StringComparer.OrdinalIgnoreCase);
+        foreach (string name in key.GetSubKeyNames())
+        {
+            if (preserveSharedSubKeys && IsSharedSubKey(name))
+                continue;
+            using RegistryKey? child = key.OpenSubKey(name);
+            if (child is not null)
+                previous.Add(name, ReadProfileSnapshot(child, root: false));
+        }
+
+        try
+        {
+            foreach (string name in previous.Keys)
+            {
+                if (!desired.ContainsKey(name))
+                    key.DeleteSubKeyTree(name, throwOnMissingSubKey: false);
+            }
+            foreach ((string name, ProfileSnapshot child) in desired)
+            {
+                if (previous.ContainsKey(name))
+                    key.DeleteSubKeyTree(name, throwOnMissingSubKey: false);
+                WriteProfileSnapshot(key, name, child);
+            }
+        }
+        catch (Exception error)
+        {
+            var errors = new List<Exception> { error };
+            foreach (string name in key.GetSubKeyNames().ToArray())
+            {
+                if (preserveSharedSubKeys && IsSharedSubKey(name))
+                    continue;
+                if (!previous.ContainsKey(name) && !desired.ContainsKey(name))
+                    continue;
+                try
+                {
+                    key.DeleteSubKeyTree(name, throwOnMissingSubKey: false);
+                }
+                catch (Exception restoreError)
+                {
+                    errors.Add(restoreError);
+                }
+            }
+            foreach ((string name, ProfileSnapshot child) in previous)
+            {
+                try
+                {
+                    WriteProfileSnapshot(key, name, child);
+                }
+                catch (Exception restoreError)
+                {
+                    errors.Add(restoreError);
+                }
+            }
+            if (errors.Count > 1)
+                throw new AggregateException("La restauration des sous-clés du profil a échoué.", errors);
+            throw;
+        }
+    }
+
+    private static void WriteProfileSnapshot(RegistryKey parent, string name, ProfileSnapshot snapshot)
+    {
+        using RegistryKey child = parent.CreateSubKey(name);
+        foreach ((string valueName, (object value, RegistryValueKind kind)) in snapshot.Values)
+            child.SetValue(valueName, value, kind);
+        foreach ((string subName, ProfileSnapshot sub) in snapshot.SubKeys)
+            WriteProfileSnapshot(child, subName, sub);
+    }
+
     private static Dictionary<string, (object Value, RegistryValueKind Kind)> ReadProfileValues(
-        RegistryKey key, bool includeProfileName)
+        RegistryKey key, bool includeProfileName, bool preserveStartup = false)
     {
         var values = new Dictionary<string, (object, RegistryValueKind)>(StringComparer.OrdinalIgnoreCase);
         foreach (string name in key.GetValueNames())
         {
             if (!includeProfileName && name.Equals("ProfileName", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (preserveStartup && name.Equals("StartupEnabled", StringComparison.OrdinalIgnoreCase))
                 continue;
             object value = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames)
                 ?? throw new IOException("Impossible de lire la valeur de profil « " + name + " ».");
@@ -3804,10 +4139,10 @@ internal static class Program
 
     internal static void ReplaceActiveProfileValues(RegistryKey active,
         Dictionary<string, (object Value, RegistryValueKind Kind)> values,
-        bool preserveProfileName = true)
+        bool preserveProfileName = true, bool preserveStartup = false)
     {
         var previous = ReadProfileValues(active,
-            includeProfileName: !preserveProfileName || values.ContainsKey("ProfileName"));
+            includeProfileName: !preserveProfileName || values.ContainsKey("ProfileName"), preserveStartup);
         var written = new List<string>();
         try
         {
@@ -3871,7 +4206,10 @@ internal static class Program
         };
         if (activate)
             defaults["ProfileName"] = (DefaultProfileName, RegistryValueKind.String);
-        ReplaceActiveProfileValues(active, defaults);
+        // Le lancement avec Windows est une option globale, hors profils.
+        ReplaceActiveProfileValues(active, defaults, preserveStartup: true);
+        ReplaceProfileSubKeys(active, new Dictionary<string, ProfileSnapshot>(StringComparer.OrdinalIgnoreCase),
+            preserveSharedSubKeys: true);
     }
 
     // Enregistre le profil personnalisé actif à la sortie.
@@ -7813,7 +8151,8 @@ internal sealed class Renderer : IDisposable
     // avec l'ordre, les tableaux et l'alignement en cours d'édition, sans toucher à
     // celle envoyée à l'écran LCD.
     public Bitmap? PreviewLayout(Program.PanelKind visible, Program.PanelKind[] order,
-        Program.PanelAlignment alignment, Program.PanelKind autoHeight, int cpuCoresColumns)
+        Program.PanelAlignment alignment, Program.PanelKind autoHeight, int cpuCoresColumns,
+        int panelWidthPercent, int panelTransparency)
     {
         Bitmap? source;
         lock (_gate)
@@ -7834,6 +8173,8 @@ internal sealed class Renderer : IDisposable
                     Program.PanelAlignment savedAlignment = Program.Alignment;
                     Program.PanelKind savedAutoHeight = Program.AutoHeightPanels;
                     int savedCpuCoresColumns = Program.CpuCoresColumns;
+                    int savedPanelWidthPercent = Program.PanelWidthPercent;
+                    int savedPanelTransparency = Program.PanelTransparency;
                     try
                     {
                         Program.VisiblePanels = visible;
@@ -7841,6 +8182,8 @@ internal sealed class Renderer : IDisposable
                         Program.Alignment = alignment;
                         Program.AutoHeightPanels = autoHeight;
                         Program.CpuCoresColumns = cpuCoresColumns;
+                        Program.PanelWidthPercent = panelWidthPercent;
+                        Program.PanelTransparency = panelTransparency;
 
                         // Le fond est recomposé : les disques suivent aussi la disposition éditée.
                         using Bitmap baseFrame = Program.ComposeBase(source, _drives);
@@ -7858,6 +8201,8 @@ internal sealed class Renderer : IDisposable
                         Program.Alignment = savedAlignment;
                         Program.AutoHeightPanels = savedAutoHeight;
                         Program.CpuCoresColumns = savedCpuCoresColumns;
+                        Program.PanelWidthPercent = savedPanelWidthPercent;
+                        Program.PanelTransparency = savedPanelTransparency;
                     }
                 }
             }
@@ -8767,6 +9112,13 @@ internal sealed class AsrockGpuController : IDisposable
     }
 }
 
+internal enum DiskLightColorSlot
+{
+    Read,
+    Write,
+    Both,
+}
+
 // Coupe, rétablit ou colore l'éclairage ARGB de la carte mère et du GPU.
 internal static class ArgbLighting
 {
@@ -8787,6 +9139,9 @@ internal static class ArgbLighting
 
     // Zone du voyant d'activité disque (canal Top Side du GPU par défaut).
     internal const string DiskLightZoneId = "gpu:6";
+    internal const int DefaultDiskReadPacked = 0xFFFF00;
+    internal const int DefaultDiskWritePacked = 0xFF0000;
+    internal const int DefaultDiskBothPacked = 0x8000FF;
 
     // Zone retenue pour le voyant disque : identifiant connu, sinon Top Side du GPU.
     internal static string NormalizeDiskLightZone(string? id) =>
@@ -9216,16 +9571,19 @@ internal static class ArgbLighting
         }
     }
 
-    // Couleur du voyant : teinte choisie au repos, jaune en lecture, rouge en
-    // écriture et violet lorsque les deux activités sont présentes.
-    internal static RgbColor DiskLightColor(bool reading, bool writing, int idlePacked)
+    // Couleur du voyant : teinte choisie au repos et couleurs configurables en
+    // lecture, en écriture et lorsque les deux activités sont présentes.
+    internal static RgbColor DiskLightColor(bool reading, bool writing, int idlePacked,
+        int readPacked = DefaultDiskReadPacked,
+        int writePacked = DefaultDiskWritePacked,
+        int bothPacked = DefaultDiskBothPacked)
     {
         if (reading && writing)
-            return new RgbColor(128, 0, 255);
+            return FromPacked(bothPacked);
         if (reading)
-            return new RgbColor(255, 255, 0);
+            return FromPacked(readPacked);
         if (writing)
-            return new RgbColor(255, 0, 0);
+            return FromPacked(writePacked);
         return FromPacked(idlePacked);
     }
 
@@ -9272,11 +9630,17 @@ internal static class ArgbLighting
         {
             try
             {
+                int readPacked;
+                int writePacked;
+                int bothPacked;
                 lock (Sync)
                 {
                     int packed = DiskLightIdlePacked(_zone.Id)
                         ?? throw new ArgbException("Choisissez d'abord une couleur ARGB pour le voyant disque.");
                     _idleColor = FromPacked(packed);
+                    readPacked = Program.LoadDiskLightColor(DiskLightColorSlot.Read);
+                    writePacked = Program.LoadDiskLightColor(DiskLightColorSlot.Write);
+                    bothPacked = Program.LoadDiskLightColor(DiskLightColorSlot.Both);
                     if (_zone.IsBoard)
                     {
                         _board = PolychromeUsbController.Open();
@@ -9297,7 +9661,8 @@ internal static class ArgbLighting
                     _meter.TryReadPercent();
                     bool reading = _meter.ReadNow > 0;
                     bool writing = _meter.WriteNow > 0;
-                    RgbColor sampled = DiskLightColor(reading, writing, ToPacked(_idleColor));
+                    RgbColor sampled = DiskLightColor(reading, writing, ToPacked(_idleColor),
+                        readPacked, writePacked, bothPacked);
                     long now = Environment.TickCount64;
                     if (reading || writing)
                     {
@@ -9956,6 +10321,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly object _diskLightGate = new();
     private ArgbLighting.DiskLight? _diskLight;
     private bool _argbBusy;
+    private readonly Dictionary<CoolingControl, int> _pendingCoolingSpeeds = new();
     private DateTime _argbRetryAfter;
     private System.Windows.Forms.Timer? _argbTimer;
     private readonly System.Windows.Forms.Timer _hoverTimer;
@@ -10030,6 +10396,24 @@ internal sealed class TrayContext : ApplicationContext
         _slideshowEnabled = Program.LoadSlideshowEnabled();
         _slideshowIndex = Program.LoadSlideshowIndex();
         _captureHotkeyEnabled = Program.LoadCaptureHotkeyEnabled();
+        bool startupEnabled = Program.IsStartupInstalled();
+        try
+        {
+            if (Program.LoadStartupEnabled() is bool desiredStartup)
+            {
+                Program.ApplyStartupSetting(desiredStartup);
+                startupEnabled = Program.IsStartupInstalled();
+            }
+            else
+            {
+                Program.SaveStartupEnabled(startupEnabled);
+            }
+        }
+        catch (Exception ex)
+        {
+            startupEnabled = Program.IsStartupInstalled();
+            Program.WriteLog("démarrage Windows : " + ex.Message);
+        }
         _hotkeyHook = new GlobalKeyHook(VkF7);
         _hotkeyHook.Pressed += () => Post(HandleCaptureHotkey);
         _marshal = new Control();
@@ -10095,7 +10479,7 @@ internal sealed class TrayContext : ApplicationContext
         _startupItem = new ToolStripMenuItem("Lancer au démarrage de Windows")
         {
             CheckOnClick = true,
-            Checked = Program.IsStartupInstalled(),
+            Checked = startupEnabled,
         };
         _startupItem.Click += (_, _) => ToggleStartup(_startupItem.Checked);
         menu.Items.Add(_startupItem);
@@ -10176,7 +10560,7 @@ internal sealed class TrayContext : ApplicationContext
 
         AddSleepSubMenu(menu);
         AddAlarmSubMenu(menu);
-        ToolStripMenuItem cooling = AddCoolingSubMenu(menu);
+        AddCoolingSubMenu(menu);
         var taskbarMonitorItem = new ToolStripMenuItem("TrafficMonitor");
         var taskbarMonitorEnabledItem = new ToolStripMenuItem("Activer")
         {
@@ -10215,8 +10599,7 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(_captureItem);
 
         _profileSettingsItems = menu.Items.OfType<ToolStripMenuItem>()
-            .Where(item => item != _startupItem && item != profiles && item != cooling && item != taskbarMonitorItem
-                && item != animation)
+            .Where(item => item != profiles && item != _startupItem)
             .ToArray();
         bool defaultProfile = Program.IsDefaultProfile(Program.LoadProfileName());
         SetProfileEditing(!defaultProfile);
@@ -10244,6 +10627,7 @@ internal sealed class TrayContext : ApplicationContext
         _cpuTray = new TemperatureTrayIcon(ThermalInfo.CpuPackageSensor + " - " + ThermalInfo.TrayCpuName,
             TemperatureTrayIcon.CpuColor, menu);
         SetTaskbarMonitorVisible(taskbarMonitorEnabledItem.Checked);
+        LoadPendingCoolingSpeeds();
 
         // Au survol : affiche le récapitulatif après une courte attente.
         _tray.MouseMove += (_, _) =>
@@ -10331,19 +10715,64 @@ internal sealed class TrayContext : ApplicationContext
     {
         try
         {
-            if (enabled)
-                Program.InstallStartup(null);
-            else
-                Program.UninstallStartup();
+            Program.ApplyStartupSetting(enabled);
+            Program.SaveStartupEnabled(enabled);
 
             ShowBalloon(enabled ? "Démarrage avec Windows activé." : "Démarrage avec Windows désactivé.",
                 ToolTipIcon.Info);
         }
         catch (Exception ex)
         {
-            _startupItem.Checked = !enabled;
+            _startupItem.Checked = Program.IsStartupInstalled();
+            Program.WriteLog("démarrage Windows : " + ex.Message);
             MessageBox.Show("Impossible de modifier le démarrage automatique :\n" + ex.Message, "EcranLCD",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void LoadPendingCoolingSpeeds()
+    {
+        try
+        {
+            foreach (CoolingControl channel in CoolingHardware.Channels)
+            {
+                if (Program.LoadCoolingSpeed(channel.Key) is int speed)
+                    _pendingCoolingSpeeds[channel] = speed;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Program.WriteLog("Refroidissement : lecture du profil : " + ex.Message);
+        }
+    }
+
+    // Les consignes enregistrées sont demandées dès que le canal est détecté et
+    // disponible (température valide, pas de FanControl, pilote prêt).
+    private void ApplyPendingCoolingSpeeds()
+    {
+        foreach (CoolingControl channel in _pendingCoolingSpeeds.Keys.ToArray())
+        {
+            CoolingControl.Status status = channel.Current;
+            if (!status.Sampled || status.UnavailableReason is not null)
+                continue;
+
+            int speed = _pendingCoolingSpeeds[channel];
+            _pendingCoolingSpeeds.Remove(channel);
+            if (status.ManualSpeed is null)
+                channel.Request(speed);
+        }
+    }
+
+    private void SaveCoolingSpeed(CoolingControl channel, int? percent)
+    {
+        _pendingCoolingSpeeds.Remove(channel);
+        try
+        {
+            Program.SaveCoolingSpeed(channel.Key, percent);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Program.WriteLog("Refroidissement : enregistrement du profil : " + ex.Message);
         }
     }
 
@@ -10448,6 +10877,39 @@ internal sealed class TrayContext : ApplicationContext
             return;
         }
         Program.SaveDiskLightZone(zoneId);
+        if (_diskActivityEnabled)
+        {
+            StopDiskLight(true);
+            StartDiskLight();
+        }
+        NotifyArgbState();
+    }
+
+    // Choix des couleurs du voyant disque (lecture, écriture, les deux).
+    internal void ChooseDiskLightColor(DiskLightColorSlot slot)
+    {
+        if (_argbBusy)
+        {
+            NotifyArgbState();
+            return;
+        }
+        int current = Program.LoadDiskLightColor(slot);
+        using var dialog = new ColorDialog
+        {
+            FullOpen = true,
+            AnyColor = true,
+            Color = Color.FromArgb((current >> 16) & 0xFF, (current >> 8) & 0xFF, current & 0xFF),
+        };
+        if (dialog.ShowDialog() != DialogResult.OK)
+            return;
+        if (_argbBusy)
+        {
+            NotifyArgbState();
+            return;
+        }
+
+        int packed = (dialog.Color.R << 16) | (dialog.Color.G << 8) | dialog.Color.B;
+        Program.SaveDiskLightColor(slot, packed);
         if (_diskActivityEnabled)
         {
             StopDiskLight(true);
@@ -10573,7 +11035,17 @@ internal sealed class TrayContext : ApplicationContext
             });
     }
 
-    internal void ApplyArgbImagePalette(string path)
+    internal void ApplyArgbImagePalette(string path) =>
+        ApplyArgbPalette("Recherche des couleurs dominantes…",
+            () => ArgbImagePalette.Read(path), avoidCurrentZones: false);
+
+    // Réattribue les couleurs de la dernière image aux zones.
+    internal void ShuffleArgbImagePalette() =>
+        ApplyArgbPalette("Mélange des couleurs ARGB…",
+            Program.LoadArgbPalette, avoidCurrentZones: true);
+
+    private void ApplyArgbPalette(string pending, Func<IReadOnlyList<int>> readPalette,
+        bool avoidCurrentZones)
     {
         if (_argbBusy)
             return;
@@ -10583,20 +11055,31 @@ internal sealed class TrayContext : ApplicationContext
         if (applyNow)
             StopDiskLight(false);
 
+        IReadOnlyList<int>? palette = null;
         Dictionary<string, int>? applied = null;
-        RunArgbOperation("Recherche des couleurs dominantes…",
+        int zoneCount = 0;
+        RunArgbOperation(pending,
             () =>
             {
-                var palette = ArgbImagePalette.AssignToZones(ArgbImagePalette.Read(path), Random.Shared);
-                applied = applyNow ? ArgbLighting.ApplyImagePalette(palette) : palette;
+                palette = readPalette();
+                if (palette.Count == 0)
+                    throw new InvalidDataException("Aucune palette d’image enregistrée : choisissez d’abord une image.");
+                if (avoidCurrentZones && palette.Distinct().Count() <= 1)
+                    throw new InvalidDataException("Il faut au moins deux couleurs distinctes pour mélanger la palette.");
+                Dictionary<string, int> zones = avoidCurrentZones
+                    ? ArgbImagePalette.ShuffleZones(palette, Program.LoadArgbZoneColors(), Random.Shared)
+                    : ArgbImagePalette.AssignToZones(palette, Random.Shared);
+                zoneCount = zones.Count;
+                applied = applyNow ? ArgbLighting.ApplyImagePalette(zones) : zones;
                 if (!applyNow)
-                    return "Palette enregistrée : elle sera appliquée au rallumage.";
-                return applied.Count == palette.Count
-                    ? $"Palette appliquée sur les {applied.Count} zones."
-                    : $"Palette appliquée sur {applied.Count} zones sur {palette.Count}. Détails dans le journal.";
+                    return "Répartition enregistrée : elle sera appliquée au rallumage.";
+                return applied.Count == zoneCount
+                    ? $"Répartition appliquée sur les {applied.Count} zones."
+                    : $"Répartition appliquée sur {applied.Count} zones sur {zoneCount}. Détails dans le journal.";
             },
             () =>
             {
+                Program.SaveArgbPalette(palette!);
                 var colors = new Dictionary<string, int>(Program.LoadArgbZoneColors(),
                     StringComparer.OrdinalIgnoreCase);
                 foreach ((string zoneId, int color) in applied!)
@@ -11019,6 +11502,8 @@ internal sealed class TrayContext : ApplicationContext
         int columns = form.CpuCoresColumns;
         Program.PanelAlignment alignment = form.Alignment;
         double interval = form.Interval;
+        int panelWidthPercent = form.PanelWidthPercent;
+        int panelTransparency = form.PanelTransparency;
 
         // La normalisation et les écritures registre restent hors du verrou de rendu.
         Program.SavePanelOrder(editedOrder);
@@ -11026,6 +11511,8 @@ internal sealed class TrayContext : ApplicationContext
         Program.PublishLayout(order, visible, autoHeight, columns, alignment, () =>
         {
             _intervalSeconds = interval;
+            Program.PanelWidthPercent = panelWidthPercent;
+            Program.PanelTransparency = panelTransparency;
             ApplyIntervals();
             _renderer.RemakeBase();
         });
@@ -11035,6 +11522,8 @@ internal sealed class TrayContext : ApplicationContext
         Program.SaveAutoHeightPanels(Program.AutoHeightPanels);
         Program.SaveCpuCoresColumns(Program.CpuCoresColumns);
         Program.SavePanelAlignment(Program.Alignment);
+        Program.SavePanelWidthPercent(Program.PanelWidthPercent);
+        Program.SavePanelTransparency(Program.PanelTransparency);
         Program.SaveRefreshInterval(_intervalSeconds);
     }
 
@@ -11643,10 +12132,15 @@ internal sealed class TrayContext : ApplicationContext
     private void CheckIdle()
     {
         long now = Environment.TickCount64;
+        ApplyPendingCoolingSpeeds();
         foreach (CoolingControl channel in CoolingHardware.Channels.OrderBy(channel => channel.Label, MenuOrder))
         {
             if (channel.TakeWarning() is string warning)
+            {
+                if (channel.Current.ManualSpeed is null)
+                    SaveCoolingSpeed(channel, null);
                 ShowBalloon(warning, ToolTipIcon.Warning);
+            }
         }
         ThermalInfo.HealthSnapshot health = ThermalInfo.GetHealth(now);
         CheckOverheat(health, now);
@@ -11800,7 +12294,11 @@ internal sealed class TrayContext : ApplicationContext
         foreach (CoolingControl channel in CoolingHardware.Channels)
         {
             var item = new ToolStripMenuItem(channel.Label);
-            var automatic = new ToolStripMenuItem("Automatique", null, (_, _) => channel.Request(null));
+            var automatic = new ToolStripMenuItem("Automatique", null, (_, _) =>
+            {
+                SaveCoolingSpeed(channel, null);
+                channel.Request(null);
+            });
             var manual = new ToolStripMenuItem("Vitesse manuelle…", null, (_, _) => ChooseCoolingSpeed(channel));
             var message = new ToolStripMenuItem { Enabled = false };
             item.DropDownItems.AddRange(new ToolStripItem[] { automatic, manual, message });
@@ -11844,7 +12342,10 @@ internal sealed class TrayContext : ApplicationContext
 
         using var form = new CoolingSpeedForm(channel.Label, status);
         if (ShowDialogOnce(form) == DialogResult.OK)
+        {
+            SaveCoolingSpeed(channel, form.Speed);
             channel.Request(form.Speed);
+        }
     }
 
     private ThermalInfo.OverheatInfo? _lastOverheat;
@@ -12115,8 +12616,8 @@ internal sealed class TrayContext : ApplicationContext
     }
 }
 
-// Fenêtre de disposition : liste à cocher et aperçu, alignement et fréquence de
-// rafraîchissement réunis au même endroit, avec refus des dispositions qui débordent.
+// Fenêtre de disposition : liste à cocher et aperçu, alignement, fréquence,
+// largeur et transparence réunis, avec refus des dispositions qui débordent.
 internal sealed class LayoutForm : Form
 {
     private static readonly double[] IntervalValues = { 0.25, 0.5, 1.0 };
@@ -12129,9 +12630,11 @@ internal sealed class LayoutForm : Form
     private Program.PanelAlignment _alignment;
     private double _interval;
     private int _cpuCoresColumns;
+    private int _panelWidthPercent;
+    private int _panelTransparency;
 
     public LayoutForm(Func<Program.PanelKind, Program.PanelKind[], Program.PanelAlignment,
-        Program.PanelKind, int, Bitmap?> preview,
+        Program.PanelKind, int, int, int, Bitmap?> preview,
         double interval)
     {
         Text = "Disposition des tableaux";
@@ -12147,6 +12650,8 @@ internal sealed class LayoutForm : Form
         _alignment = Program.Alignment;
         _interval = interval;
         _cpuCoresColumns = Program.CpuCoresColumns;
+        _panelWidthPercent = Program.PanelWidthPercent;
+        _panelTransparency = Program.PanelTransparency;
 
         _editor = new LayoutEditor { Dock = DockStyle.Fill };
         _editor.Changed += (_, _) => UpdateValidate();
@@ -12169,7 +12674,7 @@ internal sealed class LayoutForm : Form
         };
         var livePreview = new LivePreview(
             () => preview(_editor.VisiblePanels, _editor.Order, _alignment, _editor.AutoHeightPanels,
-                _cpuCoresColumns))
+                _cpuCoresColumns, _panelWidthPercent, _panelTransparency))
         { Dock = DockStyle.Fill };
         livePreview.SetUpdateInterval((int)Math.Round(_interval * 1000));
         previewHost.Controls.Add(livePreview);
@@ -12239,6 +12744,94 @@ internal sealed class LayoutForm : Form
         settings.Controls.Add(cpuCoresLabel);
         settings.Controls.Add(cpuCoresCombo);
 
+        var widthSettings = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 50,
+            WrapContents = false,
+            Padding = new Padding(10, 2, 10, 2),
+            BackColor = Color.FromArgb(24, 24, 28),
+        };
+        var widthLabel = new Label
+        {
+            Text = "Largeur des tableaux :",
+            AutoSize = true,
+            ForeColor = Color.FromArgb(170, 170, 180),
+            Font = new Font("Segoe UI", 8.5f),
+            Margin = new Padding(0, 12, 8, 0),
+        };
+        var widthSlider = new TrackBar
+        {
+            Width = 220,
+            Minimum = Program.MinPanelWidthPercent,
+            Maximum = Program.MaxPanelWidthPercent,
+            Value = _panelWidthPercent,
+            TickFrequency = 10,
+            Margin = new Padding(0, 0, 8, 0),
+            AccessibleName = "Largeur des tableaux en pourcentage",
+        };
+        var widthValue = new Label
+        {
+            Text = _panelWidthPercent + " %",
+            AutoSize = true,
+            ForeColor = Color.FromArgb(220, 220, 228),
+            Font = new Font("Segoe UI", 8.5f),
+            Margin = new Padding(0, 12, 0, 0),
+        };
+        widthSlider.ValueChanged += (_, _) =>
+        {
+            _panelWidthPercent = widthSlider.Value;
+            widthValue.Text = _panelWidthPercent + " %";
+            livePreview.RefreshNow();
+        };
+        widthSettings.Controls.Add(widthLabel);
+        widthSettings.Controls.Add(widthSlider);
+        widthSettings.Controls.Add(widthValue);
+
+        var transparencySettings = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 50,
+            WrapContents = false,
+            Padding = new Padding(10, 2, 10, 2),
+            BackColor = Color.FromArgb(24, 24, 28),
+        };
+        var transparencyLabel = new Label
+        {
+            Text = "Transparence des tableaux :",
+            AutoSize = true,
+            ForeColor = Color.FromArgb(170, 170, 180),
+            Font = new Font("Segoe UI", 8.5f),
+            Margin = new Padding(0, 12, 8, 0),
+        };
+        var transparencySlider = new TrackBar
+        {
+            Width = 220,
+            Minimum = Program.MinPanelTransparency,
+            Maximum = Program.MaxPanelTransparency,
+            Value = _panelTransparency,
+            TickFrequency = 10,
+            Margin = new Padding(0, 0, 8, 0),
+            AccessibleName = "Transparence des tableaux en pourcentage",
+        };
+        var transparencyValue = new Label
+        {
+            Text = _panelTransparency + " %",
+            AutoSize = true,
+            ForeColor = Color.FromArgb(220, 220, 228),
+            Font = new Font("Segoe UI", 8.5f),
+            Margin = new Padding(0, 12, 0, 0),
+        };
+        transparencySlider.ValueChanged += (_, _) =>
+        {
+            _panelTransparency = transparencySlider.Value;
+            transparencyValue.Text = _panelTransparency + " %";
+            livePreview.RefreshNow();
+        };
+        transparencySettings.Controls.Add(transparencyLabel);
+        transparencySettings.Controls.Add(transparencySlider);
+        transparencySettings.Controls.Add(transparencyValue);
+
         _validate = Ui.DialogButton("Valider", DialogResult.OK, new Size(90, 30));
         var cancel = Ui.DialogButton("Annuler", DialogResult.Cancel, new Size(90, 30));
         var reset = Ui.DialogButton("Réinitialiser", DialogResult.None, new Size(110, 30));
@@ -12260,6 +12853,8 @@ internal sealed class LayoutForm : Form
         CancelButton = cancel;
         Controls.Add(_editor);
         Controls.Add(previewHost);
+        Controls.Add(widthSettings);
+        Controls.Add(transparencySettings);
         Controls.Add(settings);
         Controls.Add(buttons);
 
@@ -12277,6 +12872,10 @@ internal sealed class LayoutForm : Form
     public double Interval => _interval;
 
     public int CpuCoresColumns => _cpuCoresColumns;
+
+    public int PanelWidthPercent => _panelWidthPercent;
+
+    public int PanelTransparency => _panelTransparency;
 
     private static Button SettingButton() => new()
     {
@@ -13406,8 +14005,10 @@ internal sealed class ArgbForm : Form
     private readonly Button _zoneReset;
     private readonly List<(ArgbZone Zone, Button Button, Label State)> _zoneRows = new();
     private readonly List<(Button Button, Color Color)> _swatches = new();
+    private readonly List<(DiskLightColorSlot Slot, string Label, Button Button)> _diskColorButtons = new();
     private readonly Button _customColor;
     private readonly Button _imagePalette;
+    private readonly Button _mixPalette;
     private readonly ToolTip _tip;
     private bool _updating;
 
@@ -13423,7 +14024,7 @@ internal sealed class ArgbForm : Form
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.FromArgb(24, 24, 28);
         ForeColor = Color.FromArgb(220, 220, 228);
-        ClientSize = new Size(420, 540);
+        ClientSize = new Size(420, 594);
 
         Controls.Add(Ui.SectionLabel("Mode", 12));
         var modeRow = new FlowLayoutPanel
@@ -13489,6 +14090,12 @@ internal sealed class ArgbForm : Form
         _tip.SetToolTip(_imagePalette, "Répartit jusqu’à huit couleurs dominantes au hasard entre les zones.");
         Controls.Add(_imagePalette);
 
+        _mixPalette = Ui.DialogButton("Mélanger", DialogResult.None, new Size(184, 27));
+        _mixPalette.Location = new Point(220, 124);
+        _mixPalette.Click += (_, _) => _owner.ShuffleArgbImagePalette();
+        _tip.SetToolTip(_mixPalette, "Change l’attribution des couleurs de la dernière image entre les zones.");
+        Controls.Add(_mixPalette);
+
         _noColor = new CheckBox
         {
             Text = "Ne plus imposer de couleur au démarrage",
@@ -13507,13 +14114,13 @@ internal sealed class ArgbForm : Form
 
         _diskLight = new CheckBox
         {
-            Text = "Voyant d'activité disque (jaune : lecture, rouge : écriture)",
+            Text = "Voyant d'activité disque",
             Location = new Point(16, 190),
             AutoSize = true,
             ForeColor = Color.FromArgb(220, 220, 228),
             Font = new Font("Segoe UI", 8.5f),
         };
-        _tip.SetToolTip(_diskLight, "Couleur choisie au repos sur la zone sélectionnée, jaune en lecture, rouge en écriture, violet pour les deux.");
+        _tip.SetToolTip(_diskLight, "Couleur choisie au repos sur la zone sélectionnée ; couleurs de lecture, d'écriture et des deux activités réglables ci-dessous.");
         _diskLight.Click += (_, _) => _owner.SetDiskActivityEnabled(_diskLight.Checked);
         Controls.Add(_diskLight);
 
@@ -13536,10 +14143,45 @@ internal sealed class ArgbForm : Form
         };
         Controls.Add(_diskZone);
 
-        Controls.Add(Ui.SectionLabel("Zones", 246));
+        Controls.Add(new Label
+        {
+            Text = "Couleurs du voyant (cliquer pour modifier) :",
+            Location = new Point(16, 244),
+            AutoSize = true,
+            ForeColor = Color.FromArgb(170, 170, 180),
+            Font = new Font("Segoe UI", 8.5f),
+        });
+        (DiskLightColorSlot Slot, string Label, string Tip)[] diskSlots =
+        [
+            (DiskLightColorSlot.Read, "Lecture", "Couleur du voyant pendant la lecture disque."),
+            (DiskLightColorSlot.Write, "Écriture", "Couleur du voyant pendant l'écriture disque."),
+            (DiskLightColorSlot.Both, "Lecture/écriture", "Couleur du voyant quand lecture et écriture ont lieu ensemble."),
+        ];
+        int diskColorX = 16;
+        foreach ((DiskLightColorSlot slot, string label, string tip) in diskSlots)
+        {
+            var button = new Button
+            {
+                Location = new Point(diskColorX, 264),
+                Size = new Size(124, 34),
+                FlatStyle = FlatStyle.Flat,
+                UseVisualStyleBackColor = false,
+                Font = new Font("Segoe UI", 8f),
+                TextAlign = ContentAlignment.MiddleCenter,
+            };
+            button.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 80);
+            DiskLightColorSlot selectedSlot = slot;
+            button.Click += (_, _) => _owner.ChooseDiskLightColor(selectedSlot);
+            _tip.SetToolTip(button, tip);
+            Controls.Add(button);
+            _diskColorButtons.Add((slot, label, button));
+            diskColorX += 132;
+        }
+
+        Controls.Add(Ui.SectionLabel("Zones", 302));
         _zonePanel = new FlowLayoutPanel
         {
-            Location = new Point(16, 266),
+            Location = new Point(16, 322),
             Size = new Size(388, 228),
             AutoScroll = true,
             FlowDirection = FlowDirection.TopDown,
@@ -13553,7 +14195,7 @@ internal sealed class ArgbForm : Form
         _zoneReset = new Button
         {
             Text = "Retirer les couleurs de zones",
-            Location = new Point(16, 502),
+            Location = new Point(16, 556),
             Size = new Size(190, 26),
             FlatStyle = FlatStyle.Flat,
             UseVisualStyleBackColor = false,
@@ -13564,7 +14206,7 @@ internal sealed class ArgbForm : Form
         Controls.Add(_zoneReset);
 
         var close = Ui.DialogButton("Fermer", DialogResult.OK, new Size(90, 30));
-        close.Location = new Point(314, 502);
+        close.Location = new Point(314, 556);
         Controls.Add(close);
         AcceptButton = close;
         CancelButton = close;
@@ -13722,6 +14364,17 @@ internal sealed class ArgbForm : Form
             button.Enabled = enabled;
         _customColor.Enabled = enabled;
         _imagePalette.Enabled = enabled;
+        _mixPalette.Enabled = enabled && Program.LoadArgbPalette().Distinct().Count() > 1;
+
+        foreach ((DiskLightColorSlot slot, string label, Button button) in _diskColorButtons)
+        {
+            int packed = Program.LoadDiskLightColor(slot);
+            Color color = Color.FromArgb((packed >> 16) & 0xFF, (packed >> 8) & 0xFF, packed & 0xFF);
+            button.BackColor = color;
+            button.ForeColor = color.GetBrightness() > 0.55f ? Color.Black : Color.White;
+            button.Text = label + "\n#" + packed.ToString("X6", CultureInfo.InvariantCulture);
+            button.Enabled = enabled;
+        }
 
         foreach ((ArgbZone zone, Button button, Label state) in _zoneRows)
         {

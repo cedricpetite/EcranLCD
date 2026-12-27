@@ -25,7 +25,7 @@ EcranLCD est prévu pour le boîtier **MARS GAMING MC-3TCORELCD**. Il remplace l
 
 L’application tourne dans la **zone de notification**, sans fenêtre principale. Le clic droit ouvre les réglages ; le survol résume la configuration active. Au lancement, l’intro optionnelle se joue sur le LCD du boîtier.
 
-L’écran est détecté automatiquement (VID USB `33C3`). Les profils et les réglages globaux sont conservés dans le registre Windows.
+L’écran est détecté automatiquement (VID USB `33C3`). Les profils et leurs réglages sont conservés dans le registre Windows ; seul le trafic réseau du jour reste global.
 
 ---
 
@@ -52,7 +52,7 @@ Le bandeau transparent reste sur la **barre des tâches de l’écran principal 
 
 - **Clic droit → TrafficMonitor → Disposition…** : choisissez parmi **30 mesures**, réordonnez-les avec **Monter** et **Descendre** et vérifiez le rendu ainsi que la place disponible avant de valider.
 - **Modes Normal, Compact et Automatique** : le mode automatique essaie d’abord la disposition normale, puis la compacte. Si le format compact complet ne tient pas, seules les mesures cochées et marquées **Prioritaire** restent affichées. Si nécessaire, celles en fin de liste sont retirées en premier.
-- **Police…** : choisissez la famille et la taille (de 6 à 14 pt). Par défaut : **Segoe UI gras 9 pt**.
+- **Police…** : choisissez la famille et la taille (de 6 à 14 pt). Par défaut : **Segoe UI gras 9 pt**. L’activation, la disposition et la police suivent le profil actif ; le profil « Par défaut » les verrouille.
 - **Mesures** : débits réseau (MB/s), trafic cumulé du jour, charges et températures CPU/GPU, fréquences et puissances, température SSD, RAM et VRAM, activité et espace disque, pompe et ventilateurs, latence et pertes vers la passerelle locale, signal Wi-Fi, volume et sourdine. Une mesure indisponible affiche `—`. Le trafic cumulé est compté pendant qu’EcranLCD tourne et repart de zéro chaque jour.
 - **FPS** : le compteur reste sur le LCD en mode performance.
 
@@ -87,7 +87,7 @@ Le bandeau transparent reste sur la **barre des tâches de l’écran principal 
 
 - **Clic droit → Refroidissement** : choix indépendant entre **Automatique** et **Vitesse manuelle…** pour le ventilateur général, la pompe et la Radeon RX 9060 XT. Le menu indique les mesures disponibles en pourcentage et en tr/min. En manuel, le curseur et le champ numérique règlent la même consigne.
 - Le pilotage utilise les canaux 2 et 3 de la carte ASRock B660 Steel Legend et l’interface ADLX du pilote AMD pour la Radeon. Fermer FanControl avant de passer en manuel : les deux applications ne doivent pas régler les mêmes canaux.
-- Le mode manuel est limité à la session. Les consignes minimales sont de 30 % pour les ventilateurs et de 40 % pour la pompe, avec la plage du pilote. EcranLCD rend la main au contrôleur en cas de température excessive, de retour RPM incohérent ou lors d’une fermeture normale. Un arrêt brutal du processus ne permet pas de garantir cette restauration.
+- Les consignes manuelles suivent le profil actif et sont réappliquées au lancement ou au changement de profil. Le profil « Par défaut » verrouille le menu et laisse les canaux en automatique. Les consignes minimales sont de 30 % pour les ventilateurs et de 40 % pour la pompe, avec la plage du pilote. EcranLCD rend la main au contrôleur en cas de température excessive, de retour RPM incohérent ou lors d’une fermeture normale. Un arrêt brutal du processus ne permet pas de garantir cette restauration.
 
 ### 🎮 FPS du jeu
 
@@ -108,12 +108,18 @@ Le bandeau transparent reste sur la **barre des tâches de l’écran principal 
 
 ### 🗂 Profils
 
-- **Clic droit → Profils** : « Par défaut » est en lecture seule. Il affiche `defaut.png`, livré à côté de `EcranLCD.exe`, et applique un éclairage rouge uniforme. Si `defaut.png` manque, l'application cherche l'ancienne image `image.jpg`.
+- **Clic droit → Profils** : « Par défaut » est en lecture seule et verrouille tous les menus de réglage. Il affiche `defaut.png`, livré à côté de `EcranLCD.exe`, applique un éclairage rouge uniforme et laisse le refroidissement en automatique. Si `defaut.png` manque, l'application cherche l'ancienne image `image.jpg`.
 - **Nouveau profil…** copie les réglages courants dans un profil personnalisé et déverrouille les menus de réglage. Ces profils sont enregistrés sous `HKCU\Software\EcranLCD\Profiles\<nom>`.
 - Un clic sur un profil enregistre d'abord les réglages du profil courant s'il est personnalisé, charge le profil choisi et relance l'application.
 - Un profil personnalisé est enregistré automatiquement à la fermeture ou via **Enregistrer les réglages actuels**. **Supprimer le profil actuel…** retire ce profil et revient à « Par défaut ». Le nom du profil actif apparaît dans l'infobulle.
-- Un profil reprend **tous** les réglages : image et cadrage, tableau, thème, ARGB, alarme, veille, diaporama, capture F7, etc.
-- **Réinitialiser les paramètres par défaut…** active « Par défaut » et relance l'application. Les profils personnalisés sont conservés.
+- Un profil reprend **tous** les réglages : image et cadrage, tableau, thème, ARGB, alarme, veille, diaporama, capture F7, TrafficMonitor, refroidissement et animation de démarrage. Le lancement avec Windows reste une option globale, indépendante des profils.
+- **Réinitialiser les paramètres par défaut…** active « Par défaut » et relance l'application. Les profils personnalisés sont conservés ; le trafic réseau du jour reste global.
+
+### Disposition des tableaux
+
+- **Disposition des tableaux… → Largeur des tableaux** règle de 50 à 100 % la largeur des tableaux et de leur contenu, centrés horizontalement, avec aperçu en direct. La valeur 100 % conserve la disposition d'origine.
+- **Disposition des tableaux… → Transparence des tableaux** règle de 0 à 100 % la transparence globale des fonds, avec aperçu en direct. La valeur 0 % conserve la transparence propre à chaque thème.
+- Ces réglages sont mémorisés dans le profil actif. Ils ne modifient ni l'image de fond, ni le diaporama. La transparence ne change ni les textes ni les bordures.
 
 ### 🌡 Alarme de surchauffe
 
@@ -129,9 +135,9 @@ Tous les réglages sont réunis dans la fenêtre **Éclairage ARGB…** (clic dr
 
 - **Mode** : allumé, éteint, ou automatique (**AUTO** : extinction de 21 h à 7 h, rallumage le reste du temps).
 - **Couleur** : palette de neuf teintes pures (rouge, orange, ambre, vert, cyan, bleu, violet, rose, blanc) ou sélecteur complet, appliquée à tous les appareils.
-- **Palette depuis une image…** : choisissez un PNG, JPEG, BMP ou GIF. EcranLCD extrait jusqu’à huit couleurs dominantes et les répartit au hasard entre les zones ARGB. Les couleurs se répètent si l’image contient moins de huit teintes distinctes. La palette est mémorisée dans le profil et s’applique au rallumage si l’éclairage est éteint.
+- **Palette depuis une image…** : choisissez un PNG, JPEG, BMP ou GIF. EcranLCD extrait jusqu’à huit couleurs dominantes et les répartit au hasard entre les zones ARGB. Les couleurs se répètent si l’image contient moins de huit teintes distinctes. **Mélanger** réattribue ces mêmes couleurs entre les zones à chaque clic, en changeant chaque zone dès que la palette le permet. La palette est mémorisée dans le profil et s’applique au rallumage si l’éclairage est éteint.
 - **Couleur par zone** : la fenêtre liste les zones utiles de la carte mère (Cpu, Général, PCH, PCB, Alimentation ; les en-têtes RGB 1 et 2 et le capot E/S, inutilisés sur ce boîtier, sont masqués) et les canaux du GPU (en-tête ARGB, Top Side, ventilateur). Chaque ligne a un bouton « Couleur… » qui applique une teinte à cette seule zone, et le nom de la couleur choisie s'affiche à côté. Une zone sans couleur propre affiche la couleur générale avec la mention « (générale) » ; « Retirer les couleurs de zones » revient à la couleur générale. La couleur générale remplace toutes les couleurs de zones. La dernière couleur choisie est réappliquée au démarrage et au rallumage (« Ne plus imposer de couleur au démarrage » laisse l'éclairage en l'état).
-- **Voyant d'activité disque** : une liste déroulante choisit la zone utilisée (par défaut le canal « Top Side » du GPU ; toutes les zones de la carte mère et du GPU sont proposées). Cette zone garde **la couleur choisie au repos**, devient **jaune en lecture**, **rouge en écriture** et **violette lorsque les deux activités ont lieu ensemble**. Une couleur générale ou une couleur propre à la zone suffit pour l'activer. Tous les disques physiques sont surveillés ; seule la zone choisie est réécrite, les autres zones conservent leur couleur. L'option est désactivée par défaut.
+- **Voyant d'activité disque** : une liste déroulante choisit la zone utilisée (par défaut le canal « Top Side » du GPU ; toutes les zones de la carte mère et du GPU sont proposées). Cette zone garde **la couleur choisie au repos**. Trois boutons colorés permettent de choisir les couleurs de **lecture** (jaune par défaut), d'**écriture** (rouge par défaut) et de **lecture/écriture simultanées** (violet par défaut). Une couleur générale ou une couleur propre à la zone suffit pour l'activer. Tous les disques physiques sont surveillés ; seule la zone choisie est réécrite, les autres zones conservent leur couleur. L'option est désactivée par défaut.
 
 L'éclairage est piloté directement par l'application, sans logiciel tiers : **carte mère ASRock Polychrome USB** en HID brut (zones en mode Static, extinction par le mode Off natif, permutation rouge/vert propre au contrôleur) et **GPU ASRock** en I2C via la bibliothèque ADL du pilote AMD (mode Direct pour la couleur globale, Static pour le seul canal « Top Side »). La couleur active est mémorisée avant extinction pour être restaurée au rallumage.
 
@@ -170,7 +176,7 @@ L'éclairage est piloté directement par l'application, sans logiciel tiers : **
 
 ### Animations de démarrage
 
-Chaque intro dure quatre secondes et affiche **« Bonjour Cédric »** avant le retour au tableau de bord. Ouvrez **Animation de démarrage → Style** : le choix est joué immédiatement sur le LCD et mémorisé. Le même menu permet de rejouer l’intro ou de désactiver son lancement automatique.
+Chaque intro dure quatre secondes et affiche **« Bonjour Cédric »** avant le retour au tableau de bord. Ouvrez **Animation de démarrage → Style** : le choix est joué immédiatement sur le LCD et mémorisé dans le profil actif. Le même menu permet de rejouer l’intro ou de désactiver son lancement automatique ; le profil « Par défaut » verrouille ces réglages.
 
 <img src="docs/animations-demarrage.png" width="640" alt="Les quatre styles : Crâne liquide, Terminal fantôme, Coffre Zéro et Nœud obscur">
 
@@ -183,7 +189,7 @@ Chaque intro dure quatre secondes et affiche **« Bonjour Cédric »** avant le 
 1. Pour cette version, récupérez les [sources de `v1.10.0`](https://github.com/cedricpetite/EcranLCD/tree/v1.10.0) et suivez la section [Compilation](#compilation). La [dernière archive Windows x64 publiée](https://github.com/cedricpetite/EcranLCD/releases/latest) correspond à `v1.7.0`.
 2. Lancez `EcranLCD.exe` : l’icône apparaît dans la zone de notification. Windows peut la placer sous `^`.
 3. Créez un profil personnalisé via **Profils → Nouveau profil…** pour modifier le fond d’écran ou la disposition des tableaux.
-4. Réglez **TrafficMonitor** et **Animation de démarrage** depuis le menu. L’option **Lancer au démarrage de Windows** reste indépendante.
+4. Réglez **TrafficMonitor** et **Animation de démarrage** depuis le menu. L’option **Lancer au démarrage de Windows** est globale et reste modifiable dans tous les profils.
 
 > **Astuce** : laissez la souris sur l'icône une demi-seconde pour voir d'un coup d'œil tous vos réglages.
 
@@ -203,6 +209,8 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | `CpuCoresColumns` | Disposition du tableau Processeurs logiques : 1 ou 2 colonnes |
 | `AutoHeightPanels` | Tableaux à hauteur automatique (Réseau, Système par défaut) |
 | `PanelOrder` | Ordre des tableaux |
+| `PanelWidthPercent` | Largeur des tableaux et de leur contenu, de 50 à 100 % (`100` par défaut) |
+| `PanelTransparency` | Transparence globale des fonds de tableaux, de 0 à 100 % (`0` par défaut) |
 | `PerformanceMode` | Mode performance automatique pendant les parties |
 | `Theme` | Thème courant |
 | `ProfileName`, `Profiles\<nom>` | Profil actif et réglages enregistrés par profil |
@@ -210,11 +218,16 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | `AlarmEnabled`, `AlarmCpu`, `AlarmGpu`, `AlarmSsd` | Alarme de surchauffe |
 | `ArgbMode`, `ArgbOff`, `ArgbColor` | État de l'éclairage et dernière couleur choisie |
 | `ArgbZones` | Couleurs propres aux zones (`board:2=FF0000;gpu:6=00FF00`) |
+| `ArgbPalette` | Couleurs dominantes de la dernière image choisie (`FF0000;00FF00;…`), utilisées par **Mélanger** |
 | `DiskActivityLight`, `DiskLightZone` | Activation du voyant d'activité disque et zone utilisée (`gpu:6` par défaut, le « Top Side » du GPU) |
+| `DiskLightReadColor`, `DiskLightWriteColor`, `DiskLightBothColor` | Couleurs du voyant disque en lecture (`FFFF00` par défaut), écriture (`FF0000`) et lecture/écriture (`8000FF`) |
 | `Enabled` | Écran LCD allumé / éteint |
-| `TaskbarMonitor\Visible`, `TaskbarMonitor\FontFamily`, `TaskbarMonitor\FontSizePoints` | Activation et police du bandeau, communes à tous les profils |
-| `TaskbarMonitor\DisplayLayout`, `TaskbarMonitor\DailyTraffic` | Mesures, ordre, priorités et mode du bandeau ; total réseau du jour |
-| `StartupAnimation\Enabled`, `StartupAnimation\Style` | Activation et style de l’animation, communs à tous les profils |
+| `StartupEnabled` | Lancement avec Windows, option globale indépendante des profils |
+| `CoolingGeneralSpeed`, `CoolingPumpSpeed`, `CoolingRadeonSpeed` | Consignes manuelles de refroidissement par canal (absentes = automatique) |
+| `TaskbarMonitor\Visible`, `TaskbarMonitor\FontFamily`, `TaskbarMonitor\FontSizePoints` | Activation et police du bandeau, enregistrées dans le profil actif |
+| `TaskbarMonitor\DisplayLayout` | Mesures, ordre, priorités et mode du bandeau, enregistrés dans le profil actif |
+| `Stats\DailyTraffic` | Total réseau du jour, commun à tous les profils |
+| `StartupAnimation\Enabled`, `StartupAnimation\Style` | Activation et style de l’animation, enregistrés dans le profil actif |
 
 Le fichier `%LOCALAPPDATA%\EcranLCD\ecranlcd.log` contient les diagnostics et les erreurs. L’éventuel instantané ARGB se trouve dans `%LOCALAPPDATA%\EcranLCD\argb-snapshot.json`.
 

@@ -13,6 +13,18 @@ public class DiskActivityLightTests
         Assert.Equal(expected, ArgbLighting.DiskLightColor(reading, writing, 0x0000FF).ToString());
     }
 
+    [Theory]
+    [InlineData(false, false, "112233")]
+    [InlineData(true, false, "00FF00")]
+    [InlineData(false, true, "0000FF")]
+    [InlineData(true, true, "FF00FF")]
+    public void DiskLightColor_UtiliseLesCouleursChoisies(
+        bool reading, bool writing, string expected)
+    {
+        Assert.Equal(expected, ArgbLighting.DiskLightColor(reading, writing, 0x112233,
+            0x00FF00, 0x0000FF, 0xFF00FF).ToString());
+    }
+
     [Fact]
     public void DiskLight_ArretAvantDemarrage_EstImmediatEtIdempotent()
     {

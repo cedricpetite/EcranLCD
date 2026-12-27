@@ -1,5 +1,6 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Globalization;
 
 namespace EcranLCD;
 
@@ -84,6 +85,76 @@ internal static class ArgbImagePalette
             colors.Add(zone.Id, shuffled[index]);
         }
         return colors;
+    }
+
+    // Réattribue la palette en évitant de laisser une couleur sur sa zone actuelle
+    // lorsque plusieurs couleurs permettent de le faire.
+    internal static Dictionary<string, int> ShuffleZones(
+        IReadOnlyList<int> palette,
+        IReadOnlyDictionary<string, int> current,
+        Random random)
+    {
+        if (palette.Count == 0)
+            throw new ArgumentException("La palette ne contient aucune couleur.", nameof(palette));
+        if (palette.Distinct().Count() <= 1)
+            return AssignToZones(palette, random);
+
+        Dictionary<string, int>? fallback = null;
+        for (int attempt = 0; attempt < 256; attempt++)
+        {
+            Dictionary<string, int> candidate = AssignToZones(palette, random);
+            bool changed = false;
+            bool allChanged = true;
+            foreach ((string zoneId, int color) in candidate)
+            {
+                if (current.TryGetValue(zoneId, out int previous) && previous == color)
+                    allChanged = false;
+                else
+                    changed = true;
+            }
+            if (!changed)
+                continue;
+            fallback ??= candidate;
+            if (allChanged)
+                return candidate;
+        }
+        return fallback ?? AssignToZones(palette, random);
+    }
+
+    // Sérialise la palette de référence du profil : « FF0000;00FF00;... ».
+    internal static string FormatPalette(IEnumerable<int> palette)
+    {
+        var unique = new List<int>(PaletteSize);
+        foreach (int value in palette)
+        {
+            int packed = value & 0xFFFFFF;
+            if (!unique.Contains(packed))
+                unique.Add(packed);
+            if (unique.Count == PaletteSize)
+                break;
+        }
+        return string.Join(";", unique.Select(color =>
+            color.ToString("X6", CultureInfo.InvariantCulture)));
+    }
+
+    internal static IReadOnlyList<int> ParsePalette(string? text)
+    {
+        var palette = new List<int>(PaletteSize);
+        if (string.IsNullOrWhiteSpace(text))
+            return palette;
+        foreach (string part in text.Split(';',
+                     StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (part.Length != 6
+                || !int.TryParse(part, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int packed))
+                continue;
+            packed &= 0xFFFFFF;
+            if (!palette.Contains(packed))
+                palette.Add(packed);
+            if (palette.Count == PaletteSize)
+                break;
+        }
+        return palette;
     }
 
     private static bool AreNeighbors(Color a, Color b)

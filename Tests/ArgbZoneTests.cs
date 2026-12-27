@@ -124,6 +124,41 @@ public class ArgbZoneTests
     }
 
     [Fact]
+    public void Palette_MelangeChangeToutesLesZonesEtConserveLesCouleurs()
+    {
+        int[] palette = [0x101010, 0x202020, 0x303030, 0x404040, 0x505050, 0x606060, 0x707070, 0x808080];
+        var current = ArgbImagePalette.AssignToZones(palette, new Random(5));
+        var mixed = ArgbImagePalette.ShuffleZones(palette, current, new Random(9));
+
+        Assert.Equal(current.Keys, mixed.Keys);
+        Assert.Equal(palette.Order(), mixed.Values.Order());
+        Assert.All(mixed, pair => Assert.NotEqual(current[pair.Key], pair.Value));
+
+        int[] twoColors = [0x00FF00, 0x0000FF];
+        var alternating = ArgbImagePalette.AssignToZones(twoColors, new Random(3));
+        var mixedTwo = ArgbImagePalette.ShuffleZones(twoColors, alternating, new Random(4));
+        Assert.Equal(4, mixedTwo.Values.Count(value => value == 0x00FF00));
+        Assert.All(mixedTwo, pair => Assert.NotEqual(alternating[pair.Key], pair.Value));
+
+        var single = ArgbImagePalette.ShuffleZones([0x123456], new Dictionary<string, int>(), new Random(4));
+        Assert.All(single.Values, value => Assert.Equal(0x123456, value));
+    }
+
+    [Fact]
+    public void Palette_FormatPuisParse_ConserveLOrdreEtElimineLesDoublons()
+    {
+        int[] palette = [0xFF0000, 0x00FF00, 0x0000FF, 0x123456];
+        string text = ArgbImagePalette.FormatPalette([.. palette, 0xFF0000, unchecked((int)0xABCDEF01)]);
+
+        Assert.Equal("FF0000;00FF00;0000FF;123456;CDEF01", text);
+        Assert.Equal(new[] { 0xFF0000, 0x00FF00, 0x0000FF, 0x123456, 0xCDEF01 },
+            ArgbImagePalette.ParsePalette(text));
+        Assert.Equal(new[] { 0x00FF00, 0xFF0000 },
+            ArgbImagePalette.ParsePalette("00ff00;invalide;FF0000;00FF00"));
+        Assert.Empty(ArgbImagePalette.ParsePalette(null));
+    }
+
+    [Fact]
     public void ParseZoneColors_LitLesEntreesValidesEtIgnoreLesAutres()
     {
         var colors = ArgbLighting.ParseZoneColors(

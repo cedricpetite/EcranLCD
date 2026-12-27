@@ -168,8 +168,10 @@ internal sealed record TaskbarDisplaySettings(IReadOnlyList<TaskbarMeasureOption
 
 internal static class TaskbarMonitorSettings
 {
-    // Réglages globaux : visibles même avec le profil « Par défaut » en lecture seule.
+    // Réglages enregistrés dans le profil actif. Le trafic du jour reste global.
     private const string KeyPath = Program.SettingsKeyPath + @"\TaskbarMonitor";
+    private const string TrafficKeyPath = Program.SettingsKeyPath + @"\Stats";
+    private const string LegacyTrafficKeyPath = KeyPath;
     internal const float MinFontSizePoints = 6f;
     internal const float MaxFontSizePoints = 14f;
 
@@ -261,12 +263,42 @@ internal static class TaskbarMonitorSettings
         }
     }
 
+    // Déplace le compteur de l'ancien emplacement (propre au bandeau) vers les
+    // statistiques communes, avant toute réinitialisation du profil « Par défaut ».
+    internal static void MigrateLegacyTraffic(string? legacyKeyPath = null, string? statsKeyPath = null)
+    {
+        string legacyPath = ResolveKeyPath(legacyKeyPath);
+        string statsPath = statsKeyPath ?? TrafficKeyPath;
+        try
+        {
+            using RegistryKey? legacy = Registry.CurrentUser.OpenSubKey(legacyPath);
+            if (legacy?.GetValue("DailyTraffic") is not string stored)
+                return;
+            using (RegistryKey stats = Registry.CurrentUser.CreateSubKey(statsPath))
+            {
+                if (stats.GetValue("DailyTraffic") is not string)
+                    stats.SetValue("DailyTraffic", stored, RegistryValueKind.String);
+            }
+            using RegistryKey? writable = Registry.CurrentUser.OpenSubKey(legacyPath, writable: true);
+            writable?.DeleteValue("DailyTraffic", false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Program.WriteLog("Bandeau système (migration du trafic) : " + ex.Message);
+        }
+    }
+
     internal static DailyTraffic LoadTraffic(string? keyPath = null)
     {
         try
         {
-            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(ResolveKeyPath(keyPath));
-            return DailyTraffic.Parse(key?.GetValue("DailyTraffic") as string);
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(keyPath ?? TrafficKeyPath);
+            if (key?.GetValue("DailyTraffic") is string stored)
+                return DailyTraffic.Parse(stored);
+            if (keyPath is not null)
+                return new DailyTraffic();
+            using RegistryKey? legacy = Registry.CurrentUser.OpenSubKey(LegacyTrafficKeyPath);
+            return DailyTraffic.Parse(legacy?.GetValue("DailyTraffic") as string);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -277,8 +309,14 @@ internal static class TaskbarMonitorSettings
 
     internal static void SaveTraffic(string value, string? keyPath = null)
     {
-        using RegistryKey key = Registry.CurrentUser.CreateSubKey(ResolveKeyPath(keyPath));
-        key.SetValue("DailyTraffic", value, RegistryValueKind.String);
+        using (RegistryKey key = Registry.CurrentUser.CreateSubKey(keyPath ?? TrafficKeyPath))
+            key.SetValue("DailyTraffic", value, RegistryValueKind.String);
+        if (keyPath is null)
+        {
+            using RegistryKey? legacy = Registry.CurrentUser.OpenSubKey(LegacyTrafficKeyPath,
+                writable: true);
+            legacy?.DeleteValue("DailyTraffic", false);
+        }
     }
 }
 
