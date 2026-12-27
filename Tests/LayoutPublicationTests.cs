@@ -5,6 +5,36 @@ namespace EcranLCD.Tests;
 public class LayoutPublicationTests
 {
     [Fact]
+    public void LaDispositionEnJeuNeRemplacePasLesReglagesDuBureau()
+    {
+        Program.PanelLayout? savedGame = Program.GameLayout;
+        Program.PanelKind savedVisible = Program.VisiblePanels;
+        try
+        {
+            Program.VisiblePanels = Program.PanelKind.CpuCores;
+            Program.PanelLayout desktop = Program.DesktopLayout;
+            Program.GameLayout = null;
+            Assert.Equal(Program.PanelKind.CpuCores, Program.ResolveLayout(playing: true).Visible);
+
+            var game = desktop with
+            {
+                Order = [Program.PanelKind.Fps, Program.PanelKind.Temperature],
+                Visible = Program.PanelKind.Fps | Program.PanelKind.Temperature,
+                WidthPercent = 65,
+            };
+            Program.GameLayout = game;
+            Assert.Same(game, Program.ResolveLayout(playing: true));
+            Assert.Equal(desktop, Program.ResolveLayout(playing: false));
+            Assert.Equal(desktop.WidthPercent, Program.PanelWidthPercent);
+        }
+        finally
+        {
+            Program.GameLayout = savedGame;
+            Program.VisiblePanels = savedVisible;
+        }
+    }
+
+    [Fact]
     public void PublishLayout_BloqueLesLecteursPendantTouteLaPublication()
     {
         Program.PanelKind[] savedOrder = Program.PanelOrder;

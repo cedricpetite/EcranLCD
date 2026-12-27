@@ -77,7 +77,7 @@ Le bandeau transparent reste sur la **barre des tâches de l’écran principal 
 
 - **Mise en veille** : délai restant avant extinction, cible et plage horaire.
 - **Matériel** : version de Windows, processeur (vitesse réelle), carte graphique (VRAM utilisée/totale), mémoire.
-- **Processeurs logiques** : tableau **plein écran exclusif** affichant une courbe 0-100 % sur les 60 dernières secondes pour chaque processeur logique (20 processeurs logiques sur ce PC), avec le taux courant de chacun et la moyenne globale. L'affichage se choisit dans une liste déroulante de la fenêtre de disposition : **1 colonne × 20 lignes** (par défaut) ou **2 colonnes × 10 lignes**. Le sélectionner décoche tous les autres tableaux ; il reste affiché pendant les parties même si le mode performance en jeu est actif.
+- **Processeurs logiques** : tableau **plein écran exclusif** affichant une courbe 0-100 % sur les 60 dernières secondes pour chaque processeur logique (20 processeurs logiques sur ce PC), avec le taux courant de chacun et la moyenne globale. L'affichage se choisit dans une liste déroulante de la fenêtre de disposition : **1 colonne × 20 lignes** (par défaut) ou **2 colonnes × 10 lignes**. Le sélectionner décoche les autres tableaux dans l'onglet concerné.
 
 | Capteurs avancés | Processeurs logiques |
 |:---:|:---:|
@@ -91,14 +91,14 @@ Le bandeau transparent reste sur la **barre des tâches de l’écran principal 
 
 ### 🎮 FPS du jeu
 
-- **Mode performance en jeu** : pendant une partie, les tableaux Horloge, Disques, Réseau, Matériel et Mise en veille sont masqués automatiquement et un bandeau « MODE PERFORMANCE ACTIVE » apparaît au-dessus des FPS, du système et des températures - les tableaux FPS et Système s'étirent alors pour remplir tout l'écran. La configuration normale revient à la fermeture du jeu ou quand il quitte le plein écran (réglage « Mode performance en jeu » dans le menu, actif par défaut). Si le tableau **Processeurs logiques** est sélectionné, il reste seul affiché plein écran et la cadence accélérée en jeu s'applique à ses courbes.
+- **Mode performance en jeu** : le LCD bascule sur l'onglet **En jeu** lorsqu'un jeu plein écran passe au premier plan. La disposition **Bureau** revient à la fermeture du jeu ou quand il quitte le premier plan. Sans personnalisation, EcranLCD garde l'affichage historique : bandeau performance, FPS, système et températures, ou **Processeurs logiques** si ce tableau est seul affiché au bureau. La cadence accélérée en jeu reste active.
 
 - **Mesure automatique** des images par seconde du jeu au premier plan (fenêtre plein écran) : FPS glissant sur la dernière seconde, rafraîchi à la cadence de l'écran, avec un graphique sur 60 secondes dont l'échelle part de 0-200 FPS et s'agrandit automatiquement par pas de 50 FPS si le jeu dépasse (la courbe reste bornée au panneau).
 - **Affichage lié à la partie** : le tableau apparaît quand un jeu plein écran est lancé et disparaît quand il est fermé ou passe au second plan - le graphique repart de zéro à chaque nouveau jeu.
 - **Courbe colorée selon les FPS** : verte (≥ 60, fluide), ambre (30 à 60), rouge (< 30, saccadé) - segment par segment - et le nombre d'images par seconde est affiché en grand, en jaune translucide, au centre du graphique.
 - **Statistiques de la partie** sous le graphique : moyenne, 1 % low, 0,1 % low et minimum, calculés sur les temps de frame réels.
 - Capture par **PresentMon** (ETW, aucune injection dans le jeu, compatible avec tous les GPU et anti-triches).
-- Le tableau FPS est **réservé au mode performance** : il apparaît pendant une partie avec le bandeau, le système et les températures, et la première capture demande l'**élévation** (une demande UAC par session), ensuite silencieuse.
+- Le tableau FPS est **réservé à la disposition En jeu**. La capture démarre si ce tableau est coché et qu'un jeu est détecté. La première capture demande l'**élévation** (une demande UAC par session).
 - La capture tourne dans une copie élevée de l’application et transmet ses données par un canal local. Les mesures FPS ne sont pas sauvegardées. La session PresentMon est libérée à la fermeture de la capture, même si aucune image n’a été reçue.
 
 ### 🎨 Thèmes
@@ -117,7 +117,9 @@ Le bandeau transparent reste sur la **barre des tâches de l’écran principal 
 
 ### Disposition des tableaux
 
+- Les onglets **Bureau** et **En jeu** permettent de choisir séparément les tableaux, leur ordre, leur alignement, leur largeur et leur transparence. Chaque onglet offre un aperçu ; les réglages suivent le profil actif.
 - **Disposition des tableaux… → Largeur des tableaux** règle de 50 à 100 % la largeur des tableaux et de leur contenu, centrés horizontalement, avec aperçu en direct. La valeur 100 % conserve la disposition d'origine.
+- Le texte conserve ses proportions quand la largeur diminue. À **75 % ou moins**, le **mode compact** réorganise les informations : températures sur une ligne par capteur, débits réseau sous le titre, espace libre et capacité sur une ligne par disque. Les noms longs peuvent être abrégés.
 - **Disposition des tableaux… → Transparence des tableaux** règle de 0 à 100 % la transparence globale des fonds, avec aperçu en direct. La valeur 0 % conserve la transparence propre à chaque thème.
 - Ces réglages sont mémorisés dans le profil actif. Ils ne modifient ni l'image de fond, ni le diaporama. La transparence ne change ni les textes ni les bordures.
 
@@ -211,6 +213,7 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | `PanelOrder` | Ordre des tableaux |
 | `PanelWidthPercent` | Largeur des tableaux et de leur contenu, de 50 à 100 % (`100` par défaut) |
 | `PanelTransparency` | Transparence globale des fonds de tableaux, de 0 à 100 % (`0` par défaut) |
+| `GameLayout` | Disposition personnalisée En jeu, enregistrée dans le profil actif |
 | `PerformanceMode` | Mode performance automatique pendant les parties |
 | `Theme` | Thème courant |
 | `ProfileName`, `Profiles\<nom>` | Profil actif et réglages enregistrés par profil |

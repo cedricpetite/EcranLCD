@@ -701,6 +701,7 @@ internal static class Program
         PanelWidthPercent = LoadPanelWidthPercent();
         PanelTransparency = LoadPanelTransparency();
         PanelOrder = LoadPanelOrder();
+        GameLayout = LoadGameLayout();
         PerformanceMode = LoadPerformanceMode();
         Theme.Current = Theme.Find(LoadThemeName());
     }
@@ -871,10 +872,21 @@ internal static class Program
 
     // Superpose le tableau des disques et le graphique réseau en haut de l'image.
     // Le fond (image + disques) est calculé une fois puis réutilisé à chaque seconde.
-    internal static Bitmap ComposeBase(Bitmap panel, DriveSnapshot[] drives)
+    internal static Bitmap ComposeBase(Bitmap panel, DriveSnapshot[] drives, PanelLayout? layout = null)
     {
         lock (LayoutGate)
-            return ComposeBaseCore(panel, drives);
+        {
+            PanelLayout? previous = _renderLayout;
+            _renderLayout = layout ?? previous ?? ResolveLayout(PerformanceLayout);
+            try
+            {
+                return ComposeBaseCore(panel, drives);
+            }
+            finally
+            {
+                _renderLayout = previous;
+            }
+        }
     }
 
     private static Bitmap ComposeBaseCore(Bitmap panel, DriveSnapshot[] drives)
@@ -888,7 +900,7 @@ internal static class Program
                 0, 0, panel.Width, panel.Height, GraphicsUnit.Pixel);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            GraphicsContainer? widthContainer = BeginPanelWidthTransform(g);
+            GraphicsState? widthState = BeginPanelWidthTransform(g);
             try
             {
                 if (IsVisible(PanelKind.Disks))
@@ -896,7 +908,7 @@ internal static class Program
             }
             finally
             {
-                EndPanelWidthTransform(g, widthContainer);
+                EndPanelWidthTransform(g, widthState);
             }
             return frame;
         }
@@ -907,20 +919,33 @@ internal static class Program
     }
 
     internal static Bitmap ComposeFrameBitmap(Bitmap baseFrame, int driveCount,
-        TrafficSampler? traffic, SystemSampler? system, CpuCoreSampler? cores, SleepStatus sleep)
+        TrafficSampler? traffic, SystemSampler? system, CpuCoreSampler? cores, SleepStatus sleep,
+        PanelLayout? layout = null)
     {
         var frame = new Bitmap(PanelWidth, PanelHeight, PixelFormat.Format24bppRgb);
         using var g = Graphics.FromImage(frame);
-        DrawFrame(g, baseFrame, driveCount, traffic, system, cores, sleep);
+        DrawFrame(g, baseFrame, driveCount, traffic, system, cores, sleep, layout);
         return frame;
     }
 
     // Dessine la trame complète dans un Graphics existant (réutilisé par le moteur de rendu).
     internal static void DrawFrame(Graphics g, Bitmap baseFrame, int driveCount,
-        TrafficSampler? traffic, SystemSampler? system, CpuCoreSampler? cores, SleepStatus sleep)
+        TrafficSampler? traffic, SystemSampler? system, CpuCoreSampler? cores, SleepStatus sleep,
+        PanelLayout? layout = null)
     {
         lock (LayoutGate)
-            DrawFrameCore(g, baseFrame, driveCount, traffic, system, cores, sleep);
+        {
+            PanelLayout? previous = _renderLayout;
+            _renderLayout = layout ?? previous ?? ResolveLayout(PerformanceLayout);
+            try
+            {
+                DrawFrameCore(g, baseFrame, driveCount, traffic, system, cores, sleep);
+            }
+            finally
+            {
+                _renderLayout = previous;
+            }
+        }
     }
 
     private static void DrawFrameCore(Graphics g, Bitmap baseFrame, int driveCount,
@@ -935,7 +960,7 @@ internal static class Program
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
             // Le panneau des disques est déjà dessiné : on ajoute les tableaux visibles.
-            GraphicsContainer? widthContainer = BeginPanelWidthTransform(g);
+            GraphicsState? widthState = BeginPanelWidthTransform(g);
             try
             {
                 if (IsVisible(PanelKind.Performance))
@@ -975,7 +1000,7 @@ internal static class Program
             }
             finally
             {
-                EndPanelWidthTransform(g, widthContainer);
+                EndPanelWidthTransform(g, widthState);
             }
 
             // Alarme de surchauffe : toujours visible, même si le tableau est masqué.
@@ -1195,7 +1220,7 @@ internal static class Program
     // Ordre d'affichage des tableaux (modifiable dans la fenêtre de disposition).
     internal static PanelKind[] PanelOrder
     {
-        get => _panelOrder;
+        get => _renderLayout?.Order ?? _panelOrder;
         set => _panelOrder = value;
     }
 
@@ -1203,6 +1228,38 @@ internal static class Program
     internal static IEnumerable<PanelKind> EditablePanelOrder =>
         DefaultPanelOrder.Where(kind =>
             kind != PanelKind.Performance && kind != PanelKind.Fps);
+
+    internal static IEnumerable<PanelKind> DefaultGamePanelOrder => DefaultPanelOrder;
+
+    internal sealed record PanelLayout(PanelKind[] Order, PanelKind Visible, PanelKind AutoHeight,
+        int CpuCoresColumns, PanelAlignment Alignment, int WidthPercent, int Transparency);
+
+    [ThreadStatic]
+    private static PanelLayout? _renderLayout;
+
+    private static volatile PanelLayout? _gameLayout;
+
+    internal static PanelLayout? GameLayout
+    {
+        get => _gameLayout;
+        set => _gameLayout = value;
+    }
+
+    internal static PanelLayout DesktopLayout => new(_panelOrder, _visiblePanels, _autoHeightPanels,
+        _cpuCoresColumns, _alignment, _panelWidthPercent, _panelTransparency);
+
+    internal const PanelKind DefaultGamePanels =
+        PanelKind.Performance | PanelKind.Fps | PanelKind.System | PanelKind.Temperature;
+
+    internal static PanelLayout ResolveLayout(bool playing)
+    {
+        if (!playing)
+            return DesktopLayout;
+        return _gameLayout ?? DesktopLayout with { Visible = LegacyGamePanels };
+    }
+
+    private static PanelKind LegacyGamePanels =>
+        (_visiblePanels & PanelKind.CpuCores) != 0 ? PanelKind.CpuCores : DefaultGamePanels;
 
     // État de la mise en veille, transmis au rendu du 6e tableau.
     internal readonly record struct SleepStatus(bool Enabled, bool InWindow, bool Sleeping,
@@ -1213,7 +1270,7 @@ internal static class Program
 
     internal static PanelAlignment Alignment
     {
-        get => _alignment;
+        get => _renderLayout?.Alignment ?? _alignment;
         set => _alignment = value;
     }
 
@@ -1228,7 +1285,7 @@ internal static class Program
     // Tableaux dont la hauteur s'étire automatiquement pour remplir l'écran.
     internal static PanelKind AutoHeightPanels
     {
-        get => _autoHeightPanels;
+        get => _renderLayout?.AutoHeight ?? _autoHeightPanels;
         set => _autoHeightPanels = value & DefaultAutoHeightPanels;
     }
 
@@ -1240,7 +1297,7 @@ internal static class Program
 
     internal static int CpuCoresColumns
     {
-        get => _cpuCoresColumns;
+        get => _renderLayout?.CpuCoresColumns ?? _cpuCoresColumns;
         set => _cpuCoresColumns = Math.Clamp(value, MinCpuCoresColumns, MaxCpuCoresColumns);
     }
 
@@ -1252,7 +1309,7 @@ internal static class Program
 
     internal static int PanelWidthPercent
     {
-        get => _panelWidthPercent;
+        get => _renderLayout?.WidthPercent ?? _panelWidthPercent;
         set => _panelWidthPercent = Math.Clamp(value, MinPanelWidthPercent, MaxPanelWidthPercent);
     }
 
@@ -1264,7 +1321,7 @@ internal static class Program
 
     internal static int PanelTransparency
     {
-        get => _panelTransparency;
+        get => _renderLayout?.Transparency ?? _panelTransparency;
         set => _panelTransparency = Math.Clamp(value, MinPanelTransparency, MaxPanelTransparency);
     }
 
@@ -1293,25 +1350,19 @@ internal static class Program
         }
     }
 
-    private static bool _performanceMode = true;
+    private static volatile bool _performanceMode = true;
 
-    // Mode performance : pendant une partie, seuls le bandeau, les FPS, le système et
-    // les températures restent affichés ; les autres tableaux reviennent en fin de partie.
+    // Autorise la disposition En jeu pendant une partie.
     internal static bool PerformanceMode
     {
         get => _performanceMode;
         set => _performanceMode = value;
     }
 
-    // Tableaux retenus à l'instant présent (mode performance pendant un jeu compris).
-    // Le tableau « Processeurs logiques » occupe tout l'écran : il reste seul affiché,
-    // même pendant une partie en mode performance.
+    // La capture FPS lit la disposition réellement active. L'aperçu ne change
+    // que la disposition du thread qui dessine la trame.
     internal static PanelKind EffectivePanels =>
-        (_visiblePanels & PanelKind.CpuCores) != 0
-            ? PanelKind.CpuCores
-            : _performanceMode && FpsSampler.GameActive
-                ? PanelKind.Performance | PanelKind.Fps | PanelKind.System | PanelKind.Temperature
-                : _visiblePanels;
+        _renderLayout?.Visible ?? (PerformanceLayout ? _gameLayout?.Visible ?? LegacyGamePanels : _visiblePanels);
 
     // Tableau effectivement affiché : retenu dans la configuration courante.
     private static bool IsVisible(PanelKind kind) => (EffectivePanels & kind) != 0;
@@ -1354,6 +1405,9 @@ internal static class Program
     {
         Font natural = ClockFont();
         float wanted = panelHeight - 16f;
+        if (PanelWidthPercent < MaxPanelWidthPercent)
+            wanted = Math.Min(wanted,
+                natural.GetHeight(g) * (PanelWidthPx - 16f) * PanelWidthScale / ClockTargetWidth);
         if (natural.GetHeight(g) <= wanted)
             return natural;
 
@@ -1396,12 +1450,16 @@ internal static class Program
     // Hauteurs effectives des tableaux visibles : l'horloge se réduit si la pile déborde
     // de l'écran, et les tableaux à graphique s'étirent s'il reste de la place, pour
     // occuper toute la hauteur disponible.
-    private static Dictionary<PanelKind, float> ComputeHeights(Graphics g, int driveCount)
+    private static Dictionary<PanelKind, float> ComputeHeights(Graphics g, int driveCount) =>
+        ComputeHeights(PanelOrder, EffectivePanels, AutoHeightPanels, g, driveCount);
+
+    internal static Dictionary<PanelKind, float> ComputeHeights(PanelKind[] order,
+        PanelKind visible, PanelKind autoHeight, Graphics g, int driveCount)
     {
         var heights = new Dictionary<PanelKind, float>();
-        foreach (PanelKind kind in PanelOrder)
+        foreach (PanelKind kind in order)
         {
-            if (IsVisible(kind))
+            if ((visible & kind) != 0)
                 heights[kind] = NaturalPanelHeight(kind, g, driveCount);
         }
 
@@ -1427,7 +1485,7 @@ internal static class Program
             {
                 if (!heights.TryGetValue(kind, out float height))
                     continue;
-                if (IsAutoHeightPanel(kind) && (_autoHeightPanels & kind) == 0)
+                if (IsAutoHeightPanel(kind) && (autoHeight & kind) == 0)
                     continue;
                 stretchable += height;
             }
@@ -1439,7 +1497,7 @@ internal static class Program
                 {
                     if (!heights.TryGetValue(kind, out float height))
                         continue;
-                    if (IsAutoHeightPanel(kind) && (_autoHeightPanels & kind) == 0)
+                    if (IsAutoHeightPanel(kind) && (autoHeight & kind) == 0)
                         continue;
                     heights[kind] = height + extra * height / stretchable;
                 }
@@ -1497,7 +1555,7 @@ internal static class Program
     // Origine de la pile : en haut de l'écran ou collée en bas.
     private static float StackTop(Graphics g, int driveCount)
     {
-        if (_alignment == PanelAlignment.Top)
+        if (Alignment == PanelAlignment.Top)
             return PanelTop;
 
         float top = PanelHeight - PanelBottom - StackHeight(g, driveCount);
@@ -1555,9 +1613,9 @@ internal static class Program
             LineAlignment = StringAlignment.Center,
         };
 
-        g.DrawString("MODE PERFORMANCE ACTIVE", titleFont, titleBrush,
+        DrawPanelText(g, CompactPanels ? "MODE PERFORMANCE" : "MODE PERFORMANCE ACTIVE", titleFont, titleBrush,
             new RectangleF(PanelLeft, top + 5, PanelWidthPx, 24), center);
-        g.DrawString("FPS · Système · Températures", smallFont, smallBrush,
+        DrawPanelText(g, CompactPanels ? "FPS · Système · Temp." : "FPS · Système · Températures", smallFont, smallBrush,
             new RectangleF(PanelLeft, top + 31, PanelWidthPx, 16), center);
     }
 
@@ -1574,6 +1632,17 @@ internal static class Program
         StringFormat format = StringFormat.GenericTypographic;
 
         string text = time.ToString("HH:mm", CultureInfo.InvariantCulture);
+        if (PanelWidthPercent < MaxPanelWidthPercent)
+        {
+            using var center = new StringFormat(format)
+            {
+                Alignment = StringAlignment.Center,
+                LineAlignment = StringAlignment.Center,
+            };
+            DrawPanelText(g, text, font, brush, panel, center);
+            return;
+        }
+
         SizeF size = g.MeasureString(text, font, PointF.Empty, format);
         g.DrawString(text, font, brush,
             PanelLeft + (PanelWidthPx - size.Width) / 2f,
@@ -1637,23 +1706,45 @@ internal static class Program
         };
 
         float headerY = top + DiskPadTop;
-        g.DrawString("Disque", headerFont, headerBrush, new RectangleF(20, headerY, 110, DiskHeaderHeight), near);
-        g.DrawString("Total", headerFont, headerBrush, new RectangleF(130, headerY, 68, DiskHeaderHeight), right);
-        g.DrawString("Utilisé", headerFont, headerBrush, new RectangleF(198, headerY, 74, DiskHeaderHeight), right);
-        g.DrawString("Libre", headerFont, headerBrush, new RectangleF(272, headerY, 68, DiskHeaderHeight), right);
+        bool compact = CompactPanels;
+        DrawPanelText(g, compact ? "Disques" : "Disque", headerFont, headerBrush,
+            new RectangleF(20, headerY, 110, DiskHeaderHeight), near);
+        if (!compact)
+        {
+            DrawPanelText(g, "Total", headerFont, headerBrush, new RectangleF(130, headerY, 68, DiskHeaderHeight), right);
+            DrawPanelText(g, "Utilisé", headerFont, headerBrush, new RectangleF(198, headerY, 74, DiskHeaderHeight), right);
+            DrawPanelText(g, "Libre", headerFont, headerBrush, new RectangleF(272, headerY, 68, DiskHeaderHeight), right);
+        }
 
         float y = headerY + DiskHeaderHeight;
         foreach (DriveSnapshot drive in drives)
         {
-            g.DrawString(drive.Letter, driveFont, driveBrush, new RectangleF(20, y, 20, DiskRowHeight), near);
-            g.DrawString(drive.Label, labelFont, labelBrush, new RectangleF(40, y, 90, DiskRowHeight), near);
-            g.DrawString(FormatSize(drive.Total), valueFont, totalBrush, new RectangleF(130, y, 68, DiskRowHeight), right);
-            g.DrawString(FormatSize(drive.Used), valueFont, usedBrush, new RectangleF(198, y, 74, DiskRowHeight), right);
             // Espace faible : moins de 10 % libre ou moins de 5 Go.
             bool low = drive.Total > 0
                 && (drive.Free < 5L * 1024 * 1024 * 1024 || drive.Free < drive.Total / 10);
-            g.DrawString(FormatSize(drive.Free), valueFont, low ? LowSpaceBrush : freeBrush,
-                new RectangleF(272, y, 68, DiskRowHeight), right);
+            Brush availableBrush = low ? LowSpaceBrush : freeBrush;
+            if (compact)
+            {
+                DrawPanelText(g, drive.Letter + " " + drive.Label, driveFont, driveBrush,
+                    new RectangleF(20, y, 182, 15), near);
+                DrawPanelText(g, "U. " + FormatSize(drive.Used), Ui.Small, usedBrush,
+                    new RectangleF(208, y, 132, 15), right);
+                DrawPanelText(g, "Libre " + FormatSize(drive.Free), Ui.Small, availableBrush,
+                    new RectangleF(20, y + 15, 174, 15), near);
+                DrawPanelText(g, "/ " + FormatSize(drive.Total), Ui.Small, totalBrush,
+                    new RectangleF(198, y + 15, 142, 15), right);
+            }
+            else
+            {
+                DrawPanelText(g, drive.Letter, driveFont, driveBrush, new RectangleF(20, y, 20, DiskRowHeight), near);
+                DrawPanelText(g, drive.Label, labelFont, labelBrush, new RectangleF(40, y, 90, DiskRowHeight), near);
+                DrawPanelText(g, FormatSize(drive.Total), valueFont, totalBrush,
+                    new RectangleF(130, y, 68, DiskRowHeight), right);
+                DrawPanelText(g, FormatSize(drive.Used), valueFont, usedBrush,
+                    new RectangleF(198, y, 74, DiskRowHeight), right);
+                DrawPanelText(g, FormatSize(drive.Free), valueFont, availableBrush,
+                    new RectangleF(272, y, 68, DiskRowHeight), right);
+            }
             y += DiskRowHeight;
         }
     }
@@ -1662,7 +1753,7 @@ internal static class Program
     private static void DrawTrafficPanel(Graphics g, TrafficSampler? traffic, float top, int driveCount)
     {
         const float graphLeft = 20f;
-        const float graphTopOffset = 36f;
+        float graphTopOffset = CompactPanels ? 46f : 36f;
         const float graphWidth = 320f;
 
         float height = PanelHeightOf(PanelKind.Network, g, driveCount);
@@ -1683,16 +1774,19 @@ internal static class Program
         using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
         using var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
 
-        g.DrawString("Réseau", titleFont, headerBrush, new RectangleF(20, top + 6, 80, 18), near);
+        bool compact = CompactPanels;
+        DrawPanelText(g, "Réseau", titleFont, headerBrush, new RectangleF(20, top + 6, compact ? 140 : 80, 18), near);
 
         double downNow = traffic?.DownNow ?? 0;
         double upNow = traffic?.UpNow ?? 0;
         downBrush.Color = SpeedColor(downNow / DownColorScale, true);
         upBrush.Color = SpeedColor(upNow / UpColorScale, false);
-        g.DrawString("▼ " + FormatRate(downNow), valueFont, downBrush,
-            new RectangleF(100, top + 4, 130, 20), right);
-        g.DrawString("▲ " + FormatRate(upNow), valueFont, upBrush,
-            new RectangleF(232, top + 4, 110, 20), right);
+        float rateY = top + (compact ? 23f : 4f);
+        DrawPanelText(g, "▼ " + FormatRate(downNow), valueFont, downBrush,
+            compact ? new RectangleF(20, rateY, 156, 20) : new RectangleF(100, rateY, 130, 20),
+            compact ? near : right);
+        DrawPanelText(g, "▲ " + FormatRate(upNow), valueFont, upBrush,
+            new RectangleF(compact ? 182 : 232, rateY, compact ? 158 : 110, 20), right);
 
         var graph = new RectangleF(graphLeft, top + graphTopOffset, graphWidth, graphHeight);
         float bottom = graph.Bottom;
@@ -1730,8 +1824,9 @@ internal static class Program
         }
 
         // Échelle du graphique (valeur haute), dessinée au-dessus des courbes.
-        g.DrawString(FormatRate(max), scaleFont, scaleBrush,
-            new RectangleF(rightEdge - 90, graph.Top + 1, 90, 10), right);
+        float scaleWidth = compact ? 150f : 90f;
+        DrawPanelText(g, FormatRate(max), scaleFont, scaleBrush,
+            new RectangleF(rightEdge - scaleWidth, graph.Top + 1, scaleWidth, 10), right);
     }
 
     // Panneau « FPS du jeu » : images par seconde du jeu au premier plan + courbe sur 60 s.
@@ -1744,7 +1839,8 @@ internal static class Program
         // En mode performance, le panneau s'étire : le graphique occupe toute la place
         // laissée entre l'en-tête et la ligne de statistiques.
         float height = PanelHeightOf(PanelKind.Fps, g, driveCount);
-        float graphHeight = height - graphTopOffset - 30f;
+        bool compact = CompactPanels;
+        float graphHeight = height - graphTopOffset - (compact ? 38f : 30f);
 
         var panel = new RectangleF(PanelLeft, top, PanelWidthPx, height);
         DrawPanelBackground(g, panel);
@@ -1757,16 +1853,18 @@ internal static class Program
 
         using var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
 
-        g.DrawString("FPS du jeu", titleFont, headerBrush, new RectangleF(20, top + 6, 80, 18), near);
-        g.DrawString(FpsSampler.GameName, scaleFont, scaleBrush,
-            new RectangleF(100, top + 6, 240, 18), near);
+        bool playing = FpsSampler.GameActive;
+        DrawPanelText(g, compact ? "FPS" : "FPS du jeu", titleFont, headerBrush,
+            new RectangleF(20, top + 6, 80, 18), near);
+        DrawPanelText(g, playing ? FpsSampler.GameName : "En attente d’un jeu", scaleFont, scaleBrush,
+            new RectangleF(compact ? 80 : 100, top + 6, compact ? 260 : 240, 18), near);
 
         var graph = new RectangleF(graphLeft, top + graphTopOffset, graphWidth, graphHeight);
         float bottom = graph.Bottom;
         float rightEdge = graph.Right;
 
         // Échelle 0-200 FPS par défaut, agrandie par pas de 50 si le jeu la dépasse.
-        int count = FpsSampler.Count;
+        int count = playing ? FpsSampler.Count : 0;
         double peak = 0;
         for (int i = 0; i < count; i++)
             peak = Math.Max(peak, FpsSampler.At(i));
@@ -1787,24 +1885,31 @@ internal static class Program
         else
             g.DrawLine(Ui.FlatPen, graphLeft, bottom - 1, rightEdge, bottom - 1);
 
-        if (!FpsSampler.Capturing)
-            g.DrawString("capture inactive", scaleFont, scaleBrush,
-                new RectangleF(graphLeft, graph.Top + 1, 120, 10), near);
+        if (playing && !FpsSampler.Capturing)
+            DrawPanelText(g, "capture inactive", scaleFont, scaleBrush,
+                new RectangleF(graphLeft, graph.Top + 1, compact ? 240 : 120, 10), near);
 
         // Nombre de FPS en filigrane jaune au centre du graphique.
-        DrawFpsWatermark(g, graph, graphHeight);
+        if (playing)
+            DrawFpsWatermark(g, graph, graphHeight);
 
         // Statistiques de la partie : moyenne, 1 % low, 0,1 % low et minimum.
-        FpsSampler.SessionStats stats = FpsSampler.Stats();
+        FpsSampler.SessionStats stats = playing ? FpsSampler.Stats() : default;
         Font statsFont = Ui.Small;
-        string statsText = stats.Average > 0
-            ? "moy " + stats.Average.ToString("0", CultureInfo.InvariantCulture)
-                + " · 1 % " + stats.Low1.ToString("0", CultureInfo.InvariantCulture)
-                + " · 0,1 % " + stats.Low01.ToString("0", CultureInfo.InvariantCulture)
-                + " · min " + stats.Min.ToString("0", CultureInfo.InvariantCulture)
-            : "aucune image mesurée";
-        g.DrawString(statsText, statsFont, scaleBrush,
-            new RectangleF(20, top + height - 26, 320, 14), near);
+        string statsText = "aucune image mesurée";
+        if (stats.Average > 0)
+        {
+            string first = "moy " + stats.Average.ToString("0", CultureInfo.InvariantCulture)
+                + " · 1 % " + stats.Low1.ToString("0", CultureInfo.InvariantCulture);
+            string second = "0,1 % " + stats.Low01.ToString("0", CultureInfo.InvariantCulture)
+                + " · min " + stats.Min.ToString("0", CultureInfo.InvariantCulture);
+            if (compact)
+                DrawPanelText(g, first, statsFont, scaleBrush,
+                    new RectangleF(20, top + height - 33, 320, 14), near);
+            statsText = compact ? second : first + " · " + second;
+        }
+        DrawPanelText(g, statsText, statsFont, scaleBrush,
+            new RectangleF(20, top + height - (compact ? 19 : 26), 320, 14), near);
     }
 
     // Remplit l'aire sous la courbe des FPS puis trace la courbe, colorée selon le
@@ -1897,7 +2002,7 @@ internal static class Program
             // Le nombre reste sur une seule ligne et occupe au plus la largeur du
             // graphique : sa taille suit la hauteur disponible puis la largeur.
             int size = Math.Max(16, (int)Math.Round(graphHeight * 0.45f));
-            float maxWidth = Math.Max(1f, graph.Width - 12f);
+            float maxWidth = Math.Max(1f, graph.Width * PanelWidthScale - 12f);
             for (int attempt = 0; attempt < 8; attempt++)
             {
                 using var probe = new Font("Segoe UI", size, FontStyle.Bold, GraphicsUnit.Pixel);
@@ -1915,7 +2020,7 @@ internal static class Program
             }
 
             using var brush = new SolidBrush(Color.FromArgb(130, 251, 191, 36));
-            g.DrawString(text, _fpsWatermarkFont, brush, graph, center);
+            DrawPanelText(g, text, _fpsWatermarkFont, brush, graph, center);
         }
     }
 
@@ -1948,7 +2053,8 @@ internal static class Program
         using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
         using var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
 
-        g.DrawString("Système", titleFont, headerBrush, new RectangleF(20, top + 6, 90, 18), near);
+        DrawPanelText(g, "Système", titleFont, headerBrush,
+            new RectangleF(20, top + 6, CompactPanels ? 130 : 90, 18), near);
 
         var graph = new RectangleF(graphLeft, top + graphTopOffset, graphWidth, graphHeight);
 
@@ -1976,22 +2082,32 @@ internal static class Program
             g.DrawLine(flat, graph.Left, graph.Bottom - 1, graph.Right, graph.Bottom - 1);
         }
 
-        g.DrawString("100 %", scaleFont, scaleBrush,
-            new RectangleF(graph.Right - 60, graph.Top + 1, 60, 10), right);
+        float scaleWidth = CompactPanels ? 100f : 60f;
+        DrawPanelText(g, "100 %", scaleFont, scaleBrush,
+            new RectangleF(graph.Right - scaleWidth, graph.Top + 1, scaleWidth, 10), right);
 
         // Légende sous le graphique (trois lignes) : pourcentages puis débit disque.
         float legendY = top + height - 64f;
-        g.DrawString("CPU " + FormatPercent(system?.CpuNow ?? 0), valueFont, cpuBrush,
+        DrawPanelText(g, "CPU " + FormatPercent(system?.CpuNow ?? 0), valueFont, cpuBrush,
             new RectangleF(20, legendY, 145, 18), near);
-        g.DrawString("RAM " + FormatPercent(system?.RamNow ?? 0), valueFont, ramBrush,
+        DrawPanelText(g, "RAM " + FormatPercent(system?.RamNow ?? 0), valueFont, ramBrush,
             new RectangleF(175, legendY, 145, 18), near);
-        g.DrawString("DISK " + FormatPercent(system?.DiskNow ?? 0), valueFont, diskBrush,
+        DrawPanelText(g, (CompactPanels ? "Disq. " : "DISK ") + FormatPercent(system?.DiskNow ?? 0), valueFont, diskBrush,
             new RectangleF(20, legendY + 20, 145, 18), near);
-        g.DrawString("GPU " + FormatPercent(system?.GpuNow ?? 0), valueFont, gpuBrush,
+        DrawPanelText(g, "GPU " + FormatPercent(system?.GpuNow ?? 0), valueFont, gpuBrush,
             new RectangleF(175, legendY + 20, 145, 18), near);
-        g.DrawString("L " + FormatRate(system?.DiskReadNow ?? 0)
-                + " · É " + FormatRate(system?.DiskWriteNow ?? 0),
-            Ui.Regular11, diskBrush, new RectangleF(20, legendY + 40, 320, 18), near);
+        string read = "L " + FormatRate(system?.DiskReadNow ?? 0);
+        string write = "É " + FormatRate(system?.DiskWriteNow ?? 0);
+        if (CompactPanels)
+        {
+            DrawPanelText(g, read, Ui.Small, diskBrush, new RectangleF(20, legendY + 40, 156, 18), near);
+            DrawPanelText(g, write, Ui.Small, diskBrush, new RectangleF(182, legendY + 40, 158, 18), near);
+        }
+        else
+        {
+            DrawPanelText(g, read + " · " + write, Ui.Regular11, diskBrush,
+                new RectangleF(20, legendY + 40, 320, 18), near);
+        }
     }
 
     // Panneau « Températures » : CPU, GPU et SSD, avec une jauge dont la
@@ -2012,14 +2128,15 @@ internal static class Program
 
         using var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
 
-        g.DrawString("Températures", titleFont, headerBrush,
-            new RectangleF(20, top + 7, 110, 16), near);
+        bool compact = CompactPanels;
+        DrawPanelText(g, "Températures", titleFont, headerBrush,
+            new RectangleF(20, top + 7, compact ? 220 : 110, 16), near);
 
         IReadOnlyList<ThermalInfo.Row> rows = ThermalInfo.Rows;
         if (rows.Count == 0)
         {
-            g.DrawString("Indisponible", labelFont, emptyBrush,
-                new RectangleF(20, top + 30, 120, 14), near);
+            DrawPanelText(g, "Indisponible", labelFont, emptyBrush,
+                new RectangleF(20, top + 30, compact ? 260 : 120, 14), near);
             return;
         }
 
@@ -2029,17 +2146,23 @@ internal static class Program
             float y = top + 30 + i * 26;
             Color color = TemperatureColor(row.Value);
 
-            g.DrawString(row.Label, labelFont, headerBrush,
-                new RectangleF(20, y, 42, 14), near);
-
             SolidBrush valueBrush = Ui.Mutable;
             valueBrush.Color = color;
-            g.DrawString(Math.Round(row.Value).ToString("0", CultureInfo.InvariantCulture) + " °C",
-                valueFont, valueBrush, new RectangleF(62, y, 62, 14), near);
+            string value = Math.Round(row.Value).ToString("0", CultureInfo.InvariantCulture) + " °C";
+            if (compact)
+            {
+                DrawPanelText(g, row.Label + " " + value, valueFont, valueBrush,
+                    new RectangleF(20, y, 220, 18), near);
+            }
+            else
+            {
+                DrawPanelText(g, row.Label, labelFont, headerBrush, new RectangleF(20, y, 42, 14), near);
+                DrawPanelText(g, value, valueFont, valueBrush, new RectangleF(62, y, 62, 14), near);
+            }
 
             // Jauge : fond sombre + remplissage proportionnel (20 °C -> 90 °C).
-            const float trackLeft = 140f;
-            const float trackWidth = 192f;
+            float trackLeft = compact ? 246f : 140f;
+            float trackWidth = 332f - trackLeft;
             float trackY = y + 7f;
             g.FillRectangle(trackBrush, trackLeft, trackY, trackWidth, 4f);
 
@@ -2065,9 +2188,9 @@ internal static class Program
         using var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
         using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
 
-        g.DrawString("Mise en veille", titleFont, headerBrush,
+        DrawPanelText(g, CompactPanels ? "Veille" : "Mise en veille", titleFont, headerBrush,
             new RectangleF(20, top + 6, 150, 16), near);
-        g.DrawString(SleepTargetLabel(sleep.Target), smallFont, headerBrush,
+        DrawPanelText(g, SleepTargetLabel(sleep.Target), smallFont, headerBrush,
             new RectangleF(190, top + 6, 130, 16), right);
 
         string text;
@@ -2103,7 +2226,7 @@ internal static class Program
 
         SolidBrush valueBrush = Ui.Mutable;
         valueBrush.Color = color;
-        g.DrawString(text, valueFont, valueBrush,
+        DrawPanelText(g, text, valueFont, valueBrush,
             new RectangleF(20, top + 22, 300, 24), near);
 
         // Barre de progression : temps écoulé depuis la dernière activité.
@@ -2140,7 +2263,7 @@ internal static class Program
             Trimming = StringTrimming.EllipsisCharacter,
         };
 
-        g.DrawString("Matériel", titleFont, headerBrush, new RectangleF(20, top + 6, 120, 16), near);
+        DrawPanelText(g, "Matériel", titleFont, headerBrush, new RectangleF(20, top + 6, 120, 16), near);
 
         IReadOnlyList<HardwareInfo.Line> lines = HardwareInfo.Lines;
         for (int i = 0; i < lines.Count; i++)
@@ -2149,7 +2272,7 @@ internal static class Program
             SolidBrush dot = Ui.Mutable;
             dot.Color = lines[i].Color;
             g.FillEllipse(dot, 20f, y + 6f, 7f, 7f);
-            g.DrawString(lines[i].Text, lineFont, textBrush, new RectangleF(32, y, 308, 18), near);
+            DrawPanelText(g, lines[i].Text, lineFont, textBrush, new RectangleF(32, y, 308, 18), near);
         }
     }
 
@@ -2170,13 +2293,13 @@ internal static class Program
         using var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
         using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
 
-        g.DrawString("Ventilateurs", titleFont, headerBrush,
+        DrawPanelText(g, "Ventilateurs", titleFont, headerBrush,
             new RectangleF(20, top + 6, 150, 16), near);
 
         IReadOnlyList<ThermalInfo.FanReading> fans = ThermalInfo.Fans;
         if (fans.Count == 0)
         {
-            g.DrawString("Indisponible", labelFont, emptyBrush,
+            DrawPanelText(g, "Indisponible", labelFont, emptyBrush,
                 new RectangleF(20, top + 30, 160, 14), near);
             return;
         }
@@ -2190,7 +2313,7 @@ internal static class Program
         for (int i = 0; i < rows.Length; i++)
         {
             float y = top + 28 + i * 21;
-            g.DrawString(rows[i].Label, labelFont, headerBrush,
+            DrawPanelText(g, rows[i].Label, labelFont, headerBrush,
                 new RectangleF(20, y, 100, 14), near);
 
             string text = rows[i].Rpm is double rpm
@@ -2201,11 +2324,11 @@ internal static class Program
                 : Theme.Current.Header;
             SolidBrush valueBrush = Ui.Mutable;
             valueBrush.Color = color;
-            g.DrawString(text, valueFont, valueBrush,
-                new RectangleF(250, y, 94, 14), right);
+            DrawPanelText(g, text, valueFont, valueBrush,
+                CompactPanels ? new RectangleF(208, y, 136, 14) : new RectangleF(250, y, 94, 14), right);
 
             const float barLeft = 130f;
-            const float barWidth = 130f;
+            float barWidth = CompactPanels ? 72f : 130f;
             float barY = y + 7f;
             g.FillRectangle(trackBrush, barLeft, barY, barWidth, 3f);
             if (rows[i].Rpm is double current && current > 0)
@@ -2234,37 +2357,42 @@ internal static class Program
         using var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
         using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
 
-        g.DrawString("Alimentation", titleFont, headerBrush,
+        DrawPanelText(g, "Alimentation", titleFont, headerBrush,
             new RectangleF(20, top + 6, 150, 16), near);
 
         if (ThermalInfo.CpuPowerWatts <= 0 && ThermalInfo.GpuPowerWatts <= 0)
         {
-            g.DrawString("Indisponible", labelFont, emptyBrush,
+            DrawPanelText(g, "Indisponible", labelFont, emptyBrush,
                 new RectangleF(20, top + 30, 160, 14), near);
             return;
         }
 
         float rowY = top + 28;
-        g.DrawString("CPU", labelFont, headerBrush, new RectangleF(20, rowY, 40, 14), near);
-        SolidBrush cpuBrush = Ui.Mutable;
-        cpuBrush.Color = Theme.Current.Cpu;
-        g.DrawString(FormatWatts(ThermalInfo.CpuPowerWatts), valueFont, cpuBrush,
-            new RectangleF(62, rowY, 100, 18), near);
-
-        g.DrawString("GPU", labelFont, headerBrush, new RectangleF(190, rowY, 40, 14), near);
-        SolidBrush gpuBrush = Ui.Mutable;
-        gpuBrush.Color = Theme.Current.Gpu;
-        g.DrawString(FormatWatts(ThermalInfo.GpuPowerWatts), valueFont, gpuBrush,
-            new RectangleF(232, rowY, 100, 18), near);
+        SolidBrush cpuBrush = Ui.Cpu;
+        SolidBrush gpuBrush = Ui.Gpu;
+        string cpu = FormatWatts(ThermalInfo.CpuPowerWatts);
+        string gpu = FormatWatts(ThermalInfo.GpuPowerWatts);
+        if (CompactPanels)
+        {
+            DrawPanelText(g, "CPU " + cpu, valueFont, cpuBrush, new RectangleF(20, rowY, 156, 18), near);
+            DrawPanelText(g, "GPU " + gpu, valueFont, gpuBrush, new RectangleF(182, rowY, 158, 18), near);
+        }
+        else
+        {
+            DrawPanelText(g, "CPU", labelFont, headerBrush, new RectangleF(20, rowY, 40, 14), near);
+            DrawPanelText(g, cpu, valueFont, cpuBrush, new RectangleF(62, rowY, 100, 18), near);
+            DrawPanelText(g, "GPU", labelFont, headerBrush, new RectangleF(190, rowY, 40, 14), near);
+            DrawPanelText(g, gpu, valueFont, gpuBrush, new RectangleF(232, rowY, 100, 18), near);
+        }
 
         float totalY = top + 50;
-        g.DrawString("Total estimé", labelFont, headerBrush,
-            new RectangleF(20, totalY, 120, 14), near);
+        DrawPanelText(g, "Total estimé", labelFont, headerBrush,
+            new RectangleF(20, totalY, CompactPanels ? 180 : 120, 14), near);
         SolidBrush totalBrush = Ui.Mutable;
         totalBrush.Color = Theme.Current.Accent2;
-        g.DrawString(FormatWatts(ThermalInfo.PowerEstimate(
+        DrawPanelText(g, FormatWatts(ThermalInfo.PowerEstimate(
                 ThermalInfo.CpuPowerWatts, ThermalInfo.GpuPowerWatts)), valueFont, totalBrush,
-            new RectangleF(140, totalY, 180, 18), right);
+            CompactPanels ? new RectangleF(204, totalY, 136, 18) : new RectangleF(140, totalY, 180, 18), right);
 
         var parts = new List<string>();
         if (ThermalInfo.CpuCoreVoltage > 0)
@@ -2280,7 +2408,7 @@ internal static class Program
         if (ThermalInfo.Board12V is double v12)
             parts.Add("+12 V " + FormatDecimal(v12, "0.00") + " V");
 
-        g.DrawString(parts.Count > 0 ? string.Join(" · ", parts) : "Tensions indisponibles",
+        DrawPanelText(g, parts.Count > 0 ? string.Join(" · ", parts) : "Tensions indisponibles",
             smallFont, Ui.ScaleBrush, new RectangleF(20, top + 76, 320, 14), near);
     }
 
@@ -2300,22 +2428,22 @@ internal static class Program
         using var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
         using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
 
-        g.DrawString("GPU avancé", titleFont, headerBrush,
+        DrawPanelText(g, "GPU avancé", titleFont, headerBrush,
             new RectangleF(20, top + 6, 150, 16), near);
 
         if (ThermalInfo.GpuCoreClockMhz <= 0 && ThermalInfo.GpuHotSpotTemp <= 0)
         {
-            g.DrawString("Indisponible", labelFont, emptyBrush,
+            DrawPanelText(g, "Indisponible", labelFont, emptyBrush,
                 new RectangleF(20, top + 30, 160, 14), near);
             return;
         }
 
         void Temperature(string label, double value, float x)
         {
-            g.DrawString(label, labelFont, headerBrush, new RectangleF(x, top + 24, 100, 12), near);
+            DrawPanelText(g, label, labelFont, headerBrush, new RectangleF(x, top + 24, 100, 12), near);
             SolidBrush brush = Ui.Mutable;
             brush.Color = value > 0 ? TemperatureColor(value) : Theme.Current.Header;
-            g.DrawString(value > 0
+            DrawPanelText(g, value > 0
                     ? Math.Round(value).ToString("0", CultureInfo.InvariantCulture) + " °C"
                     : "—",
                 valueFont, brush, new RectangleF(x, top + 36, 100, 16), near);
@@ -2326,40 +2454,45 @@ internal static class Program
         Temperature("Mémoire", ThermalInfo.GpuMemoryTemp, 240);
 
         float row2 = top + 58;
-        g.DrawString("VRM", labelFont, headerBrush, new RectangleF(20, row2, 100, 12), near);
+        DrawPanelText(g, "VRM", labelFont, headerBrush, new RectangleF(20, row2, 100, 12), near);
         SolidBrush vrmBrush = Ui.Mutable;
         vrmBrush.Color = ThermalInfo.GpuVrmTemp > 0 ? TemperatureColor(ThermalInfo.GpuVrmTemp) : Theme.Current.Header;
-        g.DrawString(ThermalInfo.GpuVrmTemp > 0
+        DrawPanelText(g, ThermalInfo.GpuVrmTemp > 0
                 ? Math.Round(ThermalInfo.GpuVrmTemp).ToString("0", CultureInfo.InvariantCulture) + " °C"
                 : "—",
             valueFont, vrmBrush, new RectangleF(20, row2 + 12, 100, 16), near);
 
-        g.DrawString("Ventilateur", labelFont, headerBrush, new RectangleF(130, row2, 100, 12), near);
-        g.DrawString(Math.Round(ThermalInfo.GpuFanRpm).ToString("0", CultureInfo.InvariantCulture) + " tr/min",
+        DrawPanelText(g, CompactPanels ? "Ventilo" : "Ventilateur", labelFont, headerBrush,
+            new RectangleF(130, row2, 100, 12), near);
+        DrawPanelText(g, Math.Round(ThermalInfo.GpuFanRpm).ToString("0", CultureInfo.InvariantCulture)
+                + (CompactPanels ? " rpm" : " tr/min"),
             valueFont, Ui.Value, new RectangleF(130, row2 + 12, 110, 16), near);
 
-        g.DrawString("Charge", labelFont, headerBrush, new RectangleF(240, row2, 100, 12), near);
-        g.DrawString(FormatPercent(ThermalInfo.GpuLoadPercent),
+        DrawPanelText(g, "Charge", labelFont, headerBrush, new RectangleF(240, row2, 100, 12), near);
+        DrawPanelText(g, FormatPercent(ThermalInfo.GpuLoadPercent),
             valueFont, Ui.Gpu, new RectangleF(240, row2 + 12, 100, 16), near);
 
         float row3 = top + 90;
-        g.DrawString("Coeur " + Math.Round(ThermalInfo.GpuCoreClockMhz).ToString("0", CultureInfo.InvariantCulture)
+        DrawPanelText(g, "Coeur " + Math.Round(ThermalInfo.GpuCoreClockMhz).ToString("0", CultureInfo.InvariantCulture)
                 + " MHz", valueFont, Ui.Cpu, new RectangleF(20, row3, 160, 16), near);
-        g.DrawString("Mém. " + Math.Round(ThermalInfo.GpuMemoryClockMhz).ToString("0", CultureInfo.InvariantCulture)
+        DrawPanelText(g, "Mém. " + Math.Round(ThermalInfo.GpuMemoryClockMhz).ToString("0", CultureInfo.InvariantCulture)
                 + " MHz", valueFont, Ui.Ram, new RectangleF(190, row3, 150, 16), near);
 
         double totalGb = ThermalInfo.GpuMemoryBytes / 1073741824.0;
         double usedGb = ThermalInfo.GpuMemoryUsedBytes / 1073741824.0;
         float vramY = top + 110;
-        g.DrawString("VRAM " + FormatDecimal(usedGb, "0.0") + " / " + FormatDecimal(totalGb, "0.0") + " Go",
-            labelFont, Ui.ScaleBrush, new RectangleF(20, vramY, 180, 12), near);
-        g.FillRectangle(trackBrush, 200f, vramY + 5f, 120f, 3f);
+        DrawPanelText(g, "VRAM " + FormatDecimal(usedGb, "0.0") + " / " + FormatDecimal(totalGb, "0.0") + " Go",
+            labelFont, Ui.ScaleBrush, new RectangleF(20, vramY, CompactPanels ? 320 : 180, 12), near);
+        float barLeft = CompactPanels ? 20f : 200f;
+        float barWidth = CompactPanels ? 320f : 120f;
+        float barY = vramY + (CompactPanels ? 14f : 5f);
+        g.FillRectangle(trackBrush, barLeft, barY, barWidth, 3f);
         if (totalGb > 0)
         {
             double ratio = Math.Clamp(usedGb / totalGb, 0.0, 1.0);
             SolidBrush fill = Ui.MutableAlt;
             fill.Color = ratio > 0.9 ? Color.FromArgb(239, 68, 68) : Theme.Current.Gpu;
-            g.FillRectangle(fill, 200f, vramY + 5f, (float)(120 * ratio), 3f);
+            g.FillRectangle(fill, barLeft, barY, (float)(barWidth * ratio), 3f);
         }
     }
 
@@ -2383,54 +2516,62 @@ internal static class Program
         };
         using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
 
-        g.DrawString("SSD", titleFont, headerBrush, new RectangleF(20, top + 6, 60, 16), near);
-        g.DrawString("Temp", Ui.Small, Ui.ScaleBrush, new RectangleF(140, top + 7, 44, 14), right);
-        g.DrawString("Usure", Ui.Small, Ui.ScaleBrush, new RectangleF(190, top + 7, 48, 14), right);
-        g.DrawString("Heures", Ui.Small, Ui.ScaleBrush, new RectangleF(244, top + 7, 60, 14), right);
-        g.DrawString("Err", Ui.Small, Ui.ScaleBrush, new RectangleF(310, top + 7, 30, 14), right);
+        bool compact = CompactPanels;
+        DrawPanelText(g, "SSD", titleFont, headerBrush, new RectangleF(20, top + 6, 60, 16), near);
+        if (!compact)
+        {
+            DrawPanelText(g, "Temp", Ui.Small, Ui.ScaleBrush, new RectangleF(140, top + 7, 44, 14), right);
+            DrawPanelText(g, "Usure", Ui.Small, Ui.ScaleBrush, new RectangleF(190, top + 7, 48, 14), right);
+            DrawPanelText(g, "Heures", Ui.Small, Ui.ScaleBrush, new RectangleF(244, top + 7, 60, 14), right);
+            DrawPanelText(g, "Err", Ui.Small, Ui.ScaleBrush, new RectangleF(310, top + 7, 30, 14), right);
+        }
 
         IReadOnlyList<ThermalInfo.StorageReading> storages = ThermalInfo.Storages;
         if (storages.Count == 0)
         {
-            g.DrawString("Indisponible", nameFont, emptyBrush,
+            DrawPanelText(g, "Indisponible", nameFont, emptyBrush,
                 new RectangleF(20, top + 30, 160, 14), near);
             return;
         }
 
         if (storages.Count > 3)
-            g.DrawString("+" + (storages.Count - 3), Ui.Small, Ui.ScaleBrush,
-                new RectangleF(80, top + 7, 50, 14), near);
+            DrawPanelText(g, "+" + (storages.Count - 3), Ui.Small, Ui.ScaleBrush,
+                new RectangleF(80, top + 7, compact ? 100 : 50, 14), near);
 
         int count = Math.Min(3, storages.Count);
         for (int i = 0; i < count; i++)
         {
             ThermalInfo.StorageReading disk = storages[i];
-            float y = top + 28 + i * 21;
-            g.DrawString(disk.Name, nameFont, Ui.Value, new RectangleF(20, y, 118, 16), near);
-
+            string temperature = disk.Temperature > 0
+                ? Math.Round(disk.Temperature).ToString("0", CultureInfo.InvariantCulture) + " °C" : "—";
+            string wear = disk.WearPercent >= 0
+                ? Math.Round(disk.WearPercent).ToString("0", CultureInfo.InvariantCulture) + " %" : "—";
+            string hours = disk.PowerOnHours >= 0
+                ? Math.Round(disk.PowerOnHours).ToString("0", CultureInfo.InvariantCulture) + " h" : "—";
+            string errors = disk.MediaErrors is double value
+                ? Math.Round(value).ToString("0", CultureInfo.InvariantCulture) : "—";
             SolidBrush tempBrush = Ui.Mutable;
             tempBrush.Color = disk.Temperature > 0 ? TemperatureColor(disk.Temperature) : Theme.Current.Header;
-            g.DrawString(disk.Temperature > 0
-                    ? Math.Round(disk.Temperature).ToString("0", CultureInfo.InvariantCulture) + " °C"
-                    : "—",
-                valueFont, tempBrush, new RectangleF(140, y, 44, 16), right);
-
-            SolidBrush wearBrush = Ui.Mutable;
+            SolidBrush wearBrush = Ui.MutableAlt;
             wearBrush.Color = WearColor(disk.WearPercent);
-            g.DrawString(disk.WearPercent >= 0
-                    ? Math.Round(disk.WearPercent).ToString("0", CultureInfo.InvariantCulture) + " %"
-                    : "—",
-                valueFont, wearBrush, new RectangleF(190, y, 48, 16), right);
-
-            g.DrawString(disk.PowerOnHours >= 0
-                    ? Math.Round(disk.PowerOnHours).ToString("0", CultureInfo.InvariantCulture) + " h"
-                    : "—",
-                valueFont, Ui.Value, new RectangleF(244, y, 60, 16), right);
-
-            g.DrawString(disk.MediaErrors is double errors
-                    ? Math.Round(errors).ToString("0", CultureInfo.InvariantCulture)
-                    : "—",
-                valueFont, Ui.Value, new RectangleF(310, y, 30, 16), right);
+            if (compact)
+            {
+                float y = top + 22 + i * 24;
+                DrawPanelText(g, disk.Name, Ui.Small, Ui.Value, new RectangleF(20, y, 226, 12), near);
+                DrawPanelText(g, temperature, Ui.Small, tempBrush, new RectangleF(246, y, 94, 12), right);
+                DrawPanelText(g, wear, Ui.Small, wearBrush, new RectangleF(20, y + 12, 82, 12), near);
+                DrawPanelText(g, hours, Ui.Small, Ui.Value, new RectangleF(106, y + 12, 108, 12), right);
+                DrawPanelText(g, "Err " + errors, Ui.Small, Ui.Value, new RectangleF(218, y + 12, 122, 12), right);
+            }
+            else
+            {
+                float y = top + 28 + i * 21;
+                DrawPanelText(g, disk.Name, nameFont, Ui.Value, new RectangleF(20, y, 118, 16), near);
+                DrawPanelText(g, temperature, valueFont, tempBrush, new RectangleF(140, y, 44, 16), right);
+                DrawPanelText(g, wear, valueFont, wearBrush, new RectangleF(190, y, 48, 16), right);
+                DrawPanelText(g, hours, valueFont, Ui.Value, new RectangleF(244, y, 60, 16), right);
+                DrawPanelText(g, errors, valueFont, Ui.Value, new RectangleF(310, y, 30, 16), right);
+            }
         }
     }
 
@@ -2463,19 +2604,20 @@ internal static class Program
         };
         using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
 
-        g.DrawString("Mémoire", titleFont, headerBrush, new RectangleF(20, top + 6, 100, 16), near);
+        DrawPanelText(g, "Mémoire", titleFont, headerBrush,
+            new RectangleF(20, top + 6, CompactPanels ? 150 : 100, 16), near);
 
         (double UsedGb, double TotalGb, int Percent) usage = MemoryInfo.Usage();
         if (usage.TotalGb <= 0)
         {
-            g.DrawString("Indisponible", labelFont, emptyBrush,
+            DrawPanelText(g, "Indisponible", labelFont, emptyBrush,
                 new RectangleF(20, top + 28, 160, 14), near);
             return;
         }
 
-        g.DrawString(FormatDecimal(usage.UsedGb, "0.0") + " / " + FormatDecimal(usage.TotalGb, "0.0")
+        DrawPanelText(g, FormatDecimal(usage.UsedGb, "0.0") + " / " + FormatDecimal(usage.TotalGb, "0.0")
                 + " Go · " + usage.Percent + " %",
-            labelFont, Ui.Value, new RectangleF(20, top + 24, 260, 16), near);
+            labelFont, Ui.Value, new RectangleF(20, top + 24, CompactPanels ? 320 : 260, 16), near);
 
         IReadOnlyList<MemoryInfo.Module> modules = MemoryInfo.Modules;
         int speed = modules.Count > 0 ? modules.Max(module => module.SpeedMt) : 0;
@@ -2487,7 +2629,7 @@ internal static class Program
             ? modules.Count + " × " + Program.FormatSize(modules[0].CapacityBytes) + " " + type
                 + (speed > 0 ? "-" + speed : "") + slotsUsed
             : "Modules non détectés";
-        g.DrawString(summary, smallFont, Ui.ScaleBrush, new RectangleF(20, top + 44, 320, 12), near);
+        DrawPanelText(g, summary, smallFont, Ui.ScaleBrush, new RectangleF(20, top + 44, 320, 12), near);
 
         const float barLeft = 20f;
         const float barWidth = 300f;
@@ -2506,8 +2648,10 @@ internal static class Program
                     ? group.Key + " × " + group.Count()
                     : group.Key))
             : "Modules non détectés";
-        g.DrawString(slots, smallFont, Ui.ScaleBrush, new RectangleF(20, top + 72, 250, 12), near);
-        g.DrawString("Timings n/d", smallFont, Ui.ScaleBrush, new RectangleF(250, top + 72, 90, 12), right);
+        DrawPanelText(g, slots, smallFont, Ui.ScaleBrush,
+            new RectangleF(20, top + 72, CompactPanels ? 320 : 250, 12), near);
+        if (!CompactPanels)
+            DrawPanelText(g, "Timings n/d", smallFont, Ui.ScaleBrush, new RectangleF(250, top + 72, 90, 12), right);
     }
 
     private static string ShortSlot(string slot)
@@ -2537,31 +2681,33 @@ internal static class Program
         using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
 
         NetworkAdvancedInfo.Snapshot snapshot = NetworkAdvancedInfo.Current;
-        g.DrawString("Réseau avancé", titleFont, headerBrush,
-            new RectangleF(20, top + 6, 160, 16), near);
-        g.DrawString(snapshot.Kind, Ui.Small, Ui.ScaleBrush,
-            new RectangleF(250, top + 7, 90, 14), right);
+        bool compact = CompactPanels;
+        DrawPanelText(g, "Réseau avancé", titleFont, headerBrush,
+            new RectangleF(20, top + 6, compact ? 218 : 160, 16), near);
+        DrawPanelText(g, snapshot.Kind, Ui.Small, Ui.ScaleBrush,
+            new RectangleF(compact ? 240 : 250, top + 7, compact ? 100 : 90, 14), right);
 
         if (!snapshot.Available || snapshot.Samples == 0)
         {
-            g.DrawString(snapshot.Available ? snapshot.InterfaceName : "En attente de mesures…",
+            DrawPanelText(g, snapshot.Available ? snapshot.InterfaceName : "En attente de mesures…",
                 lineFont, emptyBrush, new RectangleF(20, top + 28, 300, 14), near);
             return;
         }
 
-        g.DrawString(snapshot.InterfaceName, lineFont, Ui.Value,
-            new RectangleF(20, top + 26, 185, 16), near);
-        g.DrawString(snapshot.LocalIp, valueFont, Ui.Accent2,
-            new RectangleF(210, top + 26, 130, 16), right);
+        DrawPanelText(g, snapshot.InterfaceName, lineFont, Ui.Value,
+            new RectangleF(20, top + (compact ? 23 : 26), compact ? 320 : 185, 16), near);
+        DrawPanelText(g, compact ? "IP " + snapshot.LocalIp : snapshot.LocalIp, valueFont, Ui.Accent2,
+            compact ? new RectangleF(20, top + 39, 320, 14) : new RectangleF(210, top + 26, 130, 16),
+            compact ? near : right);
 
         string link = snapshot.Kind == "Wi-Fi"
             ? (snapshot.Ssid.Length > 0 ? snapshot.Ssid : "SSID n/d")
                 + (snapshot.SignalPercent >= 0 ? " · " + snapshot.SignalPercent + " %" : "")
             : snapshot.LinkMbps > 0 ? Math.Round(snapshot.LinkMbps).ToString("0", CultureInfo.InvariantCulture) + " Mb/s"
             : "débit n/d";
-        g.DrawString("Passerelle " + (snapshot.Gateway.Length > 0 ? snapshot.Gateway : "n/d")
+        DrawPanelText(g, (compact ? "GW " : "Passerelle ") + (snapshot.Gateway.Length > 0 ? snapshot.Gateway : "n/d")
                 + " · " + link,
-            Ui.Scale, Ui.ScaleBrush, new RectangleF(20, top + 46, 320, 12), near);
+            Ui.Scale, Ui.ScaleBrush, new RectangleF(20, top + (compact ? 55 : 46), 320, 12), near);
 
         Color latencyColor = snapshot.LossPercent > 0 ? Color.FromArgb(239, 68, 68)
             : snapshot.LatencyMs <= 20 ? Color.FromArgb(52, 211, 153)
@@ -2569,10 +2715,14 @@ internal static class Program
             : Color.FromArgb(239, 68, 68);
         SolidBrush latencyBrush = Ui.Mutable;
         latencyBrush.Color = latencyColor;
-        g.DrawString("Latence " + Math.Round(snapshot.LatencyMs).ToString("0", CultureInfo.InvariantCulture)
-                + " ms · Gigue " + Math.Round(snapshot.JitterMs).ToString("0", CultureInfo.InvariantCulture)
-                + " ms · Perte " + Math.Round(snapshot.LossPercent).ToString("0", CultureInfo.InvariantCulture) + " %",
-            valueFont, latencyBrush, new RectangleF(20, top + 66, 320, 16), near);
+        string latency = Math.Round(snapshot.LatencyMs).ToString("0", CultureInfo.InvariantCulture);
+        string jitter = Math.Round(snapshot.JitterMs).ToString("0", CultureInfo.InvariantCulture);
+        string loss = Math.Round(snapshot.LossPercent).ToString("0", CultureInfo.InvariantCulture);
+        string quality = compact
+            ? $"{latency}/{jitter} ms · Pertes {loss} %"
+            : $"Latence {latency} ms · Gigue {jitter} ms · Perte {loss} %";
+        DrawPanelText(g, quality, valueFont, latencyBrush,
+            new RectangleF(20, top + (compact ? 71 : 66), 320, 16), near);
     }
 
     // Panneau « Audio » : périphérique de sortie par défaut, volume et sourdine.
@@ -2597,21 +2747,23 @@ internal static class Program
         using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
 
         AudioInfo.Snapshot audio = AudioInfo.Current;
-        g.DrawString("Audio", titleFont, headerBrush, new RectangleF(20, top + 6, 80, 16), near);
+        DrawPanelText(g, "Audio", titleFont, headerBrush, new RectangleF(20, top + 6, 80, 16), near);
 
         if (!audio.Available)
         {
-            g.DrawString("Indisponible", nameFont, emptyBrush,
+            DrawPanelText(g, "Indisponible", nameFont, emptyBrush,
                 new RectangleF(20, top + 26, 160, 14), near);
             return;
         }
 
-        g.DrawString(audio.DeviceName, nameFont, Ui.Value,
-            new RectangleF(20, top + 24, 260, 16), near);
+        bool compact = CompactPanels;
+        DrawPanelText(g, audio.DeviceName, nameFont, Ui.Value,
+            new RectangleF(20, top + 24, compact ? 320 : 260, 16), near);
         SolidBrush volumeBrush = Ui.Mutable;
         volumeBrush.Color = audio.Muted ? Color.FromArgb(239, 68, 68) : Theme.Current.Accent2;
-        g.DrawString(Math.Round(audio.VolumePercent).ToString("0", CultureInfo.InvariantCulture) + " %",
-            valueFont, volumeBrush, new RectangleF(280, top + 22, 60, 18), right);
+        DrawPanelText(g, Math.Round(audio.VolumePercent).ToString("0", CultureInfo.InvariantCulture) + " %",
+            valueFont, volumeBrush, compact ? new RectangleF(220, top + 4, 120, 18)
+                : new RectangleF(280, top + 22, 60, 18), right);
 
         const float barLeft = 20f;
         const float barWidth = 300f;
@@ -2622,7 +2774,7 @@ internal static class Program
         g.FillRectangle(fill, barLeft, barY,
             (float)(barWidth * Math.Clamp(audio.VolumePercent / 100.0, 0, 1)), 4f);
 
-        g.DrawString(audio.Muted ? "Muet" : "Sortie par défaut", Ui.Small,
+        DrawPanelText(g, audio.Muted ? "Muet" : "Sortie par défaut", Ui.Small,
             audio.Muted ? volumeBrush : Ui.ScaleBrush, new RectangleF(20, top + 58, 200, 12), near);
     }
 
@@ -2660,19 +2812,25 @@ internal static class Program
             Trimming = StringTrimming.EllipsisCharacter,
         };
 
-        g.DrawString("Processus", titleFont, headerBrush, new RectangleF(20, top + 6, 150, 18), near);
-        g.DrawString("CPU", titleFont, headerBrush, new RectangleF(204, top + 6, 60, 18), right);
-        g.DrawString("RAM", titleFont, headerBrush, new RectangleF(268, top + 6, 76, 18), right);
+        bool compact = CompactPanels;
+        float cpuLeft = compact ? 146 : 204;
+        float cpuRight = compact ? 220 : 264;
+        float ramLeft = cpuRight + 4;
+        DrawPanelText(g, "Processus", titleFont, headerBrush,
+            new RectangleF(20, top + 6, compact ? cpuLeft - 20 : 150, 18), near);
+        DrawPanelText(g, "CPU", titleFont, headerBrush, new RectangleF(cpuLeft, top + 6, cpuRight - cpuLeft, 18), right);
+        DrawPanelText(g, "RAM", titleFont, headerBrush, new RectangleF(ramLeft, top + 6, 344 - ramLeft, 18), right);
 
         IReadOnlyList<ProcessSampler.Entry> rows = ProcessSampler.Top;
         for (int i = 0; i < rows.Count; i++)
         {
             float y = top + 30 + i * 22;
-            g.DrawString(rows[i].Name, rowFont, nameBrush, new RectangleF(20, y, 176, 18), near);
-            g.DrawString(rows[i].Cpu.ToString("0", CultureInfo.InvariantCulture) + " %",
-                valueFont, cpuBrush, new RectangleF(204, y, 60, 18), right);
-            g.DrawString(rows[i].Ram.ToString("0", CultureInfo.InvariantCulture) + " Mo",
-                valueFont, ramBrush, new RectangleF(268, y, 76, 18), right);
+            DrawPanelText(g, rows[i].Name, rowFont, nameBrush,
+                new RectangleF(20, y, cpuLeft - 28, 18), near);
+            DrawPanelText(g, rows[i].Cpu.ToString("0", CultureInfo.InvariantCulture) + " %",
+                valueFont, cpuBrush, new RectangleF(cpuLeft, y, cpuRight - cpuLeft, 18), right);
+            DrawPanelText(g, rows[i].Ram.ToString("0", CultureInfo.InvariantCulture) + " Mo",
+                valueFont, ramBrush, new RectangleF(ramLeft, y, 344 - ramLeft, 18), right);
         }
     }
 
@@ -2704,10 +2862,11 @@ internal static class Program
         int columns = Math.Clamp(Program.CpuCoresColumns, Program.MinCpuCoresColumns,
             Program.MaxCpuCoresColumns);
         int rowCount = (coreCount + columns - 1) / columns;
-        g.DrawString("Processeurs logiques", titleFont, headerBrush,
-            new RectangleF(20, top + 8, 210, 18), near);
-        g.DrawString("moy. " + FormatPercent(cores?.AverageNow ?? 0), valueFont, valueBrush,
-            new RectangleF(230, top + 8, 110, 18), right);
+        bool compact = CompactPanels;
+        DrawPanelText(g, compact ? "CPU logiques" : "Processeurs logiques", titleFont, headerBrush,
+            new RectangleF(20, top + 8, compact ? 168 : 210, 18), near);
+        DrawPanelText(g, "moy. " + FormatPercent(cores?.AverageNow ?? 0), valueFont, valueBrush,
+            new RectangleF(compact ? 190 : 230, top + 8, compact ? 150 : 110, 18), right);
 
         float rowsTop = top + headerHeight;
         float rowsHeight = height - headerHeight - bottomPad;
@@ -2728,10 +2887,12 @@ internal static class Program
             int row = core / columns;
             float cellLeft = innerLeft + column * (cellWidth + columnGap);
             float rowTop = rowsTop + row * rowHeight;
-            g.DrawString("CPU " + core.ToString(CultureInfo.InvariantCulture), labelFont, labelBrush,
-                new RectangleF(cellLeft, rowTop, cellWidth - 52f, textHeight), near);
-            g.DrawString(FormatPercent(cores?.Now(core) ?? 0), valueFont, valueBrush,
-                new RectangleF(cellLeft + cellWidth - 52f, rowTop, 52f, textHeight), right);
+            float valueWidth = compact ? 78f : 52f;
+            string label = (compact && columns > 1 ? "#" : "CPU ") + core.ToString(CultureInfo.InvariantCulture);
+            DrawPanelText(g, label, labelFont, labelBrush,
+                new RectangleF(cellLeft, rowTop, cellWidth - valueWidth, textHeight), near);
+            DrawPanelText(g, FormatPercent(cores?.Now(core) ?? 0), valueFont, valueBrush,
+                new RectangleF(cellLeft + cellWidth - valueWidth, rowTop, valueWidth, textHeight), right);
 
             var graph = new RectangleF(cellLeft, rowTop + textHeight + 1, cellWidth,
                 Math.Max(8f, rowHeight - textHeight - 4f));
@@ -2909,25 +3070,60 @@ internal static class Program
         return path;
     }
 
-    // Met à l'échelle les tableaux autour du centre horizontal. Le conteneur
-    // préserve la transformation et le clip du fond déjà dessiné.
-    internal static GraphicsContainer? BeginPanelWidthTransform(Graphics g)
+    internal const int CompactPanelWidthPercent = 75;
+    private static bool CompactPanels => PanelWidthPercent <= CompactPanelWidthPercent;
+
+    private static float PanelWidthScale => PanelWidthPercent / (float)MaxPanelWidthPercent;
+
+    // Met à l'échelle les tableaux autour du centre horizontal, après le dessin du fond.
+    private static GraphicsState? BeginPanelWidthTransform(Graphics g)
     {
         if (PanelWidthPercent == MaxPanelWidthPercent)
             return null;
 
-        GraphicsContainer container = g.BeginContainer();
+        GraphicsState state = g.Save();
         float center = PanelWidth / 2f;
         g.TranslateTransform(center, 0);
-        g.ScaleTransform(PanelWidthPercent / (float)MaxPanelWidthPercent, 1);
+        g.ScaleTransform(PanelWidthScale, 1);
         g.TranslateTransform(-center, 0);
-        return container;
+        return state;
     }
 
-    internal static void EndPanelWidthTransform(Graphics g, GraphicsContainer? container)
+    private static void EndPanelWidthTransform(Graphics g, GraphicsState? state)
     {
-        if (container is not null)
-            g.EndContainer(container);
+        if (state is not null)
+            g.Restore(state);
+    }
+
+    // Convertit la cellule en largeur réelle sans déformer ses caractères.
+    private static void DrawPanelText(Graphics g, string text, Font font, Brush brush,
+        RectangleF cell, StringFormat format)
+    {
+        if (PanelWidthPercent == MaxPanelWidthPercent)
+        {
+            g.DrawString(text, font, brush, cell, format);
+            return;
+        }
+
+        float scale = PanelWidthScale;
+        GraphicsState state = g.Save();
+        try
+        {
+            g.ScaleTransform(1f / scale, 1f);
+            cell.X *= scale;
+            cell.Width *= scale;
+            using var singleLine = (StringFormat)format.Clone();
+            singleLine.FormatFlags |= StringFormatFlags.NoWrap;
+            singleLine.Trimming = StringTrimming.EllipsisCharacter;
+            if (font.SizeInPoints > Ui.Small.SizeInPoints
+                && g.MeasureString(text, font, PointF.Empty, singleLine).Width > cell.Width)
+                font = Ui.Small;
+            g.DrawString(text, font, brush, cell, singleLine);
+        }
+        finally
+        {
+            g.Restore(state);
+        }
     }
 
     // Fond translucide + liseré du thème courant.
@@ -3525,12 +3721,18 @@ internal static class Program
             foreach (string name in text.Split(',',
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                if (Enum.TryParse(name, true, out PanelKind kind) && kind != PanelKind.None
-                    && !order.Contains(kind))
+                if (Enum.TryParse(name, true, out PanelKind kind))
                     order.Add(kind);
             }
         }
 
+        PanelKind[] complete = CompletePanelOrder(order);
+        return [PanelKind.Performance, .. complete.Where(kind => kind != PanelKind.Performance)];
+    }
+
+    private static PanelKind[] CompletePanelOrder(IEnumerable<PanelKind> savedOrder)
+    {
+        var order = savedOrder.Where(kind => DefaultPanelOrder.Contains(kind)).Distinct().ToList();
         foreach (PanelKind kind in DefaultPanelOrder)
         {
             if (order.Contains(kind))
@@ -3549,10 +3751,44 @@ internal static class Program
             order.Insert(insert, kind);
         }
 
-        order.Remove(PanelKind.Performance);
-        order.Insert(0, PanelKind.Performance);
         return order.ToArray();
     }
+
+    internal static PanelLayout? LoadGameLayout(string? root = null)
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(ResolveSettingsPath(root));
+        if (key?.GetValue("GameLayout") is not string stored)
+            return null;
+
+        try
+        {
+            PanelLayout? layout = JsonSerializer.Deserialize<PanelLayout>(stored);
+            return layout?.Order is { Length: > 0 } ? NormalizeGameLayout(layout) : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    internal static PanelLayout SaveGameLayout(PanelLayout layout, string? root = null)
+    {
+        PanelLayout normalized = NormalizeGameLayout(layout);
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(ResolveSettingsPath(root));
+        key.SetValue("GameLayout", JsonSerializer.Serialize(normalized), RegistryValueKind.String);
+        return normalized;
+    }
+
+    private static PanelLayout NormalizeGameLayout(PanelLayout layout) => layout with
+    {
+        Order = CompletePanelOrder(layout.Order),
+        Visible = NormalizeVisiblePanels(layout.Visible & (PanelKind.All | PanelKind.Performance | PanelKind.CpuCores)),
+        AutoHeight = layout.AutoHeight & DefaultAutoHeightPanels,
+        CpuCoresColumns = Math.Clamp(layout.CpuCoresColumns, MinCpuCoresColumns, MaxCpuCoresColumns),
+        Alignment = layout.Alignment == PanelAlignment.Bottom ? PanelAlignment.Bottom : PanelAlignment.Top,
+        WidthPercent = Math.Clamp(layout.WidthPercent, MinPanelWidthPercent, MaxPanelWidthPercent),
+        Transparency = Math.Clamp(layout.Transparency, MinPanelTransparency, MaxPanelTransparency),
+    };
 
     internal static void SavePanelOrder(IEnumerable<PanelKind> order)
     {
@@ -7910,6 +8146,7 @@ internal sealed class Renderer : IDisposable
     private Bitmap? _source;
     private Bitmap? _pendingSource;
     private Bitmap? _base;
+    private Program.PanelLayout? _baseLayout;
     private Bitmap? _frame;
     private Graphics? _graphics;
     private Program.DriveSnapshot[] _drives = Array.Empty<Program.DriveSnapshot>();
@@ -7969,7 +8206,6 @@ internal sealed class Renderer : IDisposable
         NetworkAdvancedInfo.Sample();
         AudioInfo.Sample();
         _drives = Program.ReadDrives();
-        RebuildBase();
         return RenderFrame();
     }
 
@@ -8074,12 +8310,11 @@ internal sealed class Renderer : IDisposable
             return;
         _lastFrameSent = now;
 
-        if (_base is null || _rebuildBase || now - _lastDriveRefresh >= 1000)
+        if (now - _lastDriveRefresh >= 1000)
         {
-            _rebuildBase = false;
             _lastDriveRefresh = now;
             _drives = Program.ReadDrives();
-            RebuildBase();
+            _rebuildBase = true;
         }
 
         _lcd.SetImage(RenderFrame());
@@ -8134,25 +8369,10 @@ internal sealed class Renderer : IDisposable
         static double? Positive(double value) => value > 0 ? value : null;
     }
 
-    private void RebuildBase()
-    {
-        if (_source is null)
-            return;
-
-        Bitmap updated = Program.ComposeBase(_source, _drives);
-        lock (_frameGate)
-        {
-            _base?.Dispose();
-            _base = updated;
-        }
-    }
-
     // Aperçu d'une disposition provisoire (fenêtre de réglages) : dessine une trame
     // avec l'ordre, les tableaux et l'alignement en cours d'édition, sans toucher à
     // celle envoyée à l'écran LCD.
-    public Bitmap? PreviewLayout(Program.PanelKind visible, Program.PanelKind[] order,
-        Program.PanelAlignment alignment, Program.PanelKind autoHeight, int cpuCoresColumns,
-        int panelWidthPercent, int panelTransparency)
+    public Bitmap? PreviewLayout(Program.PanelLayout layout)
     {
         Bitmap? source;
         lock (_gate)
@@ -8168,42 +8388,15 @@ internal sealed class Renderer : IDisposable
             {
                 lock (Program.LayoutGate)
                 {
-                    Program.PanelKind savedVisible = Program.VisiblePanels;
-                    Program.PanelKind[] savedOrder = Program.PanelOrder;
-                    Program.PanelAlignment savedAlignment = Program.Alignment;
-                    Program.PanelKind savedAutoHeight = Program.AutoHeightPanels;
-                    int savedCpuCoresColumns = Program.CpuCoresColumns;
-                    int savedPanelWidthPercent = Program.PanelWidthPercent;
-                    int savedPanelTransparency = Program.PanelTransparency;
-                    try
-                    {
-                        Program.VisiblePanels = visible;
-                        Program.PanelOrder = order;
-                        Program.Alignment = alignment;
-                        Program.AutoHeightPanels = autoHeight;
-                        Program.CpuCoresColumns = cpuCoresColumns;
-                        Program.PanelWidthPercent = panelWidthPercent;
-                        Program.PanelTransparency = panelTransparency;
-
-                        // Le fond est recomposé : les disques suivent aussi la disposition éditée.
-                        using Bitmap baseFrame = Program.ComposeBase(source, _drives);
-                        _previewFrame ??= new Bitmap(Program.PanelWidth, Program.PanelHeight,
-                            PixelFormat.Format24bppRgb);
-                        using (Graphics graphics = Graphics.FromImage(_previewFrame))
-                            Program.DrawFrame(graphics, baseFrame, _drives.Length, _traffic, _system,
-                                _cores, _status());
-                        return new Bitmap(_previewFrame);
-                    }
-                    finally
-                    {
-                        Program.VisiblePanels = savedVisible;
-                        Program.PanelOrder = savedOrder;
-                        Program.Alignment = savedAlignment;
-                        Program.AutoHeightPanels = savedAutoHeight;
-                        Program.CpuCoresColumns = savedCpuCoresColumns;
-                        Program.PanelWidthPercent = savedPanelWidthPercent;
-                        Program.PanelTransparency = savedPanelTransparency;
-                    }
+                    // Le fond est recomposé : les disques suivent aussi la disposition éditée.
+                    Program.DriveSnapshot[] drives = _drives;
+                    using Bitmap baseFrame = Program.ComposeBase(source, drives, layout);
+                    _previewFrame ??= new Bitmap(Program.PanelWidth, Program.PanelHeight,
+                        PixelFormat.Format24bppRgb);
+                    using (Graphics graphics = Graphics.FromImage(_previewFrame))
+                        Program.DrawFrame(graphics, baseFrame, drives.Length, _traffic, _system,
+                            _cores, _status(), layout);
+                    return new Bitmap(_previewFrame);
                 }
             }
         }
@@ -8215,13 +8408,25 @@ internal sealed class Renderer : IDisposable
     {
         lock (_frameGate)
         {
-            if (_base is null)
+            if (_source is null)
                 return Array.Empty<byte>();
 
             _frame ??= new Bitmap(Program.PanelWidth, Program.PanelHeight, PixelFormat.Format24bppRgb);
             _graphics ??= Graphics.FromImage(_frame);
-            Program.DrawFrame(_graphics, _base, _drives.Length, _traffic, _system, _cores,
-                _status());
+            lock (Program.LayoutGate)
+            {
+                Program.PanelLayout layout = Program.ResolveLayout(Program.PerformanceLayout);
+                if (_base is null || _rebuildBase || layout != _baseLayout)
+                {
+                    _rebuildBase = false;
+                    Bitmap updated = Program.ComposeBase(_source, _drives, layout);
+                    _base?.Dispose();
+                    _base = updated;
+                    _baseLayout = layout;
+                }
+                Program.DrawFrame(_graphics, _base, _drives.Length, _traffic, _system, _cores,
+                    _status(), layout);
+            }
             // L'encodage lit la trame : il doit rester dans la section verrouillée,
             // sinon l'aperçu en direct ne peut pas la cloner en même temps.
             return Program.EncodeJpeg(_frame, _quality);
@@ -11496,23 +11701,19 @@ internal sealed class TrayContext : ApplicationContext
         if (ShowDialogOnce(form) != DialogResult.OK)
             return;
 
-        Program.PanelKind[] editedOrder = form.Order;
-        Program.PanelKind visible = form.VisiblePanels;
-        Program.PanelKind autoHeight = form.AutoHeightPanels;
-        int columns = form.CpuCoresColumns;
-        Program.PanelAlignment alignment = form.Alignment;
-        double interval = form.Interval;
-        int panelWidthPercent = form.PanelWidthPercent;
-        int panelTransparency = form.PanelTransparency;
+        Program.PanelLayout desktop = form.DesktopLayout;
+        Program.PanelLayout? game = form.EditedGameLayout is { } edited
+            ? Program.SaveGameLayout(edited) : Program.GameLayout;
 
         // La normalisation et les écritures registre restent hors du verrou de rendu.
-        Program.SavePanelOrder(editedOrder);
+        Program.SavePanelOrder(desktop.Order);
         Program.PanelKind[] order = Program.LoadPanelOrder();
-        Program.PublishLayout(order, visible, autoHeight, columns, alignment, () =>
+        Program.PublishLayout(order, desktop.Visible, desktop.AutoHeight, desktop.CpuCoresColumns, desktop.Alignment, () =>
         {
-            _intervalSeconds = interval;
-            Program.PanelWidthPercent = panelWidthPercent;
-            Program.PanelTransparency = panelTransparency;
+            _intervalSeconds = form.Interval;
+            Program.PanelWidthPercent = desktop.WidthPercent;
+            Program.PanelTransparency = desktop.Transparency;
+            Program.GameLayout = game;
             ApplyIntervals();
             _renderer.RemakeBase();
         });
@@ -12620,22 +12821,11 @@ internal sealed class TrayContext : ApplicationContext
 // largeur et transparence réunis, avec refus des dispositions qui débordent.
 internal sealed class LayoutForm : Form
 {
-    private static readonly double[] IntervalValues = { 0.25, 0.5, 1.0 };
-    private static readonly string[] IntervalLabels = { "0,25 s", "0,5 s", "1 s" };
+    private readonly LayoutPane _desktop;
+    private readonly LayoutPane _game;
+    private readonly Program.PanelLayout _initialGame;
 
-    private readonly LayoutEditor _editor;
-    private readonly Button _validate;
-    private readonly Button _alignmentButton;
-    private readonly Button _intervalButton;
-    private Program.PanelAlignment _alignment;
-    private double _interval;
-    private int _cpuCoresColumns;
-    private int _panelWidthPercent;
-    private int _panelTransparency;
-
-    public LayoutForm(Func<Program.PanelKind, Program.PanelKind[], Program.PanelAlignment,
-        Program.PanelKind, int, int, int, Bitmap?> preview,
-        double interval)
+    public LayoutForm(Func<Program.PanelLayout, Bitmap?> preview, double interval)
     {
         Text = "Disposition des tableaux";
         FormBorderStyle = FormBorderStyle.FixedSingle;
@@ -12647,18 +12837,104 @@ internal sealed class LayoutForm : Form
         BackColor = Color.FromArgb(24, 24, 28);
         ClientSize = new Size(820, 780);
 
-        _alignment = Program.Alignment;
-        _interval = interval;
-        _cpuCoresColumns = Program.CpuCoresColumns;
-        _panelWidthPercent = Program.PanelWidthPercent;
-        _panelTransparency = Program.PanelTransparency;
+        var tabs = new TabControl { Dock = DockStyle.Fill };
+        var desktopTab = new TabPage("Bureau");
+        var gameTab = new TabPage("En jeu");
+        _desktop = new LayoutPane(Program.DesktopLayout, preview, interval, gaming: false) { Dock = DockStyle.Fill };
+        _game = new LayoutPane(Program.ResolveLayout(playing: true), preview, interval, gaming: true) { Dock = DockStyle.Fill };
+        _initialGame = _game.Draft;
+        desktopTab.Controls.Add(_desktop);
+        gameTab.Controls.Add(_game);
+        tabs.TabPages.Add(desktopTab);
+        tabs.TabPages.Add(gameTab);
 
-        _editor = new LayoutEditor { Dock = DockStyle.Fill };
-        _editor.Changed += (_, _) => UpdateValidate();
+        var validate = Ui.DialogButton("Valider", DialogResult.OK, new Size(90, 30));
+        var cancel = Ui.DialogButton("Annuler", DialogResult.Cancel, new Size(90, 30));
+        var reset = Ui.DialogButton("Réinitialiser", DialogResult.None, new Size(110, 30));
+        reset.Click += (_, _) => (tabs.SelectedTab == gameTab ? _game : _desktop).ResetTables();
+
+        void UpdateValidate()
+        {
+            bool desktopFits = _desktop.Fits;
+            bool gameFits = _game.Fits;
+            desktopTab.Text = desktopFits ? "Bureau" : "Bureau (déborde)";
+            gameTab.Text = gameFits ? "En jeu" : "En jeu (déborde)";
+            validate.Enabled = desktopFits && gameFits;
+        }
+
+        _desktop.Changed += (_, _) => UpdateValidate();
+        _game.Changed += (_, _) => UpdateValidate();
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 44,
+            FlowDirection = FlowDirection.RightToLeft,
+            Padding = new Padding(8, 7, 8, 7),
+            BackColor = Color.FromArgb(32, 32, 38),
+        };
+        buttons.Controls.Add(validate);
+        buttons.Controls.Add(cancel);
+        buttons.Controls.Add(reset);
+        AcceptButton = validate;
+        CancelButton = cancel;
+        Controls.Add(tabs);
+        Controls.Add(buttons);
+        UpdateValidate();
+    }
+
+    internal Program.PanelLayout DesktopLayout => _desktop.Draft;
+
+    internal Program.PanelLayout? EditedGameLayout
+    {
+        get
+        {
+            Program.PanelLayout draft = _game.Draft;
+            bool unchanged = draft.Order.SequenceEqual(_initialGame.Order)
+                && (draft with { Order = _initialGame.Order }) == _initialGame;
+            return unchanged ? null : draft;
+        }
+    }
+
+    internal double Interval => _desktop.Interval;
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        Activate();
+    }
+}
+
+internal sealed class LayoutPane : Panel
+{
+    private static readonly double[] IntervalValues = { 0.25, 0.5, 1.0 };
+    private static readonly string[] IntervalLabels = { "0,25 s", "0,5 s", "1 s" };
+
+    private readonly LayoutEditor _editor;
+    private readonly Button _alignmentButton;
+    private readonly Button _intervalButton;
+    private Program.PanelAlignment _alignment;
+    private double _interval;
+    private int _cpuCoresColumns;
+    private int _panelWidthPercent;
+    private int _panelTransparency;
+
+    internal event EventHandler? Changed;
+
+    internal LayoutPane(Program.PanelLayout layout, Func<Program.PanelLayout, Bitmap?> preview,
+        double interval, bool gaming)
+    {
+        BackColor = Color.FromArgb(24, 24, 28);
+        _alignment = layout.Alignment;
+        _interval = interval;
+        _cpuCoresColumns = layout.CpuCoresColumns;
+        _panelWidthPercent = layout.WidthPercent;
+        _panelTransparency = layout.Transparency;
+
+        _editor = new LayoutEditor(layout, gaming) { Dock = DockStyle.Fill };
 
         var previewTitle = new Label
         {
-            Text = "Aperçu en direct",
+            Text = gaming ? "Aperçu en jeu · FPS mesurés pendant la partie" : "Aperçu en direct",
             Dock = DockStyle.Bottom,
             Height = 20,
             TextAlign = ContentAlignment.MiddleCenter,
@@ -12672,11 +12948,13 @@ internal sealed class LayoutForm : Form
             Padding = new Padding(6),
             BackColor = Color.FromArgb(14, 14, 18),
         };
-        var livePreview = new LivePreview(
-            () => preview(_editor.VisiblePanels, _editor.Order, _alignment, _editor.AutoHeightPanels,
-                _cpuCoresColumns, _panelWidthPercent, _panelTransparency))
-        { Dock = DockStyle.Fill };
-        livePreview.SetUpdateInterval((int)Math.Round(_interval * 1000));
+        var livePreview = new LivePreview(() => preview(Draft)) { Dock = DockStyle.Fill };
+        livePreview.SetUpdateInterval(gaming ? 250 : (int)Math.Round(_interval * 1000));
+        _editor.Changed += (_, _) =>
+        {
+            Changed?.Invoke(this, EventArgs.Empty);
+            livePreview.RefreshNow();
+        };
         previewHost.Controls.Add(livePreview);
         previewHost.Controls.Add(previewTitle);
 
@@ -12689,6 +12967,8 @@ internal sealed class LayoutForm : Form
             _editor.Alignment = _alignment;
             _editor.Invalidate();
             UpdateSettingTexts();
+            Changed?.Invoke(this, EventArgs.Empty);
+            livePreview.RefreshNow();
         };
         _intervalButton = SettingButton();
         _intervalButton.Click += (_, _) =>
@@ -12709,6 +12989,7 @@ internal sealed class LayoutForm : Form
             BackColor = Color.FromArgb(24, 24, 28),
         };
         settings.Controls.Add(_alignmentButton);
+        _intervalButton.Visible = !gaming;
         settings.Controls.Add(_intervalButton);
 
         // Choix de la disposition du tableau « Processeurs logiques ».
@@ -12739,6 +13020,7 @@ internal sealed class LayoutForm : Form
             _cpuCoresColumns = cpuCoresCombo.SelectedIndex == 1
                 ? Program.MaxCpuCoresColumns
                 : Program.MinCpuCoresColumns;
+            Changed?.Invoke(this, EventArgs.Empty);
             livePreview.RefreshNow();
         };
         settings.Controls.Add(cpuCoresLabel);
@@ -12772,7 +13054,7 @@ internal sealed class LayoutForm : Form
         };
         var widthValue = new Label
         {
-            Text = _panelWidthPercent + " %",
+            Text = WidthLabel(),
             AutoSize = true,
             ForeColor = Color.FromArgb(220, 220, 228),
             Font = new Font("Segoe UI", 8.5f),
@@ -12781,7 +13063,8 @@ internal sealed class LayoutForm : Form
         widthSlider.ValueChanged += (_, _) =>
         {
             _panelWidthPercent = widthSlider.Value;
-            widthValue.Text = _panelWidthPercent + " %";
+            widthValue.Text = WidthLabel();
+            Changed?.Invoke(this, EventArgs.Empty);
             livePreview.RefreshNow();
         };
         widthSettings.Controls.Add(widthLabel);
@@ -12826,56 +13109,29 @@ internal sealed class LayoutForm : Form
         {
             _panelTransparency = transparencySlider.Value;
             transparencyValue.Text = _panelTransparency + " %";
+            Changed?.Invoke(this, EventArgs.Empty);
             livePreview.RefreshNow();
         };
         transparencySettings.Controls.Add(transparencyLabel);
         transparencySettings.Controls.Add(transparencySlider);
         transparencySettings.Controls.Add(transparencyValue);
 
-        _validate = Ui.DialogButton("Valider", DialogResult.OK, new Size(90, 30));
-        var cancel = Ui.DialogButton("Annuler", DialogResult.Cancel, new Size(90, 30));
-        var reset = Ui.DialogButton("Réinitialiser", DialogResult.None, new Size(110, 30));
-        reset.Click += (_, _) => _editor.Reset();
-
-        var buttons = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Bottom,
-            Height = 44,
-            FlowDirection = FlowDirection.RightToLeft,
-            Padding = new Padding(8, 7, 8, 7),
-            BackColor = Color.FromArgb(32, 32, 38),
-        };
-        buttons.Controls.Add(_validate);
-        buttons.Controls.Add(cancel);
-        buttons.Controls.Add(reset);
-
-        AcceptButton = _validate;
-        CancelButton = cancel;
         Controls.Add(_editor);
         Controls.Add(previewHost);
         Controls.Add(widthSettings);
         Controls.Add(transparencySettings);
         Controls.Add(settings);
-        Controls.Add(buttons);
-
-        UpdateValidate();
     }
 
-    public Program.PanelKind[] Order => _editor.Order;
+    internal Program.PanelLayout Draft => new(_editor.Order, _editor.VisiblePanels, _editor.AutoHeightPanels,
+        _cpuCoresColumns, _alignment, _panelWidthPercent, _panelTransparency);
 
-    public Program.PanelKind VisiblePanels => _editor.VisiblePanels;
+    internal double Interval => _interval;
+    internal bool Fits => _editor.Fits;
+    internal void ResetTables() => _editor.Reset();
 
-    public Program.PanelKind AutoHeightPanels => _editor.AutoHeightPanels;
-
-    public Program.PanelAlignment Alignment => _alignment;
-
-    public double Interval => _interval;
-
-    public int CpuCoresColumns => _cpuCoresColumns;
-
-    public int PanelWidthPercent => _panelWidthPercent;
-
-    public int PanelTransparency => _panelTransparency;
+    private string WidthLabel() => _panelWidthPercent + " %"
+        + (_panelWidthPercent <= Program.CompactPanelWidthPercent ? " · Mode compact" : "");
 
     private static Button SettingButton() => new()
     {
@@ -12895,14 +13151,6 @@ internal sealed class LayoutForm : Form
         int index = Math.Max(0, Array.IndexOf(IntervalValues, _interval));
         _intervalButton.Text = "Fréquence de rafraîchissement : " + IntervalLabels[index];
     }
-
-    private void UpdateValidate() => _validate.Enabled = _editor.Fits;
-
-    protected override void OnShown(EventArgs e)
-    {
-        base.OnShown(e);
-        Activate();
-    }
 }
 
 // Éditeur de disposition : liste à cocher de tous les tableaux à gauche, aperçu à
@@ -12917,6 +13165,7 @@ internal sealed class LayoutEditor : Control
     private readonly List<Program.PanelKind> _order = new();
     private readonly HashSet<Program.PanelKind> _enabled = new();
     private readonly HashSet<Program.PanelKind> _autoHeight = new();
+    private readonly bool _gaming;
     private int _dragIndex = -1;
     private int _driveCount = -1;
     private float _scale = 1f;
@@ -12924,32 +13173,34 @@ internal sealed class LayoutEditor : Control
 
     public event EventHandler? Changed;
 
-    public LayoutEditor()
+    public LayoutEditor() : this(Program.DesktopLayout, gaming: false)
+    {
+    }
+
+    internal LayoutEditor(Program.PanelLayout layout, bool gaming)
     {
         DoubleBuffered = true;
         BackColor = Color.FromArgb(18, 18, 22);
         Cursor = Cursors.Hand;
+        _gaming = gaming;
+        Alignment = layout.Alignment;
+        SetTables(layout.Order, layout.Visible, layout.AutoHeight);
+    }
 
-        Program.PanelKind visible = Program.NormalizeVisiblePanels(Program.VisiblePanels);
-        foreach (Program.PanelKind kind in Program.PanelOrder)
+    private void SetTables(IEnumerable<Program.PanelKind> order, Program.PanelKind visible, Program.PanelKind autoHeight)
+    {
+        _order.Clear();
+        _enabled.Clear();
+        _autoHeight.Clear();
+        var choices = _gaming ? order : order.Where(kind =>
+            kind != Program.PanelKind.Performance && kind != Program.PanelKind.Fps);
+        _order.AddRange(choices.OrderByDescending(kind => (visible & kind) != 0));
+
+        foreach (Program.PanelKind kind in _order)
         {
-            if (kind == Program.PanelKind.Performance || kind == Program.PanelKind.Fps)
-                continue;
-            _order.Add(kind);
             if ((visible & kind) != 0)
                 _enabled.Add(kind);
-        }
-
-        // Les tableaux cochés d'abord, dans leur ordre d'affichage.
-        var sorted = _order.Where(kind => _enabled.Contains(kind))
-            .Concat(_order.Where(kind => !_enabled.Contains(kind)))
-            .ToList();
-        _order.Clear();
-        _order.AddRange(sorted);
-
-        foreach (Program.PanelKind kind in Program.EditablePanelOrder)
-        {
-            if (Program.IsAutoHeightPanel(kind) && (Program.AutoHeightPanels & kind) != 0)
+            if (Program.IsAutoHeightPanel(kind) && (autoHeight & kind) != 0)
                 _autoHeight.Add(kind);
         }
     }
@@ -12965,7 +13216,7 @@ internal sealed class LayoutEditor : Control
     // Alignement de la pile dans l'aperçu (mis à jour par la fenêtre).
     [System.ComponentModel.DesignerSerializationVisibility(
         System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    internal Program.PanelAlignment Alignment { get; set; } = Program.Alignment;
+    internal Program.PanelAlignment Alignment { get; set; }
 
     // Vrai si la disposition tient dans l'écran (horloge élastique comprise).
     public bool Fits
@@ -12979,23 +13230,8 @@ internal sealed class LayoutEditor : Control
 
     public void Reset()
     {
-        _order.Clear();
-        _order.AddRange(Program.EditablePanelOrder);
-        _enabled.Clear();
-        foreach (Program.PanelKind kind in _order)
-        {
-            // Les tableaux optionnels (FPS, processeurs logiques et capteurs avancés)
-            // restent décochés par défaut pour ne pas dépasser la hauteur de l'écran.
-            if ((Program.DefaultVisiblePanels & kind) != 0)
-                _enabled.Add(kind);
-        }
-        _autoHeight.Clear();
-        foreach (Program.PanelKind kind in _order)
-        {
-            if (Program.IsAutoHeightPanel(kind)
-                && (Program.DefaultAutoHeightPanels & kind) != 0)
-                _autoHeight.Add(kind);
-        }
+        SetTables(_gaming ? Program.DefaultGamePanelOrder : Program.EditablePanelOrder,
+            _gaming ? Program.DefaultGamePanels : Program.DefaultVisiblePanels, Program.DefaultAutoHeightPanels);
         _dragIndex = -1;
         Changed?.Invoke(this, EventArgs.Empty);
         Invalidate();
@@ -13015,63 +13251,8 @@ internal sealed class LayoutEditor : Control
     // élastique comprise - même règle que l'application.
     private float[] Heights(Graphics g)
     {
-        var heights = new float[_order.Count];
-        float others = 0;
-        int count = 0;
-        int clock = -1;
-        for (int i = 0; i < _order.Count; i++)
-        {
-            Program.PanelKind kind = _order[i];
-            if (!_enabled.Contains(kind))
-                continue;
-            heights[i] = Program.NaturalPanelHeight(kind, g, Drives);
-            count++;
-            if (kind == Program.PanelKind.Clock)
-                clock = i;
-            else
-                others += heights[i];
-        }
-
-        if (clock >= 0)
-        {
-            float budget = Program.StackAvailableHeight - others
-                - Math.Max(0, count - 1) * Program.PanelGap;
-            heights[clock] = Math.Clamp(budget, Program.ClockMinHeight, heights[clock]);
-        }
-
-        // Même règle que l'application : les tableaux à graphique s'étirent s'il reste
-        // de la place (le FPS n'apparaît pas dans cet éditeur).
-        float total = 0;
-        int visible = 0;
-        for (int i = 0; i < _order.Count; i++)
-        {
-            if (!_enabled.Contains(_order[i]))
-                continue;
-            total += heights[i];
-            visible++;
-        }
-        total += Math.Max(0, visible - 1) * Program.PanelGap;
-
-        if (total < Program.StackAvailableHeight)
-        {
-            float stretchable = 0;
-            for (int i = 0; i < _order.Count; i++)
-            {
-                if (_enabled.Contains(_order[i]) && _autoHeight.Contains(_order[i]))
-                    stretchable += heights[i];
-            }
-
-            if (stretchable > 0)
-            {
-                float extra = Program.StackAvailableHeight - total;
-                for (int i = 0; i < _order.Count; i++)
-                {
-                    if (_enabled.Contains(_order[i]) && _autoHeight.Contains(_order[i]))
-                        heights[i] += extra * heights[i] / stretchable;
-                }
-            }
-        }
-        return heights;
+        var heights = Program.ComputeHeights(Order, VisiblePanels, AutoHeightPanels, g, Drives);
+        return _order.Select(kind => heights.GetValueOrDefault(kind)).ToArray();
     }
 
     private bool FitsWith(Graphics g)
@@ -13236,6 +13417,7 @@ internal sealed class LayoutEditor : Control
         Program.PanelKind.Disks => "Disques",
         Program.PanelKind.Network => "Réseau",
         Program.PanelKind.Fps => "FPS du jeu",
+        Program.PanelKind.Performance => "Bandeau performance",
         Program.PanelKind.System => "Système",
         Program.PanelKind.Temperature => "Températures",
         Program.PanelKind.Sleep => "Mise en veille",
@@ -13373,7 +13555,11 @@ internal sealed class LivePreview : Control
         BackColor = Color.Black;
 
         _timer = new System.Windows.Forms.Timer { Interval = 250 };
-        _timer.Tick += (_, _) => RefreshFrame();
+        _timer.Tick += (_, _) =>
+        {
+            if (Visible)
+                RefreshFrame();
+        };
         _timer.Start();
     }
 

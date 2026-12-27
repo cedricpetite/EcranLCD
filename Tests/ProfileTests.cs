@@ -9,6 +9,43 @@ public class ProfileTests
         @"Software\EcranLCD-Tests\" + Guid.NewGuid().ToString("N");
 
     [Fact]
+    public void LaDispositionEnJeuSuitLeProfilSansModifierLeBureau()
+    {
+        string root = NewRoot();
+        try
+        {
+            Assert.Null(Program.LoadGameLayout(root));
+            const Program.PanelKind fps = Program.PanelKind.Fps;
+            const Program.PanelKind gpu = Program.PanelKind.GpuAdvanced;
+            var layout = new Program.PanelLayout([gpu, fps, gpu], fps | gpu, Program.PanelKind.None,
+                2, Program.PanelAlignment.Bottom, 65, 20);
+            Program.SaveGameLayout(layout, root);
+            using (RegistryKey key = Registry.CurrentUser.CreateSubKey(root))
+                key.SetValue("PanelWidthPercent", 91, RegistryValueKind.DWord);
+            Program.SnapshotActiveToProfile("Jeu", root);
+
+            Program.ResetSettingsToDefaults(root);
+            Assert.Null(Program.LoadGameLayout(root));
+            Assert.True(Program.LoadProfileIntoActive("Jeu", root));
+
+            Program.PanelLayout? loaded = Program.LoadGameLayout(root);
+            Assert.NotNull(loaded);
+            Assert.Equal(65, loaded.WidthPercent);
+            Assert.Equal(20, loaded.Transparency);
+            Assert.Equal(fps | gpu, loaded.Visible);
+            Assert.Equal(Program.PanelAlignment.Bottom, loaded.Alignment);
+            Assert.True(Array.IndexOf(loaded.Order, gpu) < Array.IndexOf(loaded.Order, fps));
+            Assert.Single(loaded.Order, kind => kind == gpu);
+            using RegistryKey active = Registry.CurrentUser.OpenSubKey(root)!;
+            Assert.Equal(91, active.GetValue("PanelWidthPercent"));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, false);
+        }
+    }
+
+    [Fact]
     public void ProfileRestart_PreserveLePortEtLaQualite()
     {
         var start = TrayContext.CreateProfileRestartInfo("EcranLCD.exe", "COM17", 85);

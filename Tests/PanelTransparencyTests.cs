@@ -152,6 +152,14 @@ public class PanelTransparencyTests
             Assert.Equal(full.GetPixel(180, 50), half.GetPixel(180, 50));
             Assert.Equal(background, source.GetPixel(30, 40));
 
+            // Le tableau dynamique rétrécit aussi, mais le mot « Système » garde sa largeur.
+            Program.VisiblePanels = Program.PanelKind.System;
+            using Bitmap narrowSystem = Program.ComposeFrameBitmap(source, 0, null, null, null, default);
+            Program.PanelWidthPercent = 100;
+            using Bitmap wideSystem = Program.ComposeFrameBitmap(source, 0, null, null, null, default);
+            Assert.InRange(TitleWidth(wideSystem), 40, 80);
+            Assert.InRange(TitleWidth(narrowSystem), TitleWidth(wideSystem) - 2, TitleWidth(wideSystem) + 2);
+
             Program.PanelWidthPercent = 20;
             Assert.Equal(50, Program.PanelWidthPercent);
             Program.PanelWidthPercent = 150;
@@ -169,6 +177,14 @@ public class PanelTransparencyTests
             lock (Program.LayoutGate)
                 Program.PerformanceMode = savedPerformance;
         }
+
+        static int TitleWidth(Bitmap frame)
+        {
+            int[] columns = Enumerable.Range(16, 320)
+                .Where(x => Enumerable.Range(12, 18).Any(y => frame.GetPixel(x, y).R > 90))
+                .ToArray();
+            return columns.Length > 0 ? columns[^1] - columns[0] + 1 : 0;
+        }
     }
 
     [Fact]
@@ -180,8 +196,11 @@ public class PanelTransparencyTests
         {
             Program.PanelWidthPercent = 100;
             Program.PanelTransparency = 25;
-            using var form = new LayoutForm((_, _, _, _, _, _, _) => null, 0.5);
-            TrackBar[] sliders = form.Controls.OfType<FlowLayoutPanel>()
+            using var form = new LayoutForm(_ => null, 0.5);
+            TabControl tabs = form.Controls.OfType<TabControl>().Single();
+            LayoutPane desktop = tabs.TabPages[0].Controls.OfType<LayoutPane>().Single();
+            LayoutPane game = tabs.TabPages[1].Controls.OfType<LayoutPane>().Single();
+            TrackBar[] sliders = desktop.Controls.OfType<FlowLayoutPanel>()
                 .SelectMany(panel => panel.Controls.OfType<TrackBar>())
                 .ToArray();
             TrackBar widthSlider = sliders.Single(slider =>
@@ -193,13 +212,29 @@ public class PanelTransparencyTests
             Assert.Equal(100, widthSlider.Maximum);
             Assert.Equal(100, widthSlider.Value);
             widthSlider.Value = 75;
-            Assert.Equal(75, form.PanelWidthPercent);
+            Assert.Equal(75, form.DesktopLayout.WidthPercent);
             Assert.Equal(100, Program.PanelWidthPercent);
+            Assert.Contains(widthSlider.Parent!.Controls.OfType<Label>(), label => label.Text == "75 % · Mode compact");
+            widthSlider.Value = 76;
+            Assert.Contains(widthSlider.Parent.Controls.OfType<Label>(), label => label.Text == "76 %");
 
             Assert.Equal(25, transparencySlider.Value);
             transparencySlider.Value = 60;
-            Assert.Equal(60, form.PanelTransparency);
+            Assert.Equal(60, form.DesktopLayout.Transparency);
             Assert.Equal(25, Program.PanelTransparency);
+
+            Assert.Null(form.EditedGameLayout);
+            tabs.SelectedIndex = 1;
+            TrackBar gameWidth = game.Controls.OfType<FlowLayoutPanel>()
+                .SelectMany(panel => panel.Controls.OfType<TrackBar>())
+                .Single(slider => slider.AccessibleName == widthSlider.AccessibleName);
+            Assert.Equal(100, gameWidth.Value);
+            gameWidth.Value = 65;
+            Assert.Equal(65, form.EditedGameLayout!.WidthPercent);
+            Assert.Equal(76, form.DesktopLayout.WidthPercent);
+            Assert.Equal(100, Program.PanelWidthPercent);
+            Assert.DoesNotContain(Program.PanelKind.Fps, desktop.Controls.OfType<LayoutEditor>().Single().Order);
+            Assert.Contains(Program.PanelKind.Fps, game.Controls.OfType<LayoutEditor>().Single().Order);
         }
         finally
         {
