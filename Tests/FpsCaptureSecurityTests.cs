@@ -183,7 +183,7 @@ public class FpsCaptureSecurityTests
     }
 
     [Fact]
-    public void StopCapture_TueLeProcessusEnfantSuiviEtNettoieLETat()
+    public async Task StopCapture_FermeLeCanalPourQueLEnfantNettoieSaSession()
     {
         Type sampler = typeof(FpsSampler);
         FieldInfo pipeField = sampler.GetField("_pipe", BindingFlags.Static | BindingFlags.NonPublic)!;
@@ -191,24 +191,30 @@ public class FpsCaptureSecurityTests
         FieldInfo stoppingField = sampler.GetField("_captureStopping", BindingFlags.Static | BindingFlags.NonPublic)!;
         MethodInfo finish = sampler.GetMethod("FinishCapture", BindingFlags.Static | BindingFlags.NonPublic)!;
         string pipeName = $"EcranLCD-fps-{Environment.ProcessId}-{Guid.NewGuid():N}";
-        using var pipe = new NamedPipeServerStream(pipeName, PipeDirection.In, 1,
+        using var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1,
             PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        string command = $"$pipe = [IO.Pipes.NamedPipeClientStream]::new('.', '{pipeName}', 'InOut');"
+            + " $pipe.Connect(5000); $null = $pipe.ReadByte(); $pipe.Dispose(); exit 42";
         Process? child = null;
         try
         {
-            child = Process.Start(new ProcessStartInfo("cmd.exe", "/c timeout /t 30 /nobreak >nul")
+            child = Process.Start(new ProcessStartInfo("powershell.exe",
+                $"-NoProfile -NonInteractive -Command \"{command}\"")
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
             });
             Assert.NotNull(child);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await pipe.WaitForConnectionAsync(timeout.Token);
             pipeField.SetValue(null, pipe);
             childField.SetValue(null, child);
             stoppingField.SetValue(null, false);
 
             FpsSampler.StopCapture();
 
-            Assert.True(child.WaitForExit(5000), "Le processus enfant n'a pas été arrêté.");
+            await child.WaitForExitAsync(timeout.Token);
+            Assert.Equal(42, child.ExitCode);
             finish.Invoke(null, new object?[] { pipe, false, null });
             Assert.Null(pipeField.GetValue(null));
             Assert.Null(childField.GetValue(null));

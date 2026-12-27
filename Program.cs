@@ -2120,11 +2120,6 @@ internal static class Program
             new RectangleF(20, top + 6, 150, 16), near);
 
         IReadOnlyList<ThermalInfo.FanReading> fans = ThermalInfo.Fans;
-        double? Rpm(string label) =>
-            fans.Where(fan => fan.Label == label).Select(fan => (double?)fan.Rpm).FirstOrDefault();
-        double? caseRpm = fans.Where(fan => fan.Label.StartsWith("Boîtier", StringComparison.Ordinal))
-            .Select(fan => (double?)fan.Rpm).Max();
-
         if (fans.Count == 0)
         {
             g.DrawString("Indisponible", labelFont, emptyBrush,
@@ -2132,10 +2127,10 @@ internal static class Program
             return;
         }
 
+        var (pumpRpm, caseRpm, gpuRpm) = ThermalInfo.ReadFanSpeeds();
         (string Label, double? Rpm)[] rows =
         {
-            ("Pompe", Rpm("Pompe")), ("Boîtier", caseRpm),
-            ("GPU", Rpm("GPU")),
+            ("Pompe", pumpRpm), ("Boîtier", caseRpm), ("GPU", gpuRpm),
         };
 
         for (int i = 0; i < rows.Length; i++)
@@ -3975,6 +3970,7 @@ internal sealed class SystemSampler : IDisposable
     public double GpuNow { get; private set; }
     public double DiskReadNow { get; private set; }
     public double DiskWriteNow { get; private set; }
+    internal bool DiskRatesAvailable => _diskMeter.RatesAvailable;
     public long? MemoryUsedBytes { get; private set; }
     public int Count => _history.Count;
 
@@ -4228,6 +4224,7 @@ internal sealed class DiskActivityMeter : IDisposable
     // Débits cumulés de tous les disques physiques (octets par seconde).
     public double ReadNow { get; private set; }
     public double WriteNow { get; private set; }
+    internal bool RatesAvailable { get; private set; }
 
     public DiskActivityMeter()
     {
@@ -4293,7 +4290,8 @@ internal sealed class DiskActivityMeter : IDisposable
             measured++;
         }
 
-        if (measured == 0 || capacity <= 0)
+        RatesAvailable = measured > 0 && capacity > 0;
+        if (!RatesAvailable)
             return 0;
 
         ReadNow = readRate;
@@ -4782,6 +4780,7 @@ internal static class ThermalInfo
         internal double VrmTemp { get; init; }
         internal double MemoryBytes { get; init; }
         internal double MemoryUsedBytes { get; init; }
+        internal bool HasMemoryUsage { get; init; }
         internal double LoadPercent { get; init; }
         internal double PowerWatts { get; init; }
         internal double CoreVoltage { get; init; }
@@ -4875,12 +4874,21 @@ internal static class ThermalInfo
 
     public static IReadOnlyList<FanReading> Fans => _fans;
 
+    internal static (double? Pump, double? Case, double? Gpu) ReadFanSpeeds() =>
+        (Rpm("Pompe"), _fans.Where(fan => fan.Label.StartsWith("Boîtier", StringComparison.Ordinal))
+            .Max(fan => (double?)fan.Rpm), Rpm("GPU"));
+
+    private static double? Rpm(string label) =>
+        _fans.Where(fan => fan.Label == label).Select(fan => (double?)fan.Rpm).FirstOrDefault();
+
     public static IReadOnlyList<StorageReading> Storages => _storages;
 
     // Vitesse actuelle moyenne des cœurs (MHz), mémoire totale du GPU (octets) et charge GPU (%).
     public static double CpuClockMhz { get; private set; }
+    internal static double? CpuPackageTemperature { get; private set; }
     public static double GpuMemoryBytes { get; private set; }
     public static double GpuMemoryUsedBytes { get; private set; }
+    internal static double? AvailableGpuMemoryUsedBytes { get; private set; }
     public static double GpuLoadPercent { get; private set; }
 
     // Puissances et tensions.
@@ -4943,6 +4951,7 @@ internal static class ThermalInfo
             int clockCount = 0;
             double ssdTemp = 0;
             double? cpuPackage = null;
+            double? packageTemperature = null;
             double? radeonCore = null;
             double cpuPower = 0;
             double cpuVoltage = 0;
@@ -5010,6 +5019,7 @@ internal static class ThermalInfo
                 bool gpuMemoryFound = false;
                 double gpuMemoryUsed = 0;
                 bool gpuMemoryUsedFound = false;
+                bool gpuMemoryUsageFallbackFound = false;
                 double gpuLoadCore = 0;
                 bool gpuLoadCoreFound = false;
                 double gpuLoadMax = 0;
@@ -5071,6 +5081,7 @@ internal static class ThermalInfo
                             else if (!gpuMemoryUsedFound && sensor.Name == "D3D Dedicated Memory Used")
                             {
                                 gpuMemoryUsed = raw;
+                                gpuMemoryUsageFallbackFound = true;
                             }
                         }
                         else if (sensor.SensorType == SensorType.Load)
@@ -5145,8 +5156,12 @@ internal static class ThermalInfo
                     case HardwareType.Cpu:
                         if (Pick(temperatures, CpuPackageSensor, "Core Max") is double cpuValue)
                             cpuTemp = cpuValue;
-                        if (hardware.Name == TrayCpuName)
-                            cpuPackage = FindExactTemperature(temperatures, CpuPackageSensor);
+                        if (FindExactTemperature(temperatures, CpuPackageSensor) is double package)
+                        {
+                            packageTemperature = Math.Max(packageTemperature ?? 0, package);
+                            if (hardware.Name == TrayCpuName)
+                                cpuPackage = package;
+                        }
                         break;
                     case HardwareType.Storage:
                         // Maximum des SSD de ce relevé, sans conserver le maximum historique.
@@ -5170,6 +5185,7 @@ internal static class ThermalInfo
                             VrmTemp = Pick(temperatures, "GPU VRM", "GPU VR SoC", "GPU VRM Temperature") ?? 0,
                             MemoryBytes = gpuMemory,
                             MemoryUsedBytes = gpuMemoryUsed,
+                            HasMemoryUsage = gpuMemoryUsedFound || gpuMemoryUsageFallbackFound,
                             LoadPercent = gpuLoadCoreFound ? gpuLoadCore : gpuLoadMax,
                             PowerWatts = gpuPower,
                             CoreVoltage = gpuVoltage,
@@ -5179,7 +5195,7 @@ internal static class ThermalInfo
                             FanFound = gpuFanFound,
                             HasReadings = temperatures.Count > 0
                                 || gpuMemoryFound || gpuMemory > 0
-                                || gpuMemoryUsedFound || gpuMemoryUsed > 0
+                                || gpuMemoryUsedFound || gpuMemoryUsageFallbackFound
                                 || gpuLoadCoreFound || gpuLoadMax > 0
                                 || gpuPower > 0 || gpuVoltage > 0
                                 || gpuCoreClock > 0 || gpuMemoryClock > 0 || gpuFanFound,
@@ -5190,7 +5206,7 @@ internal static class ThermalInfo
             }
 
             ApplySystemMeasurements(clockCount > 0 ? clockSum / clockCount : 0,
-                cpuPower, cpuVoltage, board33, board3Standby, board5, board12);
+                cpuPower, cpuVoltage, board33, board3Standby, board5, board12, packageTemperature);
             ApplyGpuSnapshot(gpuSnapshot);
             double gpuTemp = gpuSnapshot?.CoreTemp ?? 0;
             if (gpuSnapshot?.FanFound == true)
@@ -5217,9 +5233,11 @@ internal static class ThermalInfo
     // Publie un relevé CPU/carte mère complet : une valeur absente vaut zéro ou null,
     // jamais la valeur du relevé précédent.
     internal static void ApplySystemMeasurements(double clockMhz, double powerWatts,
-        double coreVoltage, double? board33, double? board3Standby, double? board5, double? board12)
+        double coreVoltage, double? board33, double? board3Standby, double? board5, double? board12,
+        double? packageTemperature = null)
     {
         CpuClockMhz = clockMhz;
+        CpuPackageTemperature = packageTemperature;
         CpuPowerWatts = powerWatts;
         CpuCoreVoltage = coreVoltage;
         Board3V3 = board33;
@@ -5237,6 +5255,7 @@ internal static class ThermalInfo
         GpuVrmTemp = snapshot?.VrmTemp ?? 0;
         GpuMemoryBytes = snapshot?.MemoryBytes ?? 0;
         GpuMemoryUsedBytes = snapshot?.MemoryUsedBytes ?? 0;
+        AvailableGpuMemoryUsedBytes = snapshot?.HasMemoryUsage == true ? GpuMemoryUsedBytes : null;
         GpuLoadPercent = snapshot?.LoadPercent ?? 0;
         GpuPowerWatts = snapshot?.PowerWatts ?? 0;
         GpuCoreVoltage = snapshot?.CoreVoltage ?? 0;
@@ -6902,18 +6921,16 @@ internal static class FpsSampler
         return ((int)pid, name);
     }
 
-    // Arrête la capture : ferme le canal et tue l'enfant suivi, sans attendre
-    // indéfiniment une future ligne CSV.
+    // La fermeture du canal demande à l'enfant de libérer sa session ETW,
+    // même si PresentMon ne transmet aucune ligne CSV.
     internal static void StopCapture()
     {
         NamedPipeServerStream? pipe;
-        Process? child;
         lock (Gate)
         {
             if (_captureStopping || (_pipe is null && !_captureStarting))
                 return;
             pipe = _pipe;
-            child = _captureChild;
             _captureStopping = true;
             _connected = false;
         }
@@ -6926,14 +6943,13 @@ internal static class FpsSampler
         {
             // déjà fermé
         }
-        KillCaptureProcess(child);
     }
 
-    private static void KillCaptureProcess(Process? process)
+    private static void WaitForCaptureExit(Process? process)
     {
         try
         {
-            if (process is not null && !process.HasExited)
+            if (process is not null && !process.WaitForExit(10_000))
                 process.Kill(entireProcessTree: true);
         }
         catch
@@ -6987,7 +7003,7 @@ internal static class FpsSampler
                     return;
                 // Une ancienne copie élevée ne doit pas se connecter à la capture suivante.
                 pipeName = $"EcranLCD-fps-{Environment.ProcessId}-{Guid.NewGuid():N}";
-                pipe = new NamedPipeServerStream(pipeName, PipeDirection.In, 1,
+                pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1,
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
                 _pipe = pipe;
             }
@@ -7038,10 +7054,10 @@ internal static class FpsSampler
                 }
             }
 
-            // L'arrêt est arrivé pendant Process.Start/UAC : ne pas laisser le helper.
-            KillCaptureProcess(child);
-            child?.Dispose();
+            // L'arrêt est arrivé pendant Process.Start/UAC : fermer le canal avant d'attendre l'enfant.
             pipe?.Dispose();
+            WaitForCaptureExit(child);
+            child?.Dispose();
             FinishCapture(pipe, wasConnected: false, error: null);
         }
         catch (Exception ex)
@@ -7049,9 +7065,9 @@ internal static class FpsSampler
             string error = ex is System.ComponentModel.Win32Exception { NativeErrorCode: 1223 }
                 ? "FPS : autorisation administrateur refusée."
                 : "FPS : " + ex.Message;
-            KillCaptureProcess(child);
-            child?.Dispose();
             pipe?.Dispose();
+            WaitForCaptureExit(child);
+            child?.Dispose();
             FinishCapture(pipe, wasConnected: false, error: error);
         }
     }
@@ -7117,6 +7133,13 @@ internal static class FpsSampler
                 return;
             child = _captureChild;
             _captureChild = null;
+            _connected = false;
+        }
+
+        WaitForCaptureExit(child);
+        child?.Dispose();
+        lock (Gate)
+        {
             if (!_captureStopping)
             {
                 // Fixe le délai avant de rendre possible un nouveau démarrage.
@@ -7128,12 +7151,9 @@ internal static class FpsSampler
             {
                 error = null;
             }
-            _connected = false;
             _captureStopping = false;
             _pipe = null;
         }
-        KillCaptureProcess(child);
-        child?.Dispose();
         if (error is not null)
             Program.WriteLog(error);
     }
@@ -7300,7 +7320,7 @@ internal static class FpsCapture
         if (!IsParentAlive(parentPid, parentStartTicks))
             return 0;
 
-        using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.Out,
+        using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut,
             PipeOptions.Asynchronous);
         try
         {
@@ -7311,30 +7331,46 @@ internal static class FpsCapture
             return 1;
         }
 
-        using var writer = new StreamWriter(pipe, new UTF8Encoding(false)) { AutoFlush = true };
-        string presentMon = Path.Combine(AppContext.BaseDirectory, "PresentMon.exe");
-        if (!File.Exists(presentMon))
+        Task pipeClosed = WaitForCapturePipeCloseAsync(pipe);
+        bool ParentAlive() => pipe.IsConnected && !pipeClosed.IsCompleted
+            && IsParentAlive(parentPid, parentStartTicks);
+        try
         {
-            writer.WriteLine("ERROR PresentMon.exe est absent de l'application.");
-            return 1;
+            using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+            string presentMon = Path.Combine(AppContext.BaseDirectory, "PresentMon.exe");
+            if (!File.Exists(presentMon))
+            {
+                writer.WriteLine("ERROR PresentMon.exe est absent de l'application.");
+                return 1;
+            }
+
+            // Le helper choisit lui-même le nom de la session qu'il pourra arrêter.
+            string sessionName = $"EcranLCD-fps-{parentPid}-{Guid.NewGuid():N}";
+            return CaptureWithRetries(writer, presentMon, sessionName, ParentAlive);
         }
+        catch (IOException) when (!ParentAlive())
+        {
+            // La fermeture du canal peut interrompre le dernier vidage du writer.
+            return 0;
+        }
+    }
 
-        // Le nom du pipe contient un GUID : il sert aussi de nom de session ETW
-        // unique. Aucune session d'un autre utilisateur ou d'une autre instance
-        // n'est arrêtée.
-        string sessionName = pipeName;
-
+    private static int CaptureWithRetries(TextWriter writer, string presentMon, string sessionName,
+        Func<bool> parentAlive)
+    {
         // Une tentative qui n'a livré aucune donnée est retentée tant que
         // l'application appelante tourne (conflit de session ETW passager…).
         ProcessStartInfo start = CreatePresentMonStartInfo(presentMon, sessionName);
-        bool ParentAlive() => IsParentAlive(parentPid, parentStartTicks);
         for (int attempt = 1; attempt <= 3; attempt++)
         {
-            if (!ParentAlive())
+            if (!parentAlive())
                 return 0;
 
-            CaptureResult result = CaptureOnce(writer, start, ParentAlive);
-            if (result.StoppedByParent)
+            CaptureResult result = CaptureOnce(writer, start, parentAlive);
+            // TerminateProcess n'arrête pas la session ETW ouverte par PresentMon.
+            if (!result.StreamDrained)
+                StopPresentMonSession(presentMon, sessionName);
+            if (result.StoppedByParent || !parentAlive())
                 return 0;
             if (attempt == 3 || !result.StreamDrained || result.Lines > 0 || result.ElapsedMs >= 10_000)
                 return result.ExitCode == 0 ? 0 : 1;
@@ -7344,6 +7380,48 @@ internal static class FpsCapture
             Thread.Sleep(3000);
         }
         return 0;
+    }
+
+    private static async Task WaitForCapturePipeCloseAsync(NamedPipeClientStream pipe)
+    {
+        try
+        {
+            await pipe.ReadAsync(new byte[1]).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+            // Le parent a fermé le canal ou le helper quitte la capture.
+        }
+    }
+
+    private static void StopPresentMonSession(string presentMon, string sessionName)
+    {
+        var start = new ProcessStartInfo
+        {
+            FileName = presentMon,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        start.ArgumentList.Add("--session_name");
+        start.ArgumentList.Add(sessionName);
+        start.ArgumentList.Add("--terminate_existing_session");
+        try
+        {
+            using Process? process = Process.Start(start);
+            if (process is not null && !process.WaitForExit(3000))
+            {
+                Kill(process);
+                Program.WriteLog("FPS : l'arrêt de la session ETW n'a pas répondu.");
+            }
+            else if (process is not null && process.ExitCode != 0)
+            {
+                Program.WriteLog("FPS : arrêt de la session ETW (code " + process.ExitCode + ")");
+            }
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            Program.WriteLog("FPS : arrêt de la session ETW impossible - " + ex.Message);
+        }
     }
 
     internal static ProcessStartInfo CreatePresentMonStartInfo(string presentMon, string sessionName)
@@ -7429,7 +7507,9 @@ internal static class FpsCapture
         }
         catch (Exception ex)
         {
-            Program.WriteLog("FPS : flux PresentMon interrompu - " + ex.GetBaseException().Message);
+            stoppedByParent = !parentAlive();
+            if (!stoppedByParent)
+                Program.WriteLog("FPS : flux PresentMon interrompu - " + ex.GetBaseException().Message);
         }
         finally
         {
@@ -7502,12 +7582,13 @@ internal sealed class Renderer : IDisposable
     private readonly SystemSampler _system = new();
     private readonly CpuCoreSampler _cores = new();
     private readonly DailyTraffic _dailyTraffic = TaskbarMonitorSettings.LoadTraffic();
-    private volatile bool _taskbarMonitorVisible;
+    private volatile TaskbarDisplaySettings? _taskbarDisplay;
+    private TaskbarDisplaySettings? _sampledTaskbarDisplay;
     private TaskbarMetrics? _taskbarMetrics;
     private long _nextTaskbarTrafficSample;
     private long _nextTaskbarMetrics;
 
-    internal bool TaskbarMonitorVisible { set => _taskbarMonitorVisible = value; }
+    internal TaskbarDisplaySettings? TaskbarDisplay { set => _taskbarDisplay = value; }
     internal TaskbarMetrics? TaskbarSnapshot => Volatile.Read(ref _taskbarMetrics);
 
     public Renderer(Bitmap source, int quality, double intervalSeconds,
@@ -7546,7 +7627,6 @@ internal sealed class Renderer : IDisposable
         SampleTraffic(now);
         ThermalInfo.Sample(force: true);
         _system.Sample();
-        PublishTaskbarMetrics(now);
         _cores.Sample();
         NetworkAdvancedInfo.Sample();
         AudioInfo.Sample();
@@ -7614,24 +7694,30 @@ internal sealed class Renderer : IDisposable
 
         bool lcdEnabled = _lcd.Enabled;
         long now = Environment.TickCount64;
+        TaskbarDisplaySettings? taskbar = _taskbarDisplay;
+        bool taskbarDue = taskbar is not null
+            && (!ReferenceEquals(taskbar, _sampledTaskbarDisplay) || now >= _nextTaskbarMetrics);
         lock (_frameGate)
         {
             ThermalInfo.Sample();
             if (lcdEnabled || now >= _nextTaskbarTrafficSample)
                 SampleTraffic(now);
 
-            if (lcdEnabled || (_taskbarMonitorVisible && now >= _nextTaskbarMetrics))
-            {
+            if (lcdEnabled || taskbarDue)
                 _system.Sample();
-                PublishTaskbarMetrics(now);
-            }
+
+            if (lcdEnabled || (taskbarDue && taskbar!.NeedsNetwork))
+                NetworkAdvancedInfo.Sample();
+            if (lcdEnabled || (taskbarDue && taskbar!.NeedsAudio))
+                AudioInfo.Sample();
+
+            if (taskbarDue)
+                PublishTaskbarMetrics(now, taskbar!);
 
             if (lcdEnabled)
             {
                 _cores.Sample();
                 FpsSampler.CurveTick();
-                NetworkAdvancedInfo.Sample();
-                AudioInfo.Sample();
             }
         }
 
@@ -7668,14 +7754,46 @@ internal sealed class Renderer : IDisposable
         _nextTaskbarTrafficSample = now + 1_000;
     }
 
-    private void PublishTaskbarMetrics(long now)
+    private void PublishTaskbarMetrics(long now, TaskbarDisplaySettings display)
     {
-        if (!_taskbarMonitorVisible || now < _nextTaskbarMetrics)
-            return;
-
+        _sampledTaskbarDisplay = display;
         _nextTaskbarMetrics = now + 1_000;
+
+        NetworkAdvancedInfo.Snapshot network = NetworkAdvancedInfo.Current;
+        AudioInfo.Snapshot audio = AudioInfo.Current;
+        var (pump, caseFan, gpuFan) = ThermalInfo.ReadFanSpeeds();
+        var (freeBytes, freePercent) = display.NeedsSystemDrive ? TaskbarMetrics.ReadSystemDriveSpace() : default;
+        double? vramUsed = ThermalInfo.AvailableGpuMemoryUsedBytes;
+
         Volatile.Write(ref _taskbarMetrics, new TaskbarMetrics(now, _traffic.UpNow, _traffic.DownNow,
-            _system.CpuNow, _system.GpuNow, _system.MemoryUsedBytes, _system.DiskNow, _dailyTraffic.Bytes));
+            _system.CpuNow, _system.GpuNow, _system.MemoryUsedBytes, _system.DiskNow, _dailyTraffic.Bytes)
+        {
+            CpuPackageTemperature = ThermalInfo.CpuPackageTemperature,
+            GpuCoreTemperature = ThermalInfo.GpuCoreTemp,
+            GpuHotspotTemperature = ThermalInfo.GpuHotSpotTemp,
+            SsdTemperature = ThermalInfo.Storages.Max(disk => (double?)disk.Temperature),
+            CpuClockMhz = Positive(ThermalInfo.CpuClockMhz),
+            GpuClockMhz = Positive(ThermalInfo.GpuCoreClockMhz),
+            CpuWatts = Positive(ThermalInfo.CpuPowerWatts),
+            GpuWatts = Positive(ThermalInfo.GpuPowerWatts),
+            MemoryPercent = _system.MemoryUsedBytes.HasValue ? _system.RamNow : null,
+            VramBytes = vramUsed,
+            VramPercent = TaskbarMetrics.Percentage(vramUsed, ThermalInfo.GpuMemoryBytes),
+            DiskReadRate = _system.DiskRatesAvailable ? _system.DiskReadNow : null,
+            DiskWriteRate = _system.DiskRatesAvailable ? _system.DiskWriteNow : null,
+            SystemDriveFreeBytes = freeBytes,
+            SystemDriveFreePercent = freePercent,
+            PumpRpm = pump,
+            CaseFanRpm = caseFan,
+            GpuFanRpm = gpuFan,
+            LatencyMs = network.Samples > 0 && network.LossPercent < 100 ? network.LatencyMs : null,
+            PacketLossPercent = network.Samples > 0 ? network.LossPercent : null,
+            WifiSignalPercent = network.Kind == "Wi-Fi" && network.SignalPercent >= 0 ? network.SignalPercent : null,
+            AudioVolumePercent = audio.Available ? audio.VolumePercent : null,
+            AudioMuted = audio.Available ? audio.Muted : null,
+        });
+
+        static double? Positive(double value) => value > 0 ? value : null;
     }
 
     private void RebuildBase()
@@ -9231,7 +9349,9 @@ internal sealed class LcdController : IDisposable
     private volatile byte[] _image;
     private volatile bool _enabled;
     private volatile bool _exit;
-    private readonly ManualResetEventSlim _stop = new();
+    private readonly AutoResetEvent _wake = new(false);
+    private int _animationRequested;
+    private int _animationCancelled;
     private Thread? _thread;
     private SerialPort? _port;
     private string? _lastError;
@@ -9250,12 +9370,33 @@ internal sealed class LcdController : IDisposable
     public bool Enabled
     {
         get => _enabled;
-        set => _enabled = value;
+        set
+        {
+            if (_enabled == value)
+                return;
+            _enabled = value;
+            if (!value)
+            {
+                Interlocked.Exchange(ref _animationRequested, 0);
+                Interlocked.Exchange(ref _animationCancelled, 1);
+            }
+            _wake.Set();
+        }
     }
 
     public event Action<string>? Error;
 
     public void SetImage(byte[] image) => _image = image;
+
+    internal bool PlayStartupAnimation()
+    {
+        if (!_enabled)
+            return false;
+        Interlocked.Exchange(ref _animationRequested, 1);
+        if (_thread is not null)
+            _wake.Set();
+        return true;
+    }
 
     // Change la période d'envoi (en secondes), sans redémarrer l'application.
     public void SetInterval(double intervalSeconds)
@@ -9275,7 +9416,7 @@ internal sealed class LcdController : IDisposable
         if (_exit)
             return;
         _exit = true;
-        _stop.Set();
+        _wake.Set();
 
         // Ferme le port hors du thread UI pour débloquer une écriture en cours.
         SerialPort? port = Interlocked.Exchange(ref _port, null);
@@ -9298,11 +9439,14 @@ internal sealed class LcdController : IDisposable
 
     private void Loop()
     {
+        long? animationStarted = null;
+        int framesSent = 0;
         try
         {
             while (!_exit)
             {
-                byte[] frame = _enabled ? _image : _black;
+                int delay = _intervalMs;
+                long? animationFrameStarted = null;
                 try
                 {
                     SerialPort? port = Volatile.Read(ref _port);
@@ -9319,16 +9463,56 @@ internal sealed class LcdController : IDisposable
                     if (_exit)
                         break;
 
+                    if (Interlocked.Exchange(ref _animationCancelled, 0) != 0 || !_enabled)
+                        animationStarted = null;
+                    if (_enabled && Interlocked.Exchange(ref _animationRequested, 0) != 0)
+                    {
+                        animationStarted = Environment.TickCount64;
+                        framesSent = 0;
+                    }
+
+                    byte[] frame = _enabled ? _image : _black;
+                    if (animationStarted is long started)
+                    {
+                        long elapsed = Environment.TickCount64 - started;
+                        if (elapsed < StartupAnimation.DurationMs)
+                        {
+                            try
+                            {
+                                animationFrameStarted = started + elapsed;
+                                using Bitmap bitmap = StartupAnimation.DrawFrame((int)elapsed);
+                                frame = Program.EncodeJpeg(bitmap, 78);
+                            }
+                            catch (Exception ex) when (ex is ExternalException or ArgumentException
+                                or InvalidOperationException)
+                            {
+                                Program.WriteLog("LCD : animation d’accueil indisponible : " + ex.Message);
+                                animationStarted = null;
+                                animationFrameStarted = null;
+                            }
+                        }
+                        else
+                        {
+                            Program.WriteLog($"LCD : animation d’accueil terminée ({framesSent} trames envoyées).");
+                            animationStarted = null;
+                        }
+                    }
+
+                    if (!_enabled)
+                        frame = _black;
                     // Une image inchangée n'est pas renvoyée : l'écran garde la précédente.
                     if (!ReferenceEquals(frame, _lastFrame))
                     {
                         port.Write(frame, 0, frame.Length);
                         _lastFrame = frame;
+                        if (animationFrameStarted.HasValue && !ReferenceEquals(frame, _black))
+                            framesSent++;
                     }
                     _lastError = null;
                 }
                 catch (Exception ex)
                 {
+                    animationStarted = null;
                     ClosePort();
                     if (_exit)
                         break;
@@ -9338,11 +9522,13 @@ internal sealed class LcdController : IDisposable
                         _lastError = message;
                         Error?.Invoke(message);
                     }
-                    _stop.Wait(3000);
+                    _wake.WaitOne(3000);
                     continue;
                 }
 
-                _stop.Wait(_intervalMs);
+                if (animationFrameStarted is long frameStarted)
+                    delay = (int)Math.Max(1, frameStarted + StartupAnimation.FrameIntervalMs - Environment.TickCount64);
+                _wake.WaitOne(delay);
             }
         }
         finally
@@ -9356,7 +9542,7 @@ internal sealed class LcdController : IDisposable
         if (Interlocked.Exchange(ref _cleaned, 1) != 0)
             return;
         ClosePort();
-        _stop.Dispose();
+        _wake.Dispose();
     }
 
     private static void DisposePort(SerialPort? port)
@@ -9852,6 +10038,33 @@ internal sealed class TrayContext : ApplicationContext
         _startupItem.Click += (_, _) => ToggleStartup(_startupItem.Checked);
         menu.Items.Add(_startupItem);
 
+        var animation = new ToolStripMenuItem("Animation de démarrage");
+        var animationEnabled = new ToolStripMenuItem("Jouer au démarrage")
+        {
+            CheckOnClick = true,
+            Checked = StartupAnimation.LoadEnabled(),
+        };
+        animationEnabled.Click += (_, _) =>
+        {
+            try
+            {
+                StartupAnimation.SaveEnabled(animationEnabled.Checked);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                animationEnabled.Checked = !animationEnabled.Checked;
+                Program.WriteLog("LCD : réglage de l’animation : " + ex.Message);
+                ShowBalloon("Impossible d’enregistrer le réglage de l’animation.", ToolTipIcon.Warning);
+            }
+        };
+        animation.DropDownItems.Add(animationEnabled);
+        animation.DropDownItems.Add(new ToolStripMenuItem("Rejouer sur le LCD", null, (_, _) =>
+        {
+            if (!_lcd.PlayStartupAnimation())
+                ShowBalloon("Active l’écran LCD pour rejouer l’animation.", ToolTipIcon.Info);
+        }));
+        menu.Items.Add(animation);
+
         // Mode performance : pendant une partie, seuls le bandeau, les FPS, le système
         // et les températures restent affichés.
         var performanceItem = new ToolStripMenuItem("Mode performance en jeu")
@@ -9886,6 +10099,8 @@ internal sealed class TrayContext : ApplicationContext
         taskbarFontItem.Click += (_, _) => ChooseTaskbarFont();
         taskbarMonitorItem.DropDownItems.Add(taskbarMonitorEnabledItem);
         taskbarMonitorItem.DropDownItems.Add(taskbarFontItem);
+        taskbarMonitorItem.DropDownItems.Add(new ToolStripMenuItem("Disposition…", null,
+            (_, _) => ChooseTaskbarLayout()));
         menu.Items.Add(taskbarMonitorItem);
         AddThemeSubMenu(menu);
         ToolStripMenuItem profiles = AddProfileSubMenu(menu);
@@ -9911,7 +10126,8 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(_captureItem);
 
         _profileSettingsItems = menu.Items.OfType<ToolStripMenuItem>()
-            .Where(item => item != _startupItem && item != profiles && item != cooling && item != taskbarMonitorItem)
+            .Where(item => item != _startupItem && item != profiles && item != cooling && item != taskbarMonitorItem
+                && item != animation)
             .ToArray();
         bool defaultProfile = Program.IsDefaultProfile(Program.LoadProfileName());
         SetProfileEditing(!defaultProfile);
@@ -9968,6 +10184,8 @@ internal sealed class TrayContext : ApplicationContext
         _argbTimer.Tick += (_, _) => CheckArgbAuto();
         _argbTimer.Start();
 
+        if (animationEnabled.Checked)
+            _lcd.PlayStartupAnimation();
         _lcd.Start();
         _renderer.Start();
         _idle.Start();
@@ -11392,16 +11610,45 @@ internal sealed class TrayContext : ApplicationContext
         _taskbarMonitor?.SetFont(form.Selection);
     }
 
+    private void ChooseTaskbarLayout()
+    {
+        if (FocusOpenDialog<TaskbarLayoutForm>())
+            return;
+        using var form = new TaskbarLayoutForm(TaskbarMonitorSettings.LoadDisplay(),
+            TaskbarMonitorSettings.LoadFont(), () => _renderer.TaskbarSnapshot);
+        if (ShowDialogOnce(form) != DialogResult.OK)
+            return;
+
+        try
+        {
+            TaskbarMonitorSettings.SaveDisplay(form.Selection);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Program.WriteLog("Bandeau système (disposition) : " + ex.Message);
+            ShowBalloon("Impossible d’enregistrer la disposition du bandeau.", ToolTipIcon.Warning);
+            return;
+        }
+
+        if (_taskbarMonitor is not null)
+        {
+            _renderer.TaskbarDisplay = form.Selection;
+            _taskbarMonitor.SetDisplay(form.Selection);
+        }
+    }
+
     private void SetTaskbarMonitorVisible(bool visible)
     {
-        _renderer.TaskbarMonitorVisible = visible;
         if (visible)
         {
-            _taskbarMonitor ??= new TaskbarMonitorForm(TaskbarMonitorSettings.LoadFont());
+            TaskbarDisplaySettings display = TaskbarMonitorSettings.LoadDisplay();
+            _taskbarMonitor ??= new TaskbarMonitorForm(TaskbarMonitorSettings.LoadFont(), display);
+            _renderer.TaskbarDisplay = display;
             _taskbarMonitor.UpdateDisplay(_renderer.TaskbarSnapshot, Environment.TickCount64);
         }
         else
         {
+            _renderer.TaskbarDisplay = null;
             _taskbarMonitor?.Dispose();
             _taskbarMonitor = null;
         }

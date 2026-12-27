@@ -24,18 +24,21 @@ internal sealed class TaskbarMonitorForm : Form
     internal static readonly Color TotalColor = Color.FromArgb(255, 230, 150);
     internal const string TotalTrafficLabel = "TOTAL TRAFFIC:";
     private TaskbarFontSettings _fontSettings;
+    private TaskbarDisplaySettings _displaySettings;
+    private TaskbarLayouts? _layouts;
+    private uint _layoutDpi;
     private TaskbarMetrics? _lastMetrics;
     private TaskbarMetrics? _renderedMetrics;
     private Rectangle _renderedBounds;
+    private TaskbarLayout? _renderedLayout;
     private long _hideSince = -1;
     private bool _forceRender = true;
     private bool _drawFailed;
 
-    internal TaskbarMonitorForm() : this(TaskbarFontSettings.Default) { }
-
-    internal TaskbarMonitorForm(TaskbarFontSettings fontSettings)
+    internal TaskbarMonitorForm(TaskbarFontSettings fontSettings, TaskbarDisplaySettings displaySettings)
     {
         _fontSettings = fontSettings;
+        _displaySettings = displaySettings;
         Text = "EcranLCD — Bandeau système";
         AccessibleName = Text;
         StartPosition = FormStartPosition.Manual;
@@ -60,15 +63,19 @@ internal sealed class TaskbarMonitorForm : Form
     internal void SetFont(TaskbarFontSettings fontSettings)
     {
         _fontSettings = TaskbarMonitorSettings.NormalizeFont(fontSettings.FamilyName, fontSettings.SizePoints);
-        _forceRender = true;
-        UpdateDisplay(_lastMetrics, Environment.TickCount64);
+        RefreshLayout();
     }
 
-    internal static Size GetDesignSize(TaskbarFontSettings fontSettings, float scale = 1f)
+    internal void SetDisplay(TaskbarDisplaySettings displaySettings)
     {
-        float fontScale = fontSettings.SizePoints / 9f;
-        return new Size((int)Math.Round(355 * scale * fontScale),
-            (int)Math.Round(34 * scale * fontScale));
+        _displaySettings = displaySettings;
+        RefreshLayout();
+    }
+
+    private void RefreshLayout()
+    {
+        _layoutDpi = 0;
+        UpdateDisplay(_lastMetrics, Environment.TickCount64);
     }
 
     internal void UpdateDisplay(TaskbarMetrics? metrics, long now)
@@ -91,36 +98,34 @@ internal sealed class TaskbarMonitorForm : Form
 
     private void UpdateDisplayCore(TaskbarMetrics? metrics, long now)
     {
-        IntPtr shell = FindActiveTaskbar();
-        Rectangle? bar = VisibleBounds(shell);
-        if (bar is not { } taskbar)
+        Rectangle screen = Screen.PrimaryScreen?.Bounds ?? Rectangle.Empty;
+        if (Visible && !screen.Contains(_renderedBounds))
+        {
+            _forceRender = true;
+            Hide();
+        }
+
+        if (ReadPrimaryTaskbar(screen) is not { } area || IsFullScreen(screen, area.Handle))
         {
             HideAfterGrace(now);
             return;
         }
 
-        Rectangle screen = Screen.FromHandle(shell).Bounds;
-        if (IsFullScreen(screen, shell))
+        if (_layoutDpi != area.Dpi)
         {
-            HideAfterGrace(now);
-            return;
+            _layouts = CreateLayouts(_fontSettings, _displaySettings, area.Dpi);
+            _layoutDpi = area.Dpi;
         }
 
-        uint dpi = GetDpiForWindow(shell);
-        if (dpi == 0)
-            dpi = 96;
-        double scale = dpi / 96.0;
-        Rectangle? buttons = VisibleBounds(FindWindowEx(shell, IntPtr.Zero, "ReBarWindow32", null));
-        Rectangle? notification = VisibleBounds(FindWindowEx(shell, IntPtr.Zero, "TrayNotifyWnd", null));
-        Size size = GetDesignSize(_fontSettings, (float)scale);
-        Rectangle? target = FindPlacement(taskbar, buttons, notification, screen, size);
-        if (target is not { } bounds)
+        TaskbarLayout? layout = SelectLayout(_layouts!, _displaySettings.Mode, area.Space.Width);
+        if (layout is null)
         {
             HideAfterGrace(now);
             return;
         }
 
         _hideSince = -1;
+        var bounds = new Rectangle(area.Space.Right - layout.Width, area.Space.Top, layout.Width, area.Space.Height);
         TaskbarMetrics? fresh = metrics is not null && now - metrics.SampledAt <= MaximumSampleAgeMs
             ? metrics
             : null;
@@ -131,11 +136,13 @@ internal sealed class TaskbarMonitorForm : Form
         if (!SetWindowPos(Handle, new IntPtr(-1), bounds.X, bounds.Y, bounds.Width, bounds.Height,
                 NoActivatePosition | ShowWindow))
             throw new Win32Exception(Marshal.GetLastWin32Error());
-        if (_forceRender || !Equals(_renderedMetrics, fresh) || _renderedBounds != bounds)
+        if (_forceRender || !Equals(_renderedMetrics, fresh) || _renderedBounds != bounds
+            || _renderedLayout != layout)
         {
-            RenderLayer(bounds, fresh, dpi);
+            RenderLayer(bounds, fresh, layout);
             _renderedMetrics = fresh;
             _renderedBounds = bounds;
+            _renderedLayout = layout;
             _forceRender = false;
         }
     }
@@ -151,133 +158,273 @@ internal sealed class TaskbarMonitorForm : Form
         Hide();
     }
 
-    internal static Rectangle? FindPlacement(Rectangle taskbar, Rectangle? buttons,
-        Rectangle? notification, Rectangle screen, Size size)
+    internal readonly record struct TaskbarArea(IntPtr Handle, Rectangle Space, uint Dpi);
+
+    internal static TaskbarArea? ReadPrimaryTaskbar() =>
+        ReadPrimaryTaskbar(Screen.PrimaryScreen?.Bounds ?? Rectangle.Empty);
+
+    private static TaskbarArea? ReadPrimaryTaskbar(Rectangle screen)
+    {
+        IntPtr shell = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "Shell_TrayWnd", null);
+        if (VisibleBounds(shell) is not { } taskbar || !taskbar.IntersectsWith(screen))
+            return null;
+
+        Rectangle? buttons = VisibleBounds(FindWindowEx(shell, IntPtr.Zero, "ReBarWindow32", null));
+        Rectangle? notification = VisibleBounds(FindWindowEx(shell, IntPtr.Zero, "TrayNotifyWnd", null));
+        uint dpi = GetDpiForWindow(shell);
+        return new TaskbarArea(shell, GetAvailableSpace(taskbar, buttons, notification, screen), dpi == 0 ? 96 : dpi);
+    }
+
+    internal static TaskbarLayout? SelectLayout(TaskbarLayouts layouts, TaskbarDisplayMode mode, int availableWidth)
+    {
+        TaskbarLayout preferred = mode == TaskbarDisplayMode.Compact ? layouts.Compact : layouts.Normal;
+        if (Fits(preferred))
+            return preferred;
+        if (mode == TaskbarDisplayMode.Automatic
+            && Fits(layouts.Compact))
+            return layouts.Compact;
+        return mode == TaskbarDisplayMode.Normal ? null : layouts.Priority.FirstOrDefault(Fits);
+
+        bool Fits(TaskbarLayout candidate) => candidate.Width > 0 && candidate.Width <= availableWidth;
+    }
+
+    internal static Rectangle GetAvailableSpace(Rectangle taskbar, Rectangle? buttons,
+        Rectangle? notification, Rectangle screen)
     {
         const int gap = 4;
         Rectangle visibleBar = Rectangle.Intersect(taskbar, screen);
         if (taskbar.Width < taskbar.Height)
-            return null;
+            return Rectangle.Empty;
 
         int visibleDepth = visibleBar.Height;
         int barDepth = taskbar.Height;
-        if (visibleDepth < Math.Max(12, barDepth / 2) || size.Width > visibleBar.Width)
-            return null;
+        if (visibleDepth < Math.Max(12, barDepth / 2))
+            return Rectangle.Empty;
 
-        // Sur la barre principale, rester avant la zone de notification. Sur une
-        // barre secondaire sans zone de notification, utiliser le bord droit.
-        int right = notification?.Left ?? visibleBar.Right;
-        int left = right - size.Width - gap;
-        int buttonsRight = buttons?.Right ?? visibleBar.Left;
-        if (left < visibleBar.Left || left < buttonsRight + gap)
-            return null;
-
-        return new Rectangle(left, visibleBar.Top, size.Width, visibleBar.Height);
+        // Rester avant la zone de notification, dans les limites de l'écran principal.
+        int right = Math.Min(notification?.Left ?? visibleBar.Right, visibleBar.Right) - gap;
+        int left = Math.Max(visibleBar.Left, (buttons?.Right ?? visibleBar.Left) + gap);
+        return right > left ? Rectangle.FromLTRB(left, visibleBar.Top, right, visibleBar.Bottom) : Rectangle.Empty;
     }
 
-    internal readonly record struct TaskbarColumns(float NetworkValueX, float SystemX, float GpuX,
-        float TotalCenter, float NetworkRight, float SystemRight, float GpuRight);
-
-    internal static TaskbarColumns ComputeColumns(float width)
+    internal readonly record struct TaskbarColumn(TaskbarMeasure Top, TaskbarMeasure? Bottom,
+        float Left, float ValueX, float Right)
     {
-        const float designWidth = 355;
-        float scale = width / designWidth;
-        return new TaskbarColumns(
-            NetworkValueX: 20 * scale,
-            SystemX: 100 * scale,
-            GpuX: 190 * scale,
-            TotalCenter: 310 * scale,
-            NetworkRight: 95 * scale,
-            SystemRight: 185 * scale,
-            GpuRight: 265 * scale);
+        internal bool CenterTotal => Top == TaskbarMeasure.DailyTraffic && Bottom is null;
     }
 
-    internal static float GetAlignedValueX(float columnX, float firstLabelWidth,
-        float secondLabelWidth, float valueGap) =>
-        columnX + Math.Max(firstLabelWidth, secondLabelWidth) + valueGap;
+    internal sealed record TaskbarLayout(IReadOnlyList<TaskbarColumn> Columns, int Width,
+        float FontSizePixels, bool Compact, int MeasureCount);
+
+    internal sealed record TaskbarLayouts(TaskbarLayout Normal, TaskbarLayout Compact, TaskbarLayout[] Priority);
+
+    private static readonly TaskbarMetrics WidthSample = new(0, 999.99 * 1024 * 1024, 999.99 * 1024 * 1024,
+        100, 100, 999L << 30, 100, 999L << 40)
+    {
+        CpuPackageTemperature = 125,
+        GpuCoreTemperature = 125,
+        GpuHotspotTemperature = 125,
+        SsdTemperature = 125,
+        CpuClockMhz = 9999,
+        GpuClockMhz = 9999,
+        CpuWatts = 999,
+        GpuWatts = 999,
+        MemoryPercent = 100,
+        VramBytes = 999L << 30,
+        VramPercent = 100,
+        DiskReadRate = 9999.99 * 1024 * 1024,
+        DiskWriteRate = 9999.99 * 1024 * 1024,
+        SystemDriveFreeBytes = 99999L << 30,
+        SystemDriveFreePercent = 100,
+        PumpRpm = 9999,
+        CaseFanRpm = 9999,
+        GpuFanRpm = 9999,
+        LatencyMs = 999.9,
+        PacketLossPercent = 100,
+        WifiSignalPercent = 100,
+        AudioVolumePercent = 100,
+        AudioMuted = false,
+    };
+
+    internal static TaskbarLayouts CreateLayouts(TaskbarFontSettings fontSettings, TaskbarDisplaySettings display,
+        uint dpi = 96)
+    {
+        TaskbarMeasure[] selected = display.Measures.Where(option => option.Visible)
+            .Select(option => option.Measure).ToArray();
+        TaskbarMeasure[] priority = display.Measures.Where(option => option.Visible && option.Priority)
+            .Select(option => option.Measure).ToArray();
+        var (normal, _) = CreateLayoutVariants(fontSettings, selected, [], compact: false, dpi);
+        var (compact, reduced) = CreateLayoutVariants(fontSettings, selected, priority, compact: true, dpi);
+        return new TaskbarLayouts(normal, compact, reduced);
+    }
+
+    private static (TaskbarLayout Full, TaskbarLayout[] Reduced) CreateLayoutVariants(TaskbarFontSettings fontSettings,
+        TaskbarMeasure[] selected, TaskbarMeasure[] priority, bool compact, uint dpi)
+    {
+        float pointSize = compact ? Math.Max(TaskbarMonitorSettings.MinFontSizePoints, fontSettings.SizePoints * 0.85f)
+            : fontSettings.SizePoints;
+        float pixels = GetFontSizePixels(fontSettings with { SizePoints = pointSize }, dpi);
+        float scale = pixels / 12;
+        float inset = (compact ? 2 : 3) * scale;
+        float gap = (compact ? 2 : 4) * scale;
+        using var bitmap = new Bitmap(1, 1);
+        using Graphics graphics = Graphics.FromImage(bitmap);
+        graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        using var font = new Font(fontSettings.FamilyName, pixels, FontStyle.Bold, GraphicsUnit.Pixel);
+        using StringFormat format = CreateTextFormat();
+        var widths = selected.ToDictionary(measure => measure, Measure);
+        TaskbarLayout full = Build(selected);
+        // Si tout est prioritaire, le premier essai correspond déjà au bandeau complet.
+        int count = Math.Min(priority.Length, Math.Max(0, selected.Length - 1));
+        var reduced = new TaskbarLayout[count];
+        for (int i = 0; i < reduced.Length; i++)
+            reduced[i] = Build(priority.AsSpan(0, count - i));
+        return (full, reduced);
+
+        (float Label, float Value) Measure(TaskbarMeasure measure)
+        {
+            var (label, _, value) = GetReading(measure, WidthSample, compact);
+            return (graphics.MeasureString(label, font, PointF.Empty, format).Width,
+                graphics.MeasureString(value, font, PointF.Empty, format).Width);
+        }
+
+        TaskbarLayout Build(ReadOnlySpan<TaskbarMeasure> measures)
+        {
+            var columns = new List<TaskbarColumn>();
+            float x = 0;
+            for (int i = 0; i < measures.Length; i += 2)
+            {
+                TaskbarMeasure top = measures[i];
+                TaskbarMeasure? bottom = i + 1 < measures.Length ? measures[i + 1] : null;
+                var column = new TaskbarColumn(top, bottom, x + inset, 0, 0);
+                var (labelWidth, valueWidth) = widths[top];
+                float minimum = compact ? 0 : MinimumWidth(top) * scale;
+                if (bottom is { } second)
+                {
+                    var (secondLabel, secondValue) = widths[second];
+                    labelWidth = Math.Max(labelWidth, secondLabel);
+                    valueWidth = Math.Max(valueWidth, secondValue);
+                    if (!compact)
+                        minimum = Math.Max(minimum, MinimumWidth(second) * scale);
+                }
+
+                float contentWidth = column.CenterTotal
+                    ? Math.Max(labelWidth, valueWidth)
+                    : labelWidth + gap + valueWidth;
+                float end = x + Math.Max(minimum, contentWidth + 2 * inset + 1);
+                columns.Add(column with { ValueX = column.Left + labelWidth + gap, Right = end - inset });
+                x = end;
+            }
+
+            return new TaskbarLayout(columns, (int)Math.Ceiling(x), pixels, compact, measures.Length);
+        }
+    }
+
+    private static int MinimumWidth(TaskbarMeasure measure) => measure switch
+    {
+        TaskbarMeasure.Upload or TaskbarMeasure.Download => 100,
+        TaskbarMeasure.Cpu or TaskbarMeasure.Memory => 90,
+        TaskbarMeasure.Gpu or TaskbarMeasure.Disk => 80,
+        TaskbarMeasure.DailyTraffic => 85,
+        _ => 0,
+    };
 
     internal static float GetFontSizePixels(TaskbarFontSettings fontSettings, uint dpi) =>
         fontSettings.SizePoints * (dpi == 0 ? 96u : dpi) / 72f;
 
-    internal static void DrawMetrics(Graphics graphics, Size size, TaskbarMetrics? values) =>
-        DrawMetrics(graphics, size, values, TaskbarFontSettings.Default);
+    private static StringFormat CreateTextFormat() => new(StringFormat.GenericTypographic)
+    {
+        LineAlignment = StringAlignment.Center,
+        FormatFlags = StringFormatFlags.NoWrap,
+        Trimming = StringTrimming.EllipsisCharacter,
+    };
 
-    internal static void DrawMetrics(Graphics graphics, Size size, TaskbarMetrics? values,
-        TaskbarFontSettings fontSettings, uint dpi = 96)
+    internal static (string Label, Color Color, string Value) GetReading(TaskbarMeasure measure,
+        TaskbarMetrics? values, bool compact) => measure switch
+        {
+            TaskbarMeasure.Upload => ("↑:", UploadColor, FormatRate(values?.Up, compact)),
+            TaskbarMeasure.Download => ("↓:", DownloadColor, FormatRate(values?.Down, compact)),
+            TaskbarMeasure.Cpu => ("CPU:", CpuColor, FormatPercent(values?.Cpu)),
+            TaskbarMeasure.Memory => ("MEM:", PastelPurple, FormatBytes(values?.MemoryBytes, false, compact)),
+            TaskbarMeasure.Gpu => ("GPU:", GpuColor, FormatPercent(values?.Gpu)),
+            TaskbarMeasure.Disk => ("HDD:", PastelPurple, FormatPercent(values?.Disk)),
+            TaskbarMeasure.DailyTraffic => (compact ? "TOTAL:" : TotalTrafficLabel, TotalColor,
+                FormatBytes(values?.DailyBytes, true, compact)),
+            TaskbarMeasure.CpuTemperature => ("CPU °C:", CpuColor,
+                FormatTemperature(values?.CpuPackageTemperature)),
+            TaskbarMeasure.GpuTemperature => ("GPU °C:", GpuColor,
+                FormatTemperature(values?.GpuCoreTemperature)),
+            TaskbarMeasure.GpuHotspot => ("HOT:", GpuColor, FormatTemperature(values?.GpuHotspotTemperature)),
+            TaskbarMeasure.SsdTemperature => ("SSD °C:", PastelPurple, FormatTemperature(values?.SsdTemperature)),
+            TaskbarMeasure.CpuClock => ("CPU GHz:", CpuColor, FormatGhz(values?.CpuClockMhz, compact)),
+            TaskbarMeasure.GpuClock => ("GPU GHz:", GpuColor, FormatGhz(values?.GpuClockMhz, compact)),
+            TaskbarMeasure.CpuPower => ("CPU W:", CpuColor, FormatNumber(values?.CpuWatts, "0", "W")),
+            TaskbarMeasure.GpuPower => ("GPU W:", GpuColor, FormatNumber(values?.GpuWatts, "0", "W")),
+            TaskbarMeasure.MemoryPercent => ("MEM %:", PastelPurple, FormatPercent(values?.MemoryPercent)),
+            TaskbarMeasure.VramBytes => ("VRAM:", GpuColor, FormatGigabytes(values?.VramBytes, compact)),
+            TaskbarMeasure.VramPercent => ("VRAM %:", GpuColor, FormatPercent(values?.VramPercent)),
+            TaskbarMeasure.DiskRead => ("LECT.:", PastelPurple, FormatRate(values?.DiskReadRate, compact)),
+            TaskbarMeasure.DiskWrite => ("ÉCRIT.:", PastelPurple, FormatRate(values?.DiskWriteRate, compact)),
+            TaskbarMeasure.SystemDriveFreeBytes => ("LIBRE:", PastelPurple,
+                FormatGigabytes(values?.SystemDriveFreeBytes, compact)),
+            TaskbarMeasure.SystemDriveFreePercent => ("LIBRE %:", PastelPurple,
+                FormatPercent(values?.SystemDriveFreePercent)),
+            TaskbarMeasure.PumpSpeed => ("POMPE:", CpuColor, FormatNumber(values?.PumpRpm, "0", "tr/min")),
+            TaskbarMeasure.CaseFanSpeed => ("BOÎT.:", PastelPurple, FormatNumber(values?.CaseFanRpm, "0", "tr/min")),
+            TaskbarMeasure.GpuFanSpeed => ("VENT. GPU:", GpuColor, FormatNumber(values?.GpuFanRpm, "0", "tr/min")),
+            TaskbarMeasure.Latency => ("PING:", DownloadColor,
+                FormatNumber(values?.LatencyMs, compact ? "0" : "0.0", "ms")),
+            TaskbarMeasure.PacketLoss => ("PERTES:", DownloadColor, FormatPercent(values?.PacketLossPercent)),
+            TaskbarMeasure.WifiSignal => ("WI-FI:", DownloadColor, FormatPercent(values?.WifiSignalPercent)),
+            TaskbarMeasure.AudioVolume => ("VOL.:", TotalColor, FormatPercent(values?.AudioVolumePercent)),
+            TaskbarMeasure.AudioMuted => ("MUET:", TotalColor,
+                values?.AudioMuted switch { true => "Oui", false => "Non", null => "—" }),
+            _ => throw new ArgumentOutOfRangeException(nameof(measure)),
+        };
+
+    internal static void DrawMetrics(Graphics graphics, int height, TaskbarMetrics? values,
+        string fontFamily, TaskbarLayout layout)
     {
         graphics.Clear(Color.Transparent);
         graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        int row = size.Height / 2;
-        float unit = size.Width / 355f;
-        float padding = 2 * unit;
-        float valueGap = 4 * unit;
-        using var font = new Font(fontSettings.FamilyName, GetFontSizePixels(fontSettings, dpi),
-            FontStyle.Bold, GraphicsUnit.Pixel);
-        using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
-        format.Alignment = StringAlignment.Near;
-        format.LineAlignment = StringAlignment.Center;
-        format.FormatFlags = StringFormatFlags.NoWrap;
-        format.Trimming = StringTrimming.None;
-        using var valueFormat = (StringFormat)format.Clone();
-        valueFormat.Trimming = StringTrimming.EllipsisCharacter;
+        int row = height / 2;
+        using var font = new Font(fontFamily, layout.FontSizePixels, FontStyle.Bold, GraphicsUnit.Pixel);
+        using StringFormat format = CreateTextFormat();
+        using StringFormat centered = CreateTextFormat();
+        centered.Alignment = StringAlignment.Center;
+        using var textBrush = new SolidBrush(TextColor);
 
-        string up = FormatRate(values?.Up);
-        string down = FormatRate(values?.Down);
-        string cpu = FormatPercent(values?.Cpu);
-        string gpu = FormatPercent(values?.Gpu);
-        string memory = FormatMemoryBytes(values?.MemoryBytes);
-        string disk = FormatPercent(values?.Disk);
-        string daily = FormatDailyBytes(values?.DailyBytes);
-        TaskbarColumns columns = ComputeColumns(size.Width);
-        float systemValueX = GetAlignedValueX(columns.SystemX, Measure("CPU:"), Measure("MEM:"), valueGap);
-        float gpuValueX = GetAlignedValueX(columns.GpuX, Measure("GPU:"), Measure("HDD:"), valueGap);
-
-        DrawFixed("↑:", up, UploadColor, padding, columns.NetworkValueX, columns.NetworkRight, 0);
-        DrawFixed("↓:", down, DownloadColor, padding, columns.NetworkValueX, columns.NetworkRight, row);
-        DrawFixed("CPU:", cpu, CpuColor, columns.SystemX, systemValueX, columns.SystemRight, 0);
-        DrawFixed("MEM:", memory, PastelPurple, columns.SystemX, systemValueX, columns.SystemRight, row);
-        DrawFixed("GPU:", gpu, GpuColor, columns.GpuX, gpuValueX, columns.GpuRight, 0);
-        DrawFixed("HDD:", disk, PastelPurple, columns.GpuX, gpuValueX, columns.GpuRight, row);
-        DrawCentered(TotalTrafficLabel, "", TotalColor, columns.TotalCenter, 0);
-        DrawCentered("", daily, TextColor, columns.TotalCenter, row);
-
-        float Measure(string text) => text.Length == 0
-            ? 0
-            : graphics.MeasureString(text, font, PointF.Empty, format).Width;
-
-        void DrawFixed(string label, string value, Color labelColor,
-            float labelX, float valueX, float right, int y)
+        foreach (TaskbarColumn column in layout.Columns)
         {
-            float labelWidth = Measure(label);
-            if (labelWidth > 0)
+            if (column.CenterTotal)
             {
-                using var brush = new SolidBrush(labelColor);
+                var (label, color, value) = GetReading(column.Top, values, layout.Compact);
+                using var brush = new SolidBrush(color);
+                float width = column.Right - column.Left;
                 graphics.DrawString(label, font, brush,
-                    new RectangleF(labelX, y, labelWidth + 1, row), format);
+                    new RectangleF(column.Left, 0, width, row), centered);
+                graphics.DrawString(value, font, textBrush,
+                    new RectangleF(column.Left, row, width, row), centered);
+                continue;
             }
 
-            float valueWidth = Measure(value);
-            float available = right - valueX;
-            if (valueWidth > 0 && available > 0)
-            {
-                using var brush = new SolidBrush(TextColor);
-                graphics.DrawString(value, font, brush,
-                    new RectangleF(valueX, y, Math.Min(valueWidth + 1, available), row), valueFormat);
-            }
+            DrawReading(column.Top, column, 0);
+            if (column.Bottom is { } bottom)
+                DrawReading(bottom, column, row);
         }
 
-        void DrawCentered(string label, string value, Color labelColor, float center, int y)
+        void DrawReading(TaskbarMeasure measure, TaskbarColumn column, int y)
         {
-            float labelWidth = Measure(label);
-            float valueWidth = Measure(value);
-            float width = labelWidth + (labelWidth > 0 && valueWidth > 0 ? valueGap : 0) + valueWidth;
-            float left = center - width / 2;
-            float valueX = left + labelWidth + (labelWidth > 0 && valueWidth > 0 ? valueGap : 0);
-            DrawFixed(label, value, labelColor, left, valueX, size.Width - padding, y);
+            var (label, color, value) = GetReading(measure, values, layout.Compact);
+            using var brush = new SolidBrush(color);
+            graphics.DrawString(label, font, brush,
+                new RectangleF(column.Left, y, column.ValueX - column.Left, row), format);
+            graphics.DrawString(value, font, textBrush,
+                new RectangleF(column.ValueX, y, column.Right - column.ValueX, row), format);
         }
     }
 
-    private void RenderLayer(Rectangle bounds, TaskbarMetrics? metrics, uint dpi)
+    private void RenderLayer(Rectangle bounds, TaskbarMetrics? metrics, TaskbarLayout layout)
     {
         IntPtr screenDc = GetDC(IntPtr.Zero);
         if (screenDc == IntPtr.Zero)
@@ -307,7 +454,7 @@ internal sealed class TaskbarMonitorForm : Form
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             previousBitmap = SelectObject(memoryDc, bitmap);
             using (Graphics graphics = Graphics.FromHdc(memoryDc))
-                DrawMetrics(graphics, bounds.Size, metrics, _fontSettings, dpi);
+                DrawMetrics(graphics, bounds.Height, metrics, _fontSettings.FamilyName, layout);
 
             var source = new NativePoint(0, 0);
             var destination = new NativePoint(bounds.X, bounds.Y);
@@ -333,16 +480,28 @@ internal sealed class TaskbarMonitorForm : Form
             ? value.Value.ToString("0", CultureInfo.InvariantCulture) + "%"
             : "—";
 
-    internal static string FormatRate(double? value) =>
+    internal static string FormatRate(double? value, bool compact = false) =>
+        FormatNumber(value / (1024 * 1024), compact ? "0.0" : "0.00", "MB/s");
+
+    private static string FormatTemperature(double? value) =>
+        value is > 0 and <= 125 ? FormatNumber(value, "0", "°C") : "—";
+
+    private static string FormatGhz(double? mhz, bool compact) =>
+        FormatNumber(mhz / 1000, compact ? "0.0" : "0.00", "GHz");
+
+    private static string FormatGigabytes(double? bytes, bool compact) =>
+        FormatNumber(bytes / (1L << 30), compact ? "0.0" : "0.00", "Go");
+
+    private static string FormatNumber(double? value, string format, string unit) =>
         value is >= 0 and < double.PositiveInfinity
-            ? (value.Value / (1024 * 1024)).ToString("0.00", CultureInfo.InvariantCulture) + " MB/s"
+            ? value.Value.ToString(format, CultureInfo.InvariantCulture) + " " + unit
             : "—";
 
     internal static string FormatMemoryBytes(long? value) => FormatBytes(value, spaceBeforeUnit: false);
 
     internal static string FormatDailyBytes(long? value) => FormatBytes(value, spaceBeforeUnit: true);
 
-    private static string FormatBytes(long? value, bool spaceBeforeUnit)
+    private static string FormatBytes(long? value, bool spaceBeforeUnit, bool compact = false)
     {
         if (value is not long bytes)
             return "—";
@@ -374,46 +533,8 @@ internal sealed class TaskbarMonitorForm : Form
             unit = "KB";
         }
 
-        return scaled.ToString("0.00", CultureInfo.InvariantCulture)
+        return scaled.ToString(compact ? "0.0" : "0.00", CultureInfo.InvariantCulture)
             + (spaceBeforeUnit ? " " : "") + unit;
-    }
-
-    private static IntPtr FindActiveTaskbar()
-    {
-        var handles = new List<IntPtr>();
-        var bounds = new List<Rectangle>();
-        foreach (string className in new[] { "Shell_TrayWnd", "Shell_SecondaryTrayWnd" })
-        {
-            IntPtr after = IntPtr.Zero;
-            while ((after = FindWindowEx(IntPtr.Zero, after, className, null)) != IntPtr.Zero)
-            {
-                if (VisibleBounds(after) is not { } rectangle)
-                    continue;
-                handles.Add(after);
-                bounds.Add(rectangle);
-            }
-        }
-
-        if (handles.Count == 0)
-            return IntPtr.Zero;
-        IntPtr foreground = NativeMethods.GetForegroundWindow();
-        bool foregroundKnown = foreground != IntPtr.Zero;
-        Rectangle activeScreen = foregroundKnown
-            ? Screen.FromHandle(foreground).Bounds
-            : Rectangle.Empty;
-        int index = SelectTaskbarIndex(bounds, activeScreen, foregroundKnown);
-        return index >= 0 ? handles[index] : IntPtr.Zero;
-    }
-
-    internal static int SelectTaskbarIndex(IReadOnlyList<Rectangle> taskbars,
-        Rectangle activeScreen, bool foregroundKnown = true)
-    {
-        for (int index = 0; index < taskbars.Count; index++)
-        {
-            if (taskbars[index].IntersectsWith(activeScreen))
-                return index;
-        }
-        return foregroundKnown ? -1 : 0;
     }
 
     private static Rectangle? VisibleBounds(IntPtr window) =>

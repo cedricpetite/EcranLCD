@@ -5,7 +5,58 @@ using Microsoft.Win32;
 namespace EcranLCD;
 
 internal sealed record TaskbarMetrics(long SampledAt, double Up, double Down, double Cpu, double Gpu,
-    long? MemoryBytes, double Disk, long DailyBytes);
+    long? MemoryBytes, double Disk, long DailyBytes)
+{
+    internal double? CpuPackageTemperature { get; init; }
+    internal double? GpuCoreTemperature { get; init; }
+    internal double? GpuHotspotTemperature { get; init; }
+    internal double? SsdTemperature { get; init; }
+    internal double? CpuClockMhz { get; init; }
+    internal double? GpuClockMhz { get; init; }
+    internal double? CpuWatts { get; init; }
+    internal double? GpuWatts { get; init; }
+    internal double? MemoryPercent { get; init; }
+    internal double? VramBytes { get; init; }
+    internal double? VramPercent { get; init; }
+    internal double? DiskReadRate { get; init; }
+    internal double? DiskWriteRate { get; init; }
+    internal long? SystemDriveFreeBytes { get; init; }
+    internal double? SystemDriveFreePercent { get; init; }
+    internal double? PumpRpm { get; init; }
+    internal double? CaseFanRpm { get; init; }
+    internal double? GpuFanRpm { get; init; }
+    internal double? LatencyMs { get; init; }
+    internal double? PacketLossPercent { get; init; }
+    internal double? WifiSignalPercent { get; init; }
+    internal double? AudioVolumePercent { get; init; }
+    internal bool? AudioMuted { get; init; }
+
+    internal static double? Percentage(double? part, double total) =>
+        part is >= 0 and < double.PositiveInfinity && total is > 0 and < double.PositiveInfinity
+            ? Math.Min(part.Value / total, 1) * 100
+            : null;
+
+    internal static (long? FreeBytes, double? FreePercent) ReadSystemDriveSpace()
+    {
+        string? root = Path.GetPathRoot(Environment.SystemDirectory);
+        if (string.IsNullOrEmpty(root))
+            return default;
+
+        try
+        {
+            var drive = new DriveInfo(root);
+            long free = drive.AvailableFreeSpace;
+            long total = drive.TotalSize;
+            return free >= 0 && total > 0 && free <= total
+                ? (free, Percentage(free, total))
+                : default;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return default;
+        }
+    }
+}
 
 internal sealed record TaskbarFontSettings(string FamilyName, float SizePoints)
 {
@@ -13,6 +64,106 @@ internal sealed record TaskbarFontSettings(string FamilyName, float SizePoints)
 
     internal static TaskbarFontSettings Default =>
         new(TemperatureTrayIcon.FontFamilyName, DefaultSizePoints);
+}
+
+internal enum TaskbarMeasure
+{
+    Upload, Download, Cpu, Memory, Gpu, Disk, DailyTraffic,
+    CpuTemperature, GpuTemperature, GpuHotspot, SsdTemperature,
+    CpuClock, GpuClock, CpuPower, GpuPower,
+    MemoryPercent, VramBytes, VramPercent,
+    DiskRead, DiskWrite, SystemDriveFreeBytes, SystemDriveFreePercent,
+    PumpSpeed, CaseFanSpeed, GpuFanSpeed,
+    Latency, PacketLoss, WifiSignal,
+    AudioVolume, AudioMuted,
+}
+
+internal enum TaskbarDisplayMode { Automatic, Normal, Compact }
+
+internal readonly record struct TaskbarMeasureOption(TaskbarMeasure Measure, bool Visible, bool Priority = false)
+{
+    public override string ToString() => Priority ? "★ " + Label : Label;
+
+    private string Label => Measure switch
+    {
+        TaskbarMeasure.Upload => "Envoi",
+        TaskbarMeasure.Download => "Réception",
+        TaskbarMeasure.Cpu => "Charge CPU",
+        TaskbarMeasure.Memory => "Mémoire utilisée (capacité)",
+        TaskbarMeasure.Gpu => "Charge GPU",
+        TaskbarMeasure.Disk => "Activité du disque",
+        TaskbarMeasure.DailyTraffic => "Trafic total du jour",
+        TaskbarMeasure.CpuTemperature => "Température CPU Package",
+        TaskbarMeasure.GpuTemperature => "Température du cœur GPU",
+        TaskbarMeasure.GpuHotspot => "Température hotspot GPU",
+        TaskbarMeasure.SsdTemperature => "Température SSD (max.)",
+        TaskbarMeasure.CpuClock => "Fréquence CPU",
+        TaskbarMeasure.GpuClock => "Fréquence du cœur GPU",
+        TaskbarMeasure.CpuPower => "Puissance CPU",
+        TaskbarMeasure.GpuPower => "Puissance GPU",
+        TaskbarMeasure.MemoryPercent => "Mémoire utilisée (%)",
+        TaskbarMeasure.VramBytes => "VRAM utilisée (Go)",
+        TaskbarMeasure.VramPercent => "VRAM utilisée (%)",
+        TaskbarMeasure.DiskRead => "Débit de lecture disque",
+        TaskbarMeasure.DiskWrite => "Débit d’écriture disque",
+        TaskbarMeasure.SystemDriveFreeBytes => "Espace libre du disque système (Go)",
+        TaskbarMeasure.SystemDriveFreePercent => "Espace libre du disque système (%)",
+        TaskbarMeasure.PumpSpeed => "Vitesse de la pompe",
+        TaskbarMeasure.CaseFanSpeed => "Vitesse des ventilateurs du boîtier (max.)",
+        TaskbarMeasure.GpuFanSpeed => "Vitesse du ventilateur GPU",
+        TaskbarMeasure.Latency => "Latence vers la passerelle locale",
+        TaskbarMeasure.PacketLoss => "Pertes vers la passerelle locale",
+        TaskbarMeasure.WifiSignal => "Signal Wi-Fi",
+        TaskbarMeasure.AudioVolume => "Volume audio",
+        TaskbarMeasure.AudioMuted => "État muet",
+        _ => throw new ArgumentOutOfRangeException(nameof(Measure)),
+    };
+}
+
+internal sealed record TaskbarDisplaySettings(IReadOnlyList<TaskbarMeasureOption> Measures, TaskbarDisplayMode Mode)
+{
+    internal static TaskbarDisplaySettings Default => new(
+        Enum.GetValues<TaskbarMeasure>()
+            .Select(measure => new TaskbarMeasureOption(measure, measure <= TaskbarMeasure.DailyTraffic)).ToArray(),
+        TaskbarDisplayMode.Automatic);
+
+    internal bool NeedsNetwork => Measures.Any(option => option.Visible
+        && option.Measure is TaskbarMeasure.Latency or TaskbarMeasure.PacketLoss or TaskbarMeasure.WifiSignal);
+
+    internal bool NeedsAudio => Measures.Any(option => option.Visible
+        && option.Measure is TaskbarMeasure.AudioVolume or TaskbarMeasure.AudioMuted);
+
+    internal bool NeedsSystemDrive => Measures.Any(option => option.Visible
+        && option.Measure is TaskbarMeasure.SystemDriveFreeBytes or TaskbarMeasure.SystemDriveFreePercent);
+
+    internal static TaskbarDisplaySettings Parse(string? stored)
+    {
+        TaskbarDisplaySettings defaults = Default;
+        string[] fields = stored?.Split('|') ?? [];
+        if (fields.Length != 2)
+            return defaults;
+
+        TaskbarDisplayMode mode = Enum.TryParse(fields[0], out TaskbarDisplayMode requested)
+            && Enum.IsDefined(requested) ? requested : defaults.Mode;
+        var measures = new List<TaskbarMeasureOption>();
+        var seen = new HashSet<TaskbarMeasure>();
+        foreach (string field in fields[1].Split(','))
+        {
+            bool visible = !field.StartsWith('!');
+            string name = visible ? field : field[1..];
+            bool priority = name.StartsWith('*');
+            if (Enum.TryParse(priority ? name[1..] : name, out TaskbarMeasure measure)
+                && Enum.IsDefined(measure) && seen.Add(measure))
+                measures.Add(new TaskbarMeasureOption(measure, visible, priority));
+        }
+
+        measures.AddRange(defaults.Measures.Where(option => !seen.Contains(option.Measure)));
+        return new TaskbarDisplaySettings(measures.Any(option => option.Visible) ? measures : defaults.Measures, mode);
+    }
+
+    public override string ToString() =>
+        Mode + "|" + string.Join(",", Measures.Select(option =>
+            (option.Visible ? "" : "!") + (option.Priority ? "*" : "") + option.Measure));
 }
 
 internal static class TaskbarMonitorSettings
@@ -69,6 +220,26 @@ internal static class TaskbarMonitorSettings
         key.SetValue("FontFamily", normalized.FamilyName, RegistryValueKind.String);
         key.SetValue("FontSizePoints", normalized.SizePoints.ToString("0.##", CultureInfo.InvariantCulture),
             RegistryValueKind.String);
+    }
+
+    internal static TaskbarDisplaySettings LoadDisplay(string? keyPath = null)
+    {
+        try
+        {
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(ResolveKeyPath(keyPath));
+            return TaskbarDisplaySettings.Parse(key?.GetValue("DisplayLayout") as string);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Program.WriteLog("Bandeau système (lecture de la disposition) : " + ex.Message);
+            return TaskbarDisplaySettings.Default;
+        }
+    }
+
+    internal static void SaveDisplay(TaskbarDisplaySettings settings, string? keyPath = null)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(ResolveKeyPath(keyPath));
+        key.SetValue("DisplayLayout", settings.ToString(), RegistryValueKind.String);
     }
 
     internal static TaskbarFontSettings NormalizeFont(string? familyName, float sizePoints)

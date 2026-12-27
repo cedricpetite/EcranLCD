@@ -3,6 +3,18 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [1.9.0] - 2026-12-27
+
+### Ajouté
+
+- **TrafficMonitor** : 30 mesures au choix, réorganisation des colonnes, aperçu en direct et indication de la place disponible sur l’écran principal. Les modes Automatique et Compact conservent les mesures prioritaires si le bandeau complet ne tient pas.
+- **Animation de démarrage** : un blob de métal liquide se transforme en crâne futuriste, suivi de « Bonjour Cédric ». L’animation peut être rejouée ou désactivée depuis le menu.
+
+### Corrigé
+
+- **TrafficMonitor** : le bandeau reste sur l’écran principal défini dans Windows, même lorsque la fenêtre active se trouve sur un autre écran.
+- **Capture FPS** : la fermeture de la capture libère sa session PresentMon, même si aucune image n’est reçue.
+
 ## [1.8.1] - 2026-12-26
 
 ### Corrigé
