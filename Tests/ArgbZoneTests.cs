@@ -1,3 +1,5 @@
+using System.Drawing;
+
 namespace EcranLCD.Tests;
 
 // ARGB par zone : identifiants, couleurs mémorisées et couleur effective.
@@ -60,6 +62,65 @@ public class ArgbZoneTests
         Assert.DoesNotContain("board:5", zones);
         Assert.Contains("board:2", zones);
         Assert.Contains("gpu:6", zones);
+    }
+
+    [Fact]
+    public void Palette_RetientLesHuitCouleursLesPlusRepresentees()
+    {
+        int[] colors = [0x00FF00, 0xFF0000, 0x0000FF, 0xFFFF00, 0x00FFFF, 0xFF00FF, 0x222222, 0xFFFFFF, 0x888888];
+        using var image = new Bitmap(45, 10);
+        using (Graphics graphics = Graphics.FromImage(image))
+        {
+            int x = 0;
+            for (int i = 0; i < colors.Length; i++)
+            {
+                int width = colors.Length - i;
+                using var brush = new SolidBrush(Color.FromArgb(unchecked((int)0xFF000000) | colors[i]));
+                graphics.FillRectangle(brush, x, 0, width, image.Height);
+                x += width;
+            }
+        }
+
+        Assert.Equal(colors.Take(8), ArgbImagePalette.Extract(image));
+    }
+
+    [Fact]
+    public void Palette_IgnoreLaTransparenceEtRegroupeLesNuancesProches()
+    {
+        using var image = new Bitmap(4, 1);
+        image.SetPixel(0, 0, Color.FromArgb(0, 0, 0, 255));
+        image.SetPixel(1, 0, Color.FromArgb(255, 190, 25, 30));
+        image.SetPixel(2, 0, Color.FromArgb(255, 210, 25, 30));
+        image.SetPixel(3, 0, Color.FromArgb(255, 0, 220, 30));
+
+        Assert.Equal(new[] { 0xC8191E, 0x00DC1E }, ArgbImagePalette.Extract(image));
+    }
+
+    [Fact]
+    public void Palette_RefuseUneImageSansPixelVisible()
+    {
+        using var image = new Bitmap(2, 2);
+
+        Assert.Throws<InvalidDataException>(() => ArgbImagePalette.Extract(image));
+    }
+
+    [Fact]
+    public void Palette_RepartitToutesLesCouleursSurLesZonesVisiblesSansDoublonSiPossible()
+    {
+        int[] palette = [0, 1, 2, 3, 4, 5, 6, 7];
+        var first = ArgbImagePalette.AssignToZones(palette, new Random(12));
+        var second = ArgbImagePalette.AssignToZones(palette, new Random(31));
+
+        Assert.Equal(ArgbZone.UiCatalog.Select(zone => zone.Id), first.Keys);
+        Assert.Equal(palette, first.Values.Order());
+        Assert.Equal(palette, second.Values.Order());
+        Assert.False(first.Values.SequenceEqual(second.Values));
+
+        var twoColors = ArgbImagePalette.AssignToZones([0x00FF00, 0x0000FF], new Random(12));
+        Assert.Equal(4, twoColors.Values.Count(value => value == 0x00FF00));
+        Assert.Equal(4, twoColors.Values.Count(value => value == 0x0000FF));
+        Assert.All(ArgbImagePalette.AssignToZones([0x123456], new Random(12)).Values,
+            value => Assert.Equal(0x123456, value));
     }
 
     [Fact]

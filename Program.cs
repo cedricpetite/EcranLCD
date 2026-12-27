@@ -9133,6 +9133,62 @@ internal static class ArgbLighting
         }
     }
 
+    // Ouvre chaque contrôleur une seule fois. Ne mémorise que les écritures confirmées,
+    // pour conserver les anciennes couleurs des zones absentes ou en échec.
+    internal static Dictionary<string, int> ApplyImagePalette(IReadOnlyDictionary<string, int> palette)
+    {
+        var applied = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var errors = new List<string>();
+        lock (Sync)
+        {
+            TryApply("Carte mère", () =>
+            {
+                using var board = PolychromeUsbController.Open();
+                ApplyZones(isBoard: true, board.SetZoneColor);
+            });
+            TryApply("GPU", () =>
+            {
+                using var gpu = AsrockGpuController.Open();
+                ApplyZones(isBoard: false, gpu.SetChannelColor);
+            });
+
+            if (applied.Count == 0)
+                throw new ArgbException("Aucune zone n’a accepté la palette. " + string.Join(" ; ", errors));
+
+            DiscardSnapshot();
+            Program.WriteLog($"ARGB : palette d’image · {applied.Count}/{palette.Count} zones appliquées");
+        }
+        return applied;
+
+        void ApplyZones(bool isBoard, Action<int, RgbColor> apply)
+        {
+            foreach (ArgbZone zone in ArgbZone.UiCatalog.Where(zone => zone.IsBoard == isBoard))
+            {
+                if (!palette.TryGetValue(zone.Id, out int color))
+                    continue;
+                TryApply(zone.DisplayName, () =>
+                {
+                    apply(zone.Index, FromPacked(color));
+                    applied.Add(zone.Id, color);
+                });
+            }
+        }
+
+        void TryApply(string target, Action apply)
+        {
+            try
+            {
+                apply();
+            }
+            catch (Exception ex) when (ex is ArgbException or IOException or UnauthorizedAccessException)
+            {
+                string error = target + " : " + ex.Message;
+                errors.Add(error);
+                Program.WriteLog("ARGB : palette d’image · " + error);
+            }
+        }
+    }
+
     // Rétablit la couleur générale et les couleurs propres aux zones.
     public static string ApplySaved()
     {
@@ -10517,6 +10573,40 @@ internal sealed class TrayContext : ApplicationContext
             });
     }
 
+    internal void ApplyArgbImagePalette(string path)
+    {
+        if (_argbBusy)
+            return;
+
+        bool applyNow = !_argbOff && _argbMode != "Off"
+            && (_argbMode != "Auto" || !Program.IsWithinArgbAutoWindow());
+        if (applyNow)
+            StopDiskLight(false);
+
+        Dictionary<string, int>? applied = null;
+        RunArgbOperation("Recherche des couleurs dominantes…",
+            () =>
+            {
+                var palette = ArgbImagePalette.AssignToZones(ArgbImagePalette.Read(path), Random.Shared);
+                applied = applyNow ? ArgbLighting.ApplyImagePalette(palette) : palette;
+                if (!applyNow)
+                    return "Palette enregistrée : elle sera appliquée au rallumage.";
+                return applied.Count == palette.Count
+                    ? $"Palette appliquée sur les {applied.Count} zones."
+                    : $"Palette appliquée sur {applied.Count} zones sur {palette.Count}. Détails dans le journal.";
+            },
+            () =>
+            {
+                var colors = new Dictionary<string, int>(Program.LoadArgbZoneColors(),
+                    StringComparer.OrdinalIgnoreCase);
+                foreach ((string zoneId, int color) in applied!)
+                    colors[zoneId] = color;
+                Program.SaveArgbZoneColors(colors);
+                if (applyNow)
+                    StartDiskLight();
+            });
+    }
+
     internal static Color? GetArgbGeneralColor(int? packed)
     {
         if (packed is not int value)
@@ -10572,8 +10662,18 @@ internal sealed class TrayContext : ApplicationContext
                 _argbBusy = false;
                 if (ok)
                 {
-                    onSuccess();
-                    _argbRetryAfter = DateTime.MinValue;
+                    try
+                    {
+                        onSuccess();
+                        _argbRetryAfter = DateTime.MinValue;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        ok = false;
+                        message = "Impossible d’enregistrer le réglage ARGB : " + ex.Message;
+                        Program.WriteLog(message);
+                        StartDiskLight();
+                    }
                 }
                 else
                 {
@@ -13307,6 +13407,7 @@ internal sealed class ArgbForm : Form
     private readonly List<(ArgbZone Zone, Button Button, Label State)> _zoneRows = new();
     private readonly List<(Button Button, Color Color)> _swatches = new();
     private readonly Button _customColor;
+    private readonly Button _imagePalette;
     private readonly ToolTip _tip;
     private bool _updating;
 
@@ -13322,7 +13423,7 @@ internal sealed class ArgbForm : Form
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.FromArgb(24, 24, 28);
         ForeColor = Color.FromArgb(220, 220, 228);
-        ClientSize = new Size(420, 504);
+        ClientSize = new Size(420, 540);
 
         Controls.Add(Ui.SectionLabel("Mode", 12));
         var modeRow = new FlowLayoutPanel
@@ -13382,10 +13483,16 @@ internal sealed class ArgbForm : Form
         colorRow.Controls.Add(_customColor);
         Controls.Add(colorRow);
 
+        _imagePalette = Ui.DialogButton("Palette depuis une image…", DialogResult.None, new Size(196, 27));
+        _imagePalette.Location = new Point(16, 124);
+        _imagePalette.Click += (_, _) => ChoosePaletteImage();
+        _tip.SetToolTip(_imagePalette, "Répartit jusqu’à huit couleurs dominantes au hasard entre les zones.");
+        Controls.Add(_imagePalette);
+
         _noColor = new CheckBox
         {
             Text = "Ne plus imposer de couleur au démarrage",
-            Location = new Point(16, 128),
+            Location = new Point(16, 164),
             AutoSize = true,
             ForeColor = Color.FromArgb(220, 220, 228),
         };
@@ -13401,7 +13508,7 @@ internal sealed class ArgbForm : Form
         _diskLight = new CheckBox
         {
             Text = "Voyant d'activité disque (jaune : lecture, rouge : écriture)",
-            Location = new Point(16, 154),
+            Location = new Point(16, 190),
             AutoSize = true,
             ForeColor = Color.FromArgb(220, 220, 228),
             Font = new Font("Segoe UI", 8.5f),
@@ -13412,7 +13519,7 @@ internal sealed class ArgbForm : Form
 
         _diskZone = new ComboBox
         {
-            Location = new Point(16, 178),
+            Location = new Point(16, 214),
             Size = new Size(388, 24),
             DropDownStyle = ComboBoxStyle.DropDownList,
             BackColor = Color.FromArgb(45, 45, 54),
@@ -13429,10 +13536,10 @@ internal sealed class ArgbForm : Form
         };
         Controls.Add(_diskZone);
 
-        Controls.Add(Ui.SectionLabel("Zones", 210));
+        Controls.Add(Ui.SectionLabel("Zones", 246));
         _zonePanel = new FlowLayoutPanel
         {
-            Location = new Point(16, 230),
+            Location = new Point(16, 266),
             Size = new Size(388, 228),
             AutoScroll = true,
             FlowDirection = FlowDirection.TopDown,
@@ -13446,7 +13553,7 @@ internal sealed class ArgbForm : Form
         _zoneReset = new Button
         {
             Text = "Retirer les couleurs de zones",
-            Location = new Point(16, 466),
+            Location = new Point(16, 502),
             Size = new Size(190, 26),
             FlatStyle = FlatStyle.Flat,
             UseVisualStyleBackColor = false,
@@ -13457,10 +13564,24 @@ internal sealed class ArgbForm : Form
         Controls.Add(_zoneReset);
 
         var close = Ui.DialogButton("Fermer", DialogResult.OK, new Size(90, 30));
-        close.Location = new Point(314, 466);
+        close.Location = new Point(314, 502);
         Controls.Add(close);
         AcceptButton = close;
         CancelButton = close;
+    }
+
+    private void ChoosePaletteImage()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Choisir une image pour l’éclairage ARGB",
+            Filter = "Images (PNG, JPEG, BMP, GIF)|*.png;*.jpg;*.jpeg;*.bmp;*.gif",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+            CheckFileExists = true,
+            RestoreDirectory = true,
+        };
+        if (dialog.ShowDialog(this) == DialogResult.OK)
+            _owner.ApplyArgbImagePalette(dialog.FileName);
     }
 
     // Une ligne par zone : nom de la zone, bouton de couleur et nom de la couleur.
@@ -13600,6 +13721,7 @@ internal sealed class ArgbForm : Form
         foreach ((Button button, _) in _swatches)
             button.Enabled = enabled;
         _customColor.Enabled = enabled;
+        _imagePalette.Enabled = enabled;
 
         foreach ((ArgbZone zone, Button button, Label state) in _zoneRows)
         {
