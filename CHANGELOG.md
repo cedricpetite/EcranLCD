@@ -3,6 +3,17 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [1.10.0] - 2026-12-27
+
+### Ajouté
+
+- **Animations de démarrage** : Terminal fantôme, Coffre Zéro et Nœud obscur rejoignent Crâne liquide. Le choix du style lance un aperçu sur le LCD et reste mémorisé.
+
+### Modifié
+
+- **Menu de notification** : les sous-menus et les commandes directes sont regroupés et triés par ordre alphabétique. Quitter reste en bas.
+- **Présentation du projet** : captures actualisées, aperçus animés et documentation des réglages de TrafficMonitor et de l’animation.
+
 ## [1.9.0] - 2026-12-27
 
 ### Ajouté

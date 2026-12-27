@@ -1,28 +1,31 @@
 # EcranLCD
 
-> **Pilotez l'écran LCD de votre boîtier PC.** Une image en continu sur l'écran 360 × 960 du boîtier, des tableaux superposés (horloge, disques, réseau, FPS du jeu, système, températures, veille, matériel, ventilateurs, alimentation, GPU avancé, SSD, mémoire, réseau avancé, audio, processeurs logiques), une alarme de surchauffe et le pilotage de l'éclairage ARGB - le tout depuis la zone de notification.
+> **Un tableau de bord pour l’écran LCD 360 × 960 de votre boîtier.** Personnalisez les tableaux, affichez les FPS en jeu et suivez votre PC depuis la barre des tâches avec TrafficMonitor. EcranLCD propose aussi quatre animations de démarrage, une alarme de surchauffe et des réglages de refroidissement et d’éclairage ARGB.
 
 [![plateforme](https://img.shields.io/badge/plateforme-Windows%2010%2F11-blue)](https://img.shields.io/badge/plateforme-Windows%2010%2F11-blue)
 [![langage](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)
 [![écran](https://img.shields.io/badge/%C3%A9cran-LCD%20360%C3%97960-lightgrey)](https://img.shields.io/badge/%C3%A9cran-LCD%20360%C3%97960-lightgrey)
 [![statut](https://img.shields.io/badge/statut-stable-green)](https://img.shields.io/badge/statut-stable-green)
+[![version des sources](https://img.shields.io/badge/sources-v1.10.0-blue)](https://github.com/cedricpetite/EcranLCD/tree/v1.10.0)
 [![tests](https://github.com/cedricpetite/EcranLCD/actions/workflows/tests.yml/badge.svg)](https://github.com/cedricpetite/EcranLCD/actions/workflows/tests.yml)
 
 ---
 
-| Écran LCD (normal) | Mode performance en jeu | Processeurs logiques | Fenêtre « Disposition des tableaux » |
+| Tableau de bord LCD | FPS en jeu | Disposition des tableaux | Menu de notification |
 |:---:|:---:|:---:|:---:|
-| <img src="docs/apercu.png" width="195" alt="Aperçu de l'écran LCD"> | <img src="docs/performance.png" width="195" alt="Mode performance en jeu"> | <img src="docs/processeurs.png" width="195" alt="Tableau Processeurs logiques"> | <img src="docs/disposition.png" width="330" alt="Fenêtre Disposition des tableaux"> |
+| <img src="docs/apercu.png" width="160" alt="Aperçu du tableau de bord sur le LCD"> | <img src="docs/performance.png" width="160" alt="Graphique des FPS et mode performance"> | <img src="docs/disposition.png" width="355" alt="Éditeur des tableaux avec aperçu en direct"> | <img src="docs/menu-notification.png" width="180" alt="Menu trié : sous-menus, commandes directes, puis Quitter"> |
+
+Les aperçus du LCD utilisent des mesures d’exemple. Pour les nouveautés, voir [TrafficMonitor](#trafficmonitor) et les [animations de démarrage](#animations-de-démarrage).
 
 ---
 
 ## Présentation
 
-EcranLCD est prévu pour le boîtier PC **MARS GAMING MC-3TCORELCD** : il remplace l'application d'origine du boîtier par un pilote léger et sans fenêtre, qui envoie en continu l'image choisie sur l'écran LCD USB du boîtier et y superpose des tableaux d'informations en temps réel.
+EcranLCD est prévu pour le boîtier **MARS GAMING MC-3TCORELCD**. Il remplace l’application d’origine et envoie l’image choisie et les mesures en temps réel à l’écran LCD USB.
 
-C'est une application **tray uniquement** : aucune fenêtre, aucun écran de démarrage. On la configure par le clic droit sur son icône, et le survol de celle-ci affiche un récapitulatif de tous les réglages actifs.
+L’application tourne dans la **zone de notification**, sans fenêtre principale. Le clic droit ouvre les réglages ; le survol résume la configuration active. Au lancement, l’intro optionnelle se joue sur le LCD du boîtier.
 
-L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé dans le registre : l'application redémarre exactement dans l'état où on l'a laissée.
+L’écran est détecté automatiquement (VID USB `33C3`). Les profils et les réglages globaux sont conservés dans le registre Windows.
 
 ---
 
@@ -40,11 +43,20 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Horloge élastique** : elle se réduit automatiquement (police comprise) pour que tous les autres tableaux visibles tiennent entièrement dans l'écran.
 - **Extinction de l'écran** d'un clic (l'image noire remplace l'affichage).
 - **Températures dans la zone de notification** : CPU Package du Core i5-14600K en vert et cœur de la Radeon RX 9060 XT en bleu. Le tableau Températures affiche les mêmes mesures lorsque ces capteurs sont disponibles. CPU est à gauche de GPU dans la barre des tâches, comme dans TrafficMonitor. Windows choisit si les icônes sont visibles sur la barre des tâches ou sous `^`.
-- **TrafficMonitor** : sous-menu du clic droit avec **Activer**, **Police…** et **Disposition…**. La famille et la taille sont modifiables de 6 à 14 points ; par défaut, le bandeau utilise **Segoe UI gras 9 pt**. Affiche les débits réseau montant et descendant en MB/s, la charge CPU/GPU, la RAM utilisée, l’activité des disques et le trafic cumulé du jour. Le total est compté pendant qu’EcranLCD tourne, conservé entre deux lancements et remis à zéro chaque jour. Le bandeau transparent occupe l’espace libre dans la barre des tâches de l’écran principal Windows, quelle que soit la fenêtre active. Les libellés gardent leur position quand les valeurs changent. CPU et GPU reprennent les couleurs de leurs icônes de température. MEM et HDD utilisent un violet pastel. TOTAL TRAFFIC utilise un jaune pastel.
-  - **Disposition…** : coche les mesures à afficher, puis utilise **Monter** et **Descendre** pour modifier leur ordre. Le bandeau remplit chaque colonne de haut en bas, puis passe à la suivante. L’ordre et le mode sont conservés entre deux lancements.
-  - **Aperçu et priorités** : l’aperçu indique le rendu et la largeur disponible sur la barre des tâches principale. Sélectionne une mesure puis coche **Prioritaire** pour la marquer. Si le bandeau compact complet ne tient pas, seules les mesures cochées et prioritaires sont affichées, dans l’ordre de la liste. Si nécessaire, celles en fin de liste sont retirées jusqu’à ce que le bandeau tienne. Le mode **Normal** conserve sa disposition complète.
-  - **Mesures en option** : températures CPU Package, cœur et hotspot GPU, SSD ; fréquences et puissances CPU/GPU ; RAM en %, VRAM en Go ou en % ; débits de lecture/écriture des disques et espace libre du volume Windows ; vitesses de la pompe et des ventilateurs du boîtier et du GPU ; latence et pertes vers la passerelle locale, signal Wi-Fi ; volume et état muet. Une mesure indisponible affiche `—`.
-  - **Mode Automatique** : utilise la disposition normale si elle tient, puis la disposition compacte au besoin. Le mode **Compact** réduit la police, les espacements et le nombre de décimales. Le bandeau reste disponible lorsque le LCD est éteint et se masque lors d’un plein écran sur l’écran principal ou si aucune disposition autorisée ne tient.
+
+### TrafficMonitor
+
+Le bandeau transparent reste sur la **barre des tâches de l’écran principal Windows**, quelle que soit la fenêtre active. Il peut rester visible lorsque le LCD est éteint. Il se masque en plein écran sur l’écran principal ou quand la place manque.
+
+<img src="docs/trafficmonitor-bandeau.png" width="492" alt="TrafficMonitor dans la barre des tâches, avec débits, charges, fréquences et puissances">
+
+- **Clic droit → TrafficMonitor → Disposition…** : choisissez parmi **30 mesures**, réordonnez-les avec **Monter** et **Descendre** et vérifiez le rendu ainsi que la place disponible avant de valider.
+- **Modes Normal, Compact et Automatique** : le mode automatique essaie d’abord la disposition normale, puis la compacte. Si le format compact complet ne tient pas, seules les mesures cochées et marquées **Prioritaire** restent affichées. Si nécessaire, celles en fin de liste sont retirées en premier.
+- **Police…** : choisissez la famille et la taille (de 6 à 14 pt). Par défaut : **Segoe UI gras 9 pt**.
+- **Mesures** : débits réseau (MB/s), trafic cumulé du jour, charges et températures CPU/GPU, fréquences et puissances, température SSD, RAM et VRAM, activité et espace disque, pompe et ventilateurs, latence et pertes vers la passerelle locale, signal Wi-Fi, volume et sourdine. Une mesure indisponible affiche `—`. Le trafic cumulé est compté pendant qu’EcranLCD tourne et repart de zéro chaque jour.
+- **FPS** : le compteur reste sur le LCD en mode performance.
+
+<img src="docs/trafficmonitor-disposition.png" width="555" alt="TrafficMonitor : mesure prioritaire cochée, aperçu en direct et largeur disponible">
 
 ### 📊 Tableaux superposés
 
@@ -63,10 +75,13 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Réseau avancé** : interface active, adresse IP locale, passerelle, SSID et signal Wi-Fi le cas échéant, débit du lien, latence, gigue et pertes mesurées par ping ICMP WMI vers la passerelle locale uniquement (aucun trafic Internet). Le ping passe par WMI pour rester compatible avec les règles pare-feu de l'application ; l'historique est réinitialisé quand l'interface ou la passerelle change.
 - **Audio** : périphérique de sortie par défaut, volume et sourdine via Core Audio.
 
-<img src="docs/capteurs-avances.png" width="195" alt="Sept tableaux de capteurs avancés">
 - **Mise en veille** : délai restant avant extinction, cible et plage horaire.
 - **Matériel** : version de Windows, processeur (vitesse réelle), carte graphique (VRAM utilisée/totale), mémoire.
 - **Processeurs logiques** : tableau **plein écran exclusif** affichant une courbe 0-100 % sur les 60 dernières secondes pour chaque processeur logique (20 processeurs logiques sur ce PC), avec le taux courant de chacun et la moyenne globale. L'affichage se choisit dans une liste déroulante de la fenêtre de disposition : **1 colonne × 20 lignes** (par défaut) ou **2 colonnes × 10 lignes**. Le sélectionner décoche tous les autres tableaux ; il reste affiché pendant les parties même si le mode performance en jeu est actif.
+
+| Capteurs avancés | Processeurs logiques |
+|:---:|:---:|
+| <img src="docs/capteurs-avances.png" width="180" alt="Sept tableaux de capteurs avancés"> | <img src="docs/processeurs.png" width="180" alt="Activité des processeurs logiques sur deux colonnes"> |
 
 ### Refroidissement
 
@@ -84,7 +99,7 @@ L'écran est retrouvé automatiquement (VID USB `33C3`), et tout est mémorisé 
 - **Statistiques de la partie** sous le graphique : moyenne, 1 % low, 0,1 % low et minimum, calculés sur les temps de frame réels.
 - Capture par **PresentMon** (ETW, aucune injection dans le jeu, compatible avec tous les GPU et anti-triches).
 - Le tableau FPS est **réservé au mode performance** : il apparaît pendant une partie avec le bandeau, le système et les températures, et la première capture demande l'**élévation** (une demande UAC par session), ensuite silencieuse.
-- La capture tourne dans une copie élevée de l'application et transmet ses données par un canal local au nom unique ; **rien n'est écrit sur le disque**. La session PresentMon est propre à cette capture et s'arrête avec le jeu, la sortie du plein écran, la fermeture du canal ou la fin du processus parent, identifié par son PID et son heure de démarrage.
+- La capture tourne dans une copie élevée de l’application et transmet ses données par un canal local. Les mesures FPS ne sont pas sauvegardées. La session PresentMon est libérée à la fermeture de la capture, même si aucune image n’a été reçue.
 
 ### 🎨 Thèmes
 
@@ -148,19 +163,26 @@ L'éclairage est piloté directement par l'application, sans logiciel tiers : **
 
 ### 🖱 Zone de notification
 
-- Menu complet au clic droit, icône d'état (allumée / éteinte).
+- Menu complet au clic droit, icône d'état (allumée / éteinte). Les sous-menus et les commandes directes sont regroupés séparément et triés par ordre alphabétique.
 - **Récapitulatif au survol** : écran, image, diaporama, fréquence, alignement, tableaux, veille, alarme, thème, RGB et démarrage automatique.
 - **Démarrage automatique avec Windows** en un clic.
-- **Animation de démarrage** : un blob de métal liquide se transforme en crâne futuriste, puis « Bonjour Cédric » apparaît avant le tableau de bord. Le menu permet de rejouer l’animation sur le LCD ou de désactiver son lancement automatique.
+
+### Animations de démarrage
+
+Chaque intro dure quatre secondes et affiche **« Bonjour Cédric »** avant le retour au tableau de bord. Ouvrez **Animation de démarrage → Style** : le choix est joué immédiatement sur le LCD et mémorisé. Le même menu permet de rejouer l’intro ou de désactiver son lancement automatique.
+
+<img src="docs/animations-demarrage.png" width="640" alt="Les quatre styles : Crâne liquide, Terminal fantôme, Coffre Zéro et Nœud obscur">
+
+**Aperçus animés :** [Crâne liquide](docs/animation-crane-liquide.gif) · [Terminal fantôme](docs/animation-terminal-fantome.gif) · [Coffre Zéro](docs/animation-coffre-zero.gif) · [Nœud obscur](docs/animation-noeud-obscur.gif)
 
 ---
 
 ## Démarrage rapide
 
-1. Téléchargez l'archive Windows x64 depuis la [dernière version](https://github.com/cedricpetite/EcranLCD/releases/latest) et extrayez tous les fichiers.
-2. Lancez-le : l'icône apparaît dans la zone de notification.
-3. Clic droit → **Fond d'écran → Choisir une image…** pour votre fond d'écran (ou **Disposition des tableaux…** pour tout régler).
-4. Clic droit → **Lancer au démarrage de Windows** si vous le souhaitez.
+1. Pour cette version, récupérez les [sources de `v1.10.0`](https://github.com/cedricpetite/EcranLCD/tree/v1.10.0) et suivez la section [Compilation](#compilation). La [dernière archive Windows x64 publiée](https://github.com/cedricpetite/EcranLCD/releases/latest) correspond à `v1.7.0`.
+2. Lancez `EcranLCD.exe` : l’icône apparaît dans la zone de notification. Windows peut la placer sous `^`.
+3. Créez un profil personnalisé via **Profils → Nouveau profil…** pour modifier le fond d’écran ou la disposition des tableaux.
+4. Réglez **TrafficMonitor** et **Animation de démarrage** depuis le menu. L’option **Lancer au démarrage de Windows** reste indépendante.
 
 > **Astuce** : laissez la souris sur l'icône une demi-seconde pour voir d'un coup d'œil tous vos réglages.
 
@@ -182,16 +204,18 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | `PanelOrder` | Ordre des tableaux |
 | `PerformanceMode` | Mode performance automatique pendant les parties |
 | `Theme` | Thème courant |
-| `ProfileName`, `Profiles\<nom>` | Profil actif et copie complète des réglages de chaque profil |
+| `ProfileName`, `Profiles\<nom>` | Profil actif et réglages enregistrés par profil |
 | `MonitorSleepMinutes`, `SleepTarget`, `SleepWindow` | Délai, cible et plage de veille |
 | `AlarmEnabled`, `AlarmCpu`, `AlarmGpu`, `AlarmSsd` | Alarme de surchauffe |
 | `ArgbMode`, `ArgbOff`, `ArgbColor` | État de l'éclairage et dernière couleur choisie |
 | `ArgbZones` | Couleurs propres aux zones (`board:2=FF0000;gpu:6=00FF00`) |
 | `DiskActivityLight`, `DiskLightZone` | Activation du voyant d'activité disque et zone utilisée (`gpu:6` par défaut, le « Top Side » du GPU) |
 | `Enabled` | Écran LCD allumé / éteint |
-| `TaskbarMonitor\Visible`, `TaskbarMonitor\DailyTraffic` | Bandeau système global et trafic réseau cumulé du jour |
+| `TaskbarMonitor\Visible`, `TaskbarMonitor\FontFamily`, `TaskbarMonitor\FontSizePoints` | Activation et police du bandeau, communes à tous les profils |
+| `TaskbarMonitor\DisplayLayout`, `TaskbarMonitor\DailyTraffic` | Mesures, ordre, priorités et mode du bandeau ; total réseau du jour |
+| `StartupAnimation\Enabled`, `StartupAnimation\Style` | Activation et style de l’animation, communs à tous les profils |
 
-Le fichier `%LOCALAPPDATA%\EcranLCD\ecranlcd.log` ne contient que les erreurs, et l'éventuel instantané ARGB vit dans `%LOCALAPPDATA%\EcranLCD\argb-snapshot.json`.
+Le fichier `%LOCALAPPDATA%\EcranLCD\ecranlcd.log` contient les diagnostics et les erreurs. L’éventuel instantané ARGB se trouve dans `%LOCALAPPDATA%\EcranLCD\argb-snapshot.json`.
 
 ---
 
@@ -201,10 +225,10 @@ Prérequis : Windows 10/11, [.NET 10 SDK](https://dotnet.microsoft.com/download)
 
 ```
 dotnet build -c Release
-dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o App
+dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o bin/publish/win-x64
 ```
 
-Les DLL de `Lib/` (LibreHardwareMonitor et ses dépendances) et `Tools/PresentMon.exe` (capture des FPS, licence MIT) sont copiés à côté de l'exécutable : ils doivent rester présents dans le dossier de publication. Le binaire publié nécessite le **.NET 10 Desktop Runtime**.
+Le binaire publié nécessite le **.NET 10 Desktop Runtime**. Conservez avec `EcranLCD.exe` les cinq autres fichiers du dossier de publication : `defaut.png`, `PresentMon.exe`, `PresentMon.LICENSE.txt`, `libMonoPosixHelper.dll` et `MonoPosixHelper.dll`.
 
 Tests (xUnit) :
 
@@ -230,6 +254,11 @@ EcranLCD.exe --disk-light            # teste le voyant Top Side pendant 15 secon
 ```
 EcranLCD/
 ├── Program.cs              # application, rendu, tray, LCD, ARGB et alarme
+├── TaskbarMonitorForm.cs    # bandeau sur la barre des tâches principale
+├── TaskbarLayoutForm.cs     # réglages, priorités et aperçu du bandeau
+├── TaskbarMetrics.cs        # mesures et réglages de TrafficMonitor
+├── StartupAnimation*.cs    # animations et réglages de démarrage
+├── CoolingControl.cs       # suivi du refroidissement et contrôle des vitesses
 ├── TimeHistory.cs          # historique temporel borné
 ├── ImageCrop.cs            # validation et persistance du cadrage
 ├── EcranLCD.csproj
@@ -241,11 +270,7 @@ EcranLCD/
 │   ├── PresentMon.exe      # capture des FPS (Intel PresentMon, MIT)
 │   └── PresentMon.LICENSE.txt
 ├── Tests/                  # tests automatisés (xUnit)
-├── docs/
-│   ├── apercu.png          # capture de l'écran (mode normal)
-│   ├── performance.png     # capture du mode performance en jeu
-│   ├── processeurs.png     # capture du tableau Processeurs logiques
-│   └── disposition.png     # capture de la fenêtre de disposition
+├── docs/                    # captures du LCD, des menus et aperçus animés
 ├── CHANGELOG.md            # journal des versions
 └── README.md
 ```
@@ -254,7 +279,7 @@ EcranLCD/
 
 ## Technique
 
-- **Langage** : C# 13 / .NET 10, Windows Forms (tray et menus)
+- **Langage** : C# / .NET 10, Windows Forms (zone de notification et menus)
 - **Rendu** : GDI+ sur un bitmap 360 × 960, encodage JPEG, composition sur un thread dédié
 - **Écran** : port série 9600 8N1 (DTR actif) ; `F0 A5 5A 0F` (numéro de série), `AA BB 64 CC DD` (mode affichage), puis JPEG en continu
 - **Capteurs** : LibreHardwareMonitor (PawnIO) pour températures, ventilateurs, puissances, tensions, horloges CPU et mémoire GPU, hotspot, VRAM et santé des SSD ; `Win32_PhysicalMemory` pour les modules mémoire ; `IOCTL_DISK_PERFORMANCE` pour les disques ; `GetSystemTimes` / `GlobalMemoryStatusEx` pour CPU et RAM ; `NtQuerySystemInformation` pour l'usage de chaque processeur logique ; ping ICMP de la passerelle locale pour latence, gigue et pertes ; Core Audio pour le volume et le périphérique de sortie

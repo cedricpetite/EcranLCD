@@ -5,7 +5,9 @@ using Microsoft.Win32;
 
 namespace EcranLCD;
 
-internal static class StartupAnimation
+internal enum StartupAnimationStyle { LiquidSkull = 1, GhostTerminal, ZeroVault, DarkNode }
+
+internal static partial class StartupAnimation
 {
     internal const int DurationMs = 4_000;
     internal const int FrameIntervalMs = 100;
@@ -45,26 +47,58 @@ internal static class StartupAnimation
         key.SetValue("Enabled", enabled ? 1 : 0, RegistryValueKind.DWord);
     }
 
-    internal static Bitmap DrawFrame(int elapsedMs)
+    internal static StartupAnimationStyle LoadStyle()
+    {
+        try
+        {
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(SettingsPath);
+            return key?.GetValue("Style") is string name && Enum.TryParse(name, out StartupAnimationStyle style)
+                && Enum.IsDefined(style) ? style : StartupAnimationStyle.LiquidSkull;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Program.WriteLog("LCD : lecture du style de l’animation : " + ex.Message);
+            return StartupAnimationStyle.LiquidSkull;
+        }
+    }
+
+    internal static void SaveStyle(StartupAnimationStyle style)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsPath);
+        key.SetValue("Style", style.ToString(), RegistryValueKind.String);
+    }
+
+    internal static string StyleName(StartupAnimationStyle style) => style switch
+    {
+        StartupAnimationStyle.LiquidSkull => "Crâne liquide",
+        StartupAnimationStyle.GhostTerminal => "Terminal fantôme",
+        StartupAnimationStyle.ZeroVault => "Coffre Zéro",
+        StartupAnimationStyle.DarkNode => "Nœud obscur",
+        _ => throw new ArgumentOutOfRangeException(nameof(style)),
+    };
+
+    internal static Bitmap DrawFrame(int elapsedMs, StartupAnimationStyle style)
     {
         var bitmap = new Bitmap(Program.PanelWidth, Program.PanelHeight, PixelFormat.Format24bppRgb);
         try
         {
             using Graphics graphics = Graphics.FromImage(bitmap);
-            graphics.Clear(Color.FromArgb(3, 5, 12));
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
-            float morph = Ease((elapsedMs - 750) / 1550f);
-            float seconds = elapsedMs / 1000f;
-            graphics.TranslateTransform(Program.PanelWidth / 2f, 431 + 7 * (1 - morph) * MathF.Sin(seconds * 3));
-            DrawInterface(graphics, seconds);
-            DrawEmblem(graphics, seconds, morph);
+            Color accent = style switch
+            {
+                StartupAnimationStyle.LiquidSkull => DrawLiquidSkull(graphics, elapsedMs),
+                StartupAnimationStyle.GhostTerminal => DrawGhostTerminal(graphics, elapsedMs),
+                StartupAnimationStyle.ZeroVault => DrawZeroVault(graphics, elapsedMs),
+                StartupAnimationStyle.DarkNode => DrawDarkNode(graphics, elapsedMs),
+                _ => throw new ArgumentOutOfRangeException(nameof(style)),
+            };
             graphics.ResetTransform();
 
             float greeting = Ease((elapsedMs - GreetingStartMs) / 500f);
             if (greeting > 0)
-                DrawGreeting(graphics, greeting);
+                DrawGreeting(graphics, greeting, accent);
 
             return bitmap;
         }
@@ -73,6 +107,17 @@ internal static class StartupAnimation
             bitmap.Dispose();
             throw;
         }
+    }
+
+    private static Color DrawLiquidSkull(Graphics graphics, int elapsedMs)
+    {
+        graphics.Clear(Color.FromArgb(3, 5, 12));
+        float morph = Ease((elapsedMs - 750) / 1550f);
+        float seconds = elapsedMs / 1000f;
+        graphics.TranslateTransform(Program.PanelWidth / 2f, 431 + 7 * (1 - morph) * MathF.Sin(seconds * 3));
+        DrawInterface(graphics, seconds);
+        DrawEmblem(graphics, seconds, morph);
+        return Cyan;
     }
 
     private static void DrawInterface(Graphics graphics, float seconds)
@@ -195,12 +240,12 @@ internal static class StartupAnimation
         }
     }
 
-    private static void DrawGreeting(Graphics graphics, float reveal)
+    private static void DrawGreeting(Graphics graphics, float reveal, Color accent)
     {
         using var font = new Font("Segoe UI", 40, FontStyle.Bold, GraphicsUnit.Pixel);
         using var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
         using var text = new SolidBrush(Color.FromArgb((int)(255 * reveal), 238, 251, 255));
-        using var rule = new Pen(Color.FromArgb((int)(220 * reveal), Cyan), 2);
+        using var rule = new Pen(Color.FromArgb((int)(220 * reveal), accent), 2);
         float middle = Program.PanelWidth / 2f;
         graphics.DrawLine(rule, middle - 36 * reveal, 673, middle + 36 * reveal, 673);
         graphics.DrawString("Bonjour Cédric", font, text, new RectangleF(8, 686, Program.PanelWidth - 16, 74), format);

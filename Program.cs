@@ -9388,11 +9388,11 @@ internal sealed class LcdController : IDisposable
 
     public void SetImage(byte[] image) => _image = image;
 
-    internal bool PlayStartupAnimation()
+    internal bool PlayStartupAnimation(StartupAnimationStyle style)
     {
         if (!_enabled)
             return false;
-        Interlocked.Exchange(ref _animationRequested, 1);
+        Interlocked.Exchange(ref _animationRequested, (int)style);
         if (_thread is not null)
             _wake.Set();
         return true;
@@ -9440,6 +9440,7 @@ internal sealed class LcdController : IDisposable
     private void Loop()
     {
         long? animationStarted = null;
+        StartupAnimationStyle animationStyle = StartupAnimationStyle.LiquidSkull;
         int framesSent = 0;
         try
         {
@@ -9465,8 +9466,10 @@ internal sealed class LcdController : IDisposable
 
                     if (Interlocked.Exchange(ref _animationCancelled, 0) != 0 || !_enabled)
                         animationStarted = null;
-                    if (_enabled && Interlocked.Exchange(ref _animationRequested, 0) != 0)
+                    int requested = Interlocked.Exchange(ref _animationRequested, 0);
+                    if (_enabled && requested != 0)
                     {
+                        animationStyle = (StartupAnimationStyle)requested;
                         animationStarted = Environment.TickCount64;
                         framesSent = 0;
                     }
@@ -9480,7 +9483,7 @@ internal sealed class LcdController : IDisposable
                             try
                             {
                                 animationFrameStarted = started + elapsed;
-                                using Bitmap bitmap = StartupAnimation.DrawFrame((int)elapsed);
+                                using Bitmap bitmap = StartupAnimation.DrawFrame((int)elapsed, animationStyle);
                                 frame = Program.EncodeJpeg(bitmap, 78);
                             }
                             catch (Exception ex) when (ex is ExternalException or ArgumentException
@@ -9493,7 +9496,8 @@ internal sealed class LcdController : IDisposable
                         }
                         else
                         {
-                            Program.WriteLog($"LCD : animation d’accueil terminée ({framesSent} trames envoyées).");
+                            Program.WriteLog($"LCD : animation d’accueil terminée — {StartupAnimation.StyleName(animationStyle)}"
+                                + $" ({framesSent} trames envoyées).");
                             animationStarted = null;
                         }
                     }
@@ -9851,6 +9855,8 @@ internal sealed class CropForm : Form
 // Icône de la zone de notification et menu du clic droit.
 internal sealed class TrayContext : ApplicationContext
 {
+    private static readonly StringComparer MenuOrder = StringComparer.Create(CultureInfo.GetCultureInfo("fr-FR"), true);
+
     private readonly NotifyIcon _tray;
     private readonly TemperatureTrayIcon _cpuTray;
     private readonly TemperatureTrayIcon _gpuTray;
@@ -10058,11 +10064,38 @@ internal sealed class TrayContext : ApplicationContext
             }
         };
         animation.DropDownItems.Add(animationEnabled);
+        StartupAnimationStyle selectedStyle = StartupAnimation.LoadStyle();
+        var animationStyles = new ToolStripMenuItem("Style");
+        foreach (StartupAnimationStyle style in Enum.GetValues<StartupAnimationStyle>()
+                     .OrderBy(StartupAnimation.StyleName, MenuOrder))
+        {
+            var styleItem = new ToolStripMenuItem(StartupAnimation.StyleName(style)) { Checked = style == selectedStyle };
+            animationStyles.DropDownItems.Add(styleItem);
+            styleItem.Click += (_, _) =>
+            {
+                try
+                {
+                    StartupAnimation.SaveStyle(style);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Program.WriteLog("LCD : réglage du style de l’animation : " + ex.Message);
+                    ShowBalloon("Impossible d’enregistrer le style de l’animation.", ToolTipIcon.Warning);
+                    return;
+                }
+
+                selectedStyle = style;
+                foreach (ToolStripMenuItem item in animationStyles.DropDownItems)
+                    item.Checked = item == styleItem;
+                _lcd.PlayStartupAnimation(style);
+            };
+        }
         animation.DropDownItems.Add(new ToolStripMenuItem("Rejouer sur le LCD", null, (_, _) =>
         {
-            if (!_lcd.PlayStartupAnimation())
+            if (!_lcd.PlayStartupAnimation(selectedStyle))
                 ShowBalloon("Active l’écran LCD pour rejouer l’animation.", ToolTipIcon.Info);
         }));
+        animation.DropDownItems.Add(animationStyles);
         menu.Items.Add(animation);
 
         // Mode performance : pendant une partie, seuls le bandeau, les FPS, le système
@@ -10098,9 +10131,9 @@ internal sealed class TrayContext : ApplicationContext
         var taskbarFontItem = new ToolStripMenuItem("Police…");
         taskbarFontItem.Click += (_, _) => ChooseTaskbarFont();
         taskbarMonitorItem.DropDownItems.Add(taskbarMonitorEnabledItem);
-        taskbarMonitorItem.DropDownItems.Add(taskbarFontItem);
         taskbarMonitorItem.DropDownItems.Add(new ToolStripMenuItem("Disposition…", null,
             (_, _) => ChooseTaskbarLayout()));
+        taskbarMonitorItem.DropDownItems.Add(taskbarFontItem);
         menu.Items.Add(taskbarMonitorItem);
         AddThemeSubMenu(menu);
         ToolStripMenuItem profiles = AddProfileSubMenu(menu);
@@ -10132,6 +10165,13 @@ internal sealed class TrayContext : ApplicationContext
         bool defaultProfile = Program.IsDefaultProfile(Program.LoadProfileName());
         SetProfileEditing(!defaultProfile);
 
+        var groups = menu.Items.OfType<ToolStripMenuItem>()
+            .OrderBy(item => item.Text, MenuOrder)
+            .ToLookup(item => item.HasDropDownItems);
+        menu.Items.Clear();
+        menu.Items.AddRange(groups[true].ToArray());
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.AddRange(groups[false].ToArray());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("Quitter", null, (_, _) => ExitThread()));
 
@@ -10185,7 +10225,7 @@ internal sealed class TrayContext : ApplicationContext
         _argbTimer.Start();
 
         if (animationEnabled.Checked)
-            _lcd.PlayStartupAnimation();
+            _lcd.PlayStartupAnimation(selectedStyle);
         _lcd.Start();
         _renderer.Start();
         _idle.Start();
@@ -10940,9 +10980,9 @@ internal sealed class TrayContext : ApplicationContext
             int index = i;
             var item = new ToolStripMenuItem(SleepTargetLabels[index]);
             item.Click += (_, _) => ApplySleepTarget(index);
-            targetParent.DropDownItems.Add(item);
             targetItems[index] = item;
         }
+        targetParent.DropDownItems.AddRange(targetItems.OrderBy(item => item.Text, MenuOrder).ToArray());
         _sleepTargetItems = targetItems;
         parent.DropDownItems.Add(targetParent);
 
@@ -11092,10 +11132,10 @@ internal sealed class TrayContext : ApplicationContext
             Theme theme = Theme.All[i];
             var sub = new ToolStripMenuItem(theme.Name) { Checked = Theme.Current == theme };
             sub.Click += (_, _) => ApplyTheme(theme);
-            parent.DropDownItems.Add(sub);
             subs[i] = sub;
         }
 
+        parent.DropDownItems.AddRange(subs.OrderBy(item => item.Text, MenuOrder).ToArray());
         _themeSubItems = subs;
         menu.Items.Add(parent);
     }
@@ -11142,7 +11182,7 @@ internal sealed class TrayContext : ApplicationContext
         parent.DropDownItems.Clear();
         string current = Program.LoadProfileName();
         bool canEdit = !Program.IsDefaultProfile(current);
-        foreach (string name in Program.ListProfiles())
+        foreach (string name in Program.ListProfiles().OrderBy(name => name, MenuOrder))
         {
             string profile = name;
             string label = Program.IsDefaultProfile(profile) ? profile + " (lecture seule)" : profile;
@@ -11503,7 +11543,7 @@ internal sealed class TrayContext : ApplicationContext
     private void CheckIdle()
     {
         long now = Environment.TickCount64;
-        foreach (CoolingControl channel in CoolingHardware.Channels)
+        foreach (CoolingControl channel in CoolingHardware.Channels.OrderBy(channel => channel.Label, MenuOrder))
         {
             if (channel.TakeWarning() is string warning)
                 ShowBalloon(warning, ToolTipIcon.Warning);
