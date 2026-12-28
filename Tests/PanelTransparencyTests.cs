@@ -293,6 +293,50 @@ public class PanelTransparencyTests
     }
 
     [Fact]
+    public void LaFrequenceEstPartageeEntreLesOngletsBureau()
+    {
+        using var form = new LayoutForm(_ => null, 0.5);
+        form.Show();
+        Application.DoEvents();
+        TabControl tabs = form.Controls.OfType<TabControl>().Single();
+
+        tabs.SelectedIndex = 1;
+        IntervalButton(1).PerformClick();
+        Assert.Equal(1.0, form.Interval);
+        Assert.Equal(IntervalButton(1).Text, IntervalButton(0).Text);
+        Assert.Equal(IntervalButton(1).Text, IntervalButton(2).Text);
+
+        tabs.SelectedIndex = 2;
+        IntervalButton(2).PerformClick();
+        Assert.Equal(0.25, form.Interval);
+        Assert.Equal(IntervalButton(2).Text, IntervalButton(0).Text);
+        Assert.Equal(IntervalButton(2).Text, IntervalButton(1).Text);
+
+        Button IntervalButton(int tab) => tabs.TabPages[tab].Controls.OfType<LayoutPane>().Single()
+            .Controls.OfType<FlowLayoutPanel>().SelectMany(panel => panel.Controls.OfType<Button>())
+            .Single(button => button.Text.StartsWith("Fréquence", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void UnClicDansLaMargeNeBasculePasLePremierTableau()
+    {
+        var layout = Program.DesktopLayout with
+        {
+            Order = [Program.PanelKind.Clock],
+            Visible = Program.PanelKind.Clock,
+        };
+        using var editor = new LayoutEditor(layout, gaming: false);
+        MethodInfo mouseDown = typeof(LayoutEditor).GetMethod("OnMouseDown",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        mouseDown.Invoke(editor, [new MouseEventArgs(MouseButtons.Left, 1, 12, 9, 0)]);
+        Assert.Equal(Program.PanelKind.Clock, editor.VisiblePanels);
+
+        mouseDown.Invoke(editor, [new MouseEventArgs(MouseButtons.Left, 1, 12, 15, 0)]);
+        Assert.Equal(Program.PanelKind.None, editor.VisiblePanels);
+    }
+
+    [Fact]
     public void LesDeuxApercusOntExactementLaMemeTaille()
     {
         using var form = new LayoutForm(_ => null, 0.5);

@@ -384,8 +384,10 @@ public class ProfileTests
         }
     }
 
-    [Fact]
-    public void ChargementDeProfil_EchecEnCours_RestaureLesValeursActives()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ChargementDeProfil_EchecEnCours_RestaureLesValeursActives(bool echecSousCles)
     {
         string root = NewRoot();
         try
@@ -395,6 +397,7 @@ public class ProfileTests
             active.SetValue("ProfileName", "Bureau");
             active.SetValue("Image", @"%TEMP%\fond.jpg", RegistryValueKind.ExpandString);
             active.SetValue("Enabled", 0);
+            active.SetValue("StartupEnabled", 1);
 
             var values = new Dictionary<string, (object, RegistryValueKind)>(StringComparer.OrdinalIgnoreCase)
             {
@@ -402,13 +405,28 @@ public class ProfileTests
                 ["ProfileName"] = ("Jeu", RegistryValueKind.String),
                 ["RefreshInterval"] = ("1.5", RegistryValueKind.String),
                 ["Image"] = ("autre.jpg", RegistryValueKind.String),
-                ["Invalid"] = ("non numérique", RegistryValueKind.DWord),
             };
 
-            Assert.Throws<ArgumentException>(() => Program.ReplaceActiveProfileValues(active, values));
+            if (echecSousCles)
+            {
+                Assert.Throws<IOException>(() => Program.ReplaceActiveProfileValues(active, values,
+                    preserveStartup: true, replaceSubKeys: () =>
+                    {
+                        Assert.Equal("Jeu", active.GetValue("ProfileName"));
+                        Assert.Null(active.GetValue("Enabled"));
+                        throw new IOException("Échec des sous-clés.");
+                    }));
+            }
+            else
+            {
+                values["Invalid"] = ("non numérique", RegistryValueKind.DWord);
+                Assert.Throws<ArgumentException>(() => Program.ReplaceActiveProfileValues(active, values,
+                    preserveStartup: true));
+            }
             Assert.Equal("Néon", active.GetValue("Theme"));
             Assert.Equal("Bureau", active.GetValue("ProfileName"));
             Assert.Equal(0, active.GetValue("Enabled"));
+            Assert.Equal(1, active.GetValue("StartupEnabled"));
             Assert.Equal(RegistryValueKind.ExpandString, active.GetValueKind("Image"));
             Assert.Equal(@"%TEMP%\fond.jpg",
                 active.GetValue("Image", null, RegistryValueOptions.DoNotExpandEnvironmentNames));

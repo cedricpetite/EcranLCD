@@ -43,6 +43,30 @@ public class ScreenRotationTests
     }
 
     [Fact]
+    public void ValiderConserveLeMemeOngletEtSonTempsRestant()
+    {
+        var rotation = new ScreenRotation(Screens());
+        rotation.Update(0, paused: false);
+        rotation.Update(15_000, paused: false);
+        rotation.Update(17_000, paused: false);
+
+        ScreenRotation.Screen[] edited = Screens(first: false);
+        var newLayout = Layout(Program.PanelKind.Network, 80);
+        edited[1] = edited[1] with { Layout = newLayout };
+        rotation.SetScreens(edited);
+
+        Assert.Same(newLayout, rotation.Current);
+        rotation.Update(19_999, paused: false);
+        Assert.Same(newLayout, rotation.Current);
+        rotation.Update(20_000, paused: false);
+        Assert.Same(edited[2].Layout, rotation.Current);
+
+        edited = Screens(third: false);
+        rotation.SetScreens(edited);
+        Assert.Same(edited[0].Layout, rotation.Current);
+    }
+
+    [Fact]
     public void SeulsLesEcransCochesParticipentALaRotation()
     {
         var rotation = new ScreenRotation(Screens(first: false));

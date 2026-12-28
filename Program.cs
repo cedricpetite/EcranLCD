@@ -4370,8 +4370,8 @@ internal static class Program
     private static void ReplaceProfileSnapshot(RegistryKey key, ProfileSnapshot snapshot,
         bool preserveProfileName, bool preserveSharedSubKeys, bool preserveStartup = false)
     {
-        ReplaceActiveProfileValues(key, snapshot.Values, preserveProfileName, preserveStartup);
-        ReplaceProfileSubKeys(key, snapshot.SubKeys, preserveSharedSubKeys);
+        ReplaceActiveProfileValues(key, snapshot.Values, preserveProfileName, preserveStartup,
+            () => ReplaceProfileSubKeys(key, snapshot.SubKeys, preserveSharedSubKeys));
     }
 
     private static void ReplaceProfileSubKeys(RegistryKey key,
@@ -4464,7 +4464,7 @@ internal static class Program
 
     internal static void ReplaceActiveProfileValues(RegistryKey active,
         Dictionary<string, (object Value, RegistryValueKind Kind)> values,
-        bool preserveProfileName = true, bool preserveStartup = false)
+        bool preserveProfileName = true, bool preserveStartup = false, Action? replaceSubKeys = null)
     {
         var previous = ReadProfileValues(active,
             includeProfileName: !preserveProfileName || values.ContainsKey("ProfileName"), preserveStartup);
@@ -4484,6 +4484,7 @@ internal static class Program
                 active.DeleteValue(name, throwOnMissingValue: false);
                 written.Add(name);
             }
+            replaceSubKeys?.Invoke();
         }
         catch (Exception error)
         {
@@ -4524,17 +4525,14 @@ internal static class Program
     {
         string path = ResolveSettingsPath(root);
         using RegistryKey active = Registry.CurrentUser.CreateSubKey(path);
-        var defaults = new Dictionary<string, (object, RegistryValueKind)>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["ArgbMode"] = ("On", RegistryValueKind.String),
-            ["ArgbColor"] = (0xFF0000, RegistryValueKind.DWord),
-        };
+        var defaults = new ProfileSnapshot();
+        defaults.Values["ArgbMode"] = ("On", RegistryValueKind.String);
+        defaults.Values["ArgbColor"] = (0xFF0000, RegistryValueKind.DWord);
         if (activate)
-            defaults["ProfileName"] = (DefaultProfileName, RegistryValueKind.String);
+            defaults.Values["ProfileName"] = (DefaultProfileName, RegistryValueKind.String);
         // Le lancement avec Windows est une option globale, hors profils.
-        ReplaceActiveProfileValues(active, defaults, preserveStartup: true);
-        ReplaceProfileSubKeys(active, new Dictionary<string, ProfileSnapshot>(StringComparer.OrdinalIgnoreCase),
-            preserveSharedSubKeys: true);
+        ReplaceProfileSnapshot(active, defaults, preserveProfileName: true,
+            preserveSharedSubKeys: true, preserveStartup: true);
     }
 
     // Enregistre le profil personnalisé actif à la sortie.
@@ -11771,23 +11769,6 @@ internal sealed class TrayContext : ApplicationContext
         _renderer.SetInterval(seconds);
     }
 
-    private static readonly string[] PanelLabels =
-    {
-        "Horloge", "Disques", "Réseau", "Système", "Processus", "Températures", "Mise en veille",
-        "Matériel", "Ventilateurs", "Alimentation", "GPU avancé", "SSD", "Mémoire",
-        "Réseau avancé", "Audio", "Processeurs logiques",
-    };
-
-    private static readonly Program.PanelKind[] PanelKinds =
-    {
-        Program.PanelKind.Clock, Program.PanelKind.Disks, Program.PanelKind.Network,
-        Program.PanelKind.System, Program.PanelKind.Processes, Program.PanelKind.Temperature,
-        Program.PanelKind.Sleep, Program.PanelKind.Hardware, Program.PanelKind.Fans,
-        Program.PanelKind.Power, Program.PanelKind.GpuAdvanced, Program.PanelKind.Storage,
-        Program.PanelKind.Memory, Program.PanelKind.NetworkAdvanced, Program.PanelKind.Audio,
-        Program.PanelKind.CpuCores,
-    };
-
     // Ouvre la fenêtre de disposition : ordre, tableaux affichés, alignement et fréquence.
     private void EditLayout()
     {
@@ -11813,6 +11794,7 @@ internal sealed class TrayContext : ApplicationContext
             Program.PanelTransparency = desktop.Transparency;
             Program.GameLayout = game;
             _screenRotation.SetScreens(screens);
+            _renderer.DesktopScreen = _screenRotation.Current;
             ApplyIntervals();
             _renderer.RemakeBase();
         });
@@ -11825,15 +11807,19 @@ internal sealed class TrayContext : ApplicationContext
         Program.SavePanelWidthPercent(Program.PanelWidthPercent);
         Program.SavePanelTransparency(Program.PanelTransparency);
         Program.SaveRefreshInterval(_intervalSeconds);
-        _renderer.DesktopScreen = _screenRotation.Current;
+        UpdateTrayText();
     }
 
     private bool ScreenRotationPaused => FpsSampler.GameActive || !_lcd.Enabled;
 
-    private void UpdateScreenRotation()
+    private bool UpdateScreenRotation()
     {
         _screenRotation.Update(Environment.TickCount64, ScreenRotationPaused);
-        _renderer.DesktopScreen = _screenRotation.Current;
+        Program.PanelLayout current = _screenRotation.Current;
+        if (ReferenceEquals(_renderer.DesktopScreen, current))
+            return false;
+        _renderer.DesktopScreen = current;
+        return true;
     }
 
     private static readonly string[] SleepLabels = { "Désactivée", "1 min", "10 min", "30 min", "1 h" };
@@ -12324,13 +12310,10 @@ internal sealed class TrayContext : ApplicationContext
     private string BuildSummary()
     {
         string state = _caseOff ? "en veille" : _toggle.Checked ? "activé" : "désactivé";
-        var shown = new List<string>();
-        for (int i = 0; i < PanelLabels.Length; i++)
-        {
-            if ((Program.VisiblePanels & PanelKinds[i]) != 0)
-                shown.Add(PanelLabels[i]);
-        }
-        string panels = shown.Count == 0 ? "aucun" : string.Join(", ", shown);
+        Program.PanelLayout layout = Program.ResolveLayout(Program.PerformanceLayout, _screenRotation.Current);
+        string[] shown = layout.Order.Where(kind => (layout.Visible & kind) != 0)
+            .Select(LayoutEditor.Label).ToArray();
+        string panels = shown.Length == 0 ? "aucun" : string.Join(", ", shown);
 
         string sleep;
         if (_sleepMinutes > 0)
@@ -12361,7 +12344,7 @@ internal sealed class TrayContext : ApplicationContext
                 ? "toutes les " + _slideshowSeconds + " s"
                 : "désactivé"),
             Row("Fréquence", _intervalSeconds.ToString("0.##", CultureInfo.CurrentCulture) + " s"),
-            Row("Alignement", Program.Alignment == Program.PanelAlignment.Bottom ? "en bas" : "en haut"),
+            Row("Alignement", layout.Alignment == Program.PanelAlignment.Bottom ? "en bas" : "en haut"),
             Row("Tableaux", panels),
             Row("Veille", sleep),
             Row("Alarme", _alarmEnabled
@@ -12498,7 +12481,7 @@ internal sealed class TrayContext : ApplicationContext
 
         // FPS du jeu au premier plan (démarre la capture au premier jeu plein écran).
         FpsSampler.Sample();
-        UpdateScreenRotation();
+        bool screenChanged = UpdateScreenRotation();
         if (FpsSampler.ConsumeError() is string fpsError)
             ShowBalloon(fpsError, ToolTipIcon.Warning);
 
@@ -12506,7 +12489,12 @@ internal sealed class TrayContext : ApplicationContext
 
         // Entrée ou sortie du mode performance : ajuste la cadence de rafraîchissement.
         if (Program.PerformanceLayout != _lastPerformance)
+        {
             ApplyIntervals();
+            screenChanged = true;
+        }
+        if (screenChanged)
+            UpdateTrayText();
     }
 
     private void UpdateTemperatureIcons(ThermalInfo.TrayTemperatures temperatures)
@@ -12937,6 +12925,7 @@ internal sealed class LayoutForm : Form
     public LayoutForm(Func<Program.PanelLayout, Bitmap?> preview, double interval,
         ScreenRotation.Screen[]? screens = null)
     {
+        Interval = interval;
         Text = "Disposition des écrans";
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -12996,7 +12985,15 @@ internal sealed class LayoutForm : Form
         }
 
         foreach (LayoutPane pane in _screens)
+        {
             pane.Changed += (_, _) => UpdateValidate();
+            pane.IntervalChanged += value =>
+            {
+                Interval = value;
+                foreach (LayoutPane screen in _screens)
+                    screen.SetInterval(value);
+            };
+        }
         _game.Changed += (_, _) => UpdateValidate();
         var buttons = new FlowLayoutPanel
         {
@@ -13058,7 +13055,7 @@ internal sealed class LayoutForm : Form
         }
     }
 
-    internal double Interval => _screens[0].Interval;
+    internal double Interval { get; private set; }
 
     protected override void OnShown(EventArgs e)
     {
@@ -13105,6 +13102,7 @@ internal sealed class LayoutPane : Panel
     private readonly NumericUpDown? _screenSeconds;
 
     internal event EventHandler? Changed;
+    internal event Action<double>? IntervalChanged;
 
     internal LayoutPane(Program.PanelLayout layout, Func<Program.PanelLayout, Bitmap?> preview,
         double interval, bool gaming, bool screenOptions = false, bool enabled = true,
@@ -13171,9 +13169,7 @@ internal sealed class LayoutPane : Panel
         _intervalButton.Click += (_, _) =>
         {
             int index = Math.Max(0, Array.IndexOf(IntervalValues, _interval));
-            _interval = IntervalValues[(index + 1) % IntervalValues.Length];
-            livePreview.SetUpdateInterval((int)Math.Round(_interval * 1000));
-            UpdateSettingTexts();
+            IntervalChanged?.Invoke(IntervalValues[(index + 1) % IntervalValues.Length]);
         };
 
         var settings = new FlowLayoutPanel
@@ -13501,7 +13497,13 @@ internal sealed class LayoutPane : Panel
     internal ScreenRotation.Screen Screen => new(Draft, _screenEnabled?.Checked ?? true,
         (int)(_screenSeconds?.Value ?? ScreenRotation.DefaultSeconds));
 
-    internal double Interval => _interval;
+    internal void SetInterval(double interval)
+    {
+        _interval = interval;
+        _livePreview.SetUpdateInterval((int)Math.Round(interval * 1000));
+        UpdateSettingTexts();
+    }
+
     internal bool Fits => _editor.Fits;
     internal void ResetTables() => _editor.Reset();
 
@@ -13894,7 +13896,7 @@ internal sealed class LayoutEditor : Control
         }
     }
 
-    private static string Label(Program.PanelKind kind) => kind switch
+    internal static string Label(Program.PanelKind kind) => kind switch
     {
         Program.PanelKind.Clock => "Horloge",
         Program.PanelKind.Disks => "Disques",
@@ -13932,6 +13934,8 @@ internal sealed class LayoutEditor : Control
         // Liste à cocher, à gauche.
         if (e.X < ListWidth)
         {
+            if (e.Y < MarginPx)
+                return;
             int row = (e.Y - MarginPx) / RowHeight;
             if (row >= 0 && row < _order.Count)
             {
