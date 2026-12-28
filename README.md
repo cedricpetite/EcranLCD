@@ -6,7 +6,7 @@
 [![langage](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)
 [![écran](https://img.shields.io/badge/%C3%A9cran-LCD%20360%C3%97960-lightgrey)](https://img.shields.io/badge/%C3%A9cran-LCD%20360%C3%97960-lightgrey)
 [![statut](https://img.shields.io/badge/statut-stable-green)](https://img.shields.io/badge/statut-stable-green)
-[![version des sources](https://img.shields.io/badge/sources-v1.12.0-blue)](https://github.com/cedricpetite/EcranLCD/tree/v1.12.0)
+[![version des sources](https://img.shields.io/badge/sources-v1.12.1-blue)](https://github.com/cedricpetite/EcranLCD/tree/v1.12.1)
 [![tests](https://github.com/cedricpetite/EcranLCD/actions/workflows/tests.yml/badge.svg)](https://github.com/cedricpetite/EcranLCD/actions/workflows/tests.yml)
 
 ---
@@ -164,11 +164,11 @@ L'éclairage est piloté directement par l'application, sans logiciel tiers : **
 - Clic droit → **Capture F7 (cadre 360 × 960)** pour activer ou désactiver la touche.
 - F7 affiche un cadre 360 × 960 déplaçable sur tout l'écran (glisser à la souris ou flèches).
 - **Entrée** ou un second **F7** capture la zone ; **Échap** annule.
-- La capture est enregistrée en PNG dans `Images\Diaporama`. Les flèches ajustent le cadre au pixel près.
+- La capture est enregistrée en PNG dans le dossier `Diaporama` à côté d’`EcranLCD.exe`. Les flèches ajustent le cadre au pixel près.
 
 ### 🎞 Diaporama
 
-- Clic droit → **Fond d'écran → Diaporama d'images…** : dossier (par défaut `Images\Diaporama`), durée par image réglable de 2 s à 1 h, activation immédiate.
+- Clic droit → **Fond d'écran → Diaporama d'images…** : dossier (par défaut `Diaporama` à côté d’`EcranLCD.exe`), durée par image réglable de 2 s à 1 h, activation immédiate.
 - Les images du dossier (JPEG, PNG, BMP, GIF), captures F7 comprises, défilent dans l'ordre naturel des noms : `image2` avant `image10`.
 - Le diaporama reprend au démarrage et à la position mémorisée ; une image illisible est ignorée.
 - Le cadrage mémorisé de chaque image est respecté ; choisir une image via le menu arrête le diaporama.
@@ -191,7 +191,7 @@ Chaque intro dure quatre secondes et affiche **« Bonjour Cédric »** avant le 
 
 ## Démarrage rapide
 
-1. Récupérez les [sources de `v1.12.0`](https://github.com/cedricpetite/EcranLCD/tree/v1.12.0) ou l’[archive Windows x64](https://github.com/cedricpetite/EcranLCD/releases/latest), puis suivez la section [Compilation](#compilation) si vous compilez vous-même.
+1. Récupérez les [sources de `v1.12.1`](https://github.com/cedricpetite/EcranLCD/tree/v1.12.1) ou l’[archive Windows x64](https://github.com/cedricpetite/EcranLCD/releases/latest), puis suivez la section [Compilation](#compilation) si vous compilez vous-même.
 2. Lancez `EcranLCD.exe` : l’icône apparaît dans la zone de notification. Windows peut la placer sous `^`.
 3. Créez un profil personnalisé via **Profils → Nouveau profil…** pour modifier le fond d’écran ou la disposition des tableaux.
 4. Réglez **TrafficMonitor** et **Animation de démarrage** depuis le menu. L’option **Lancer au démarrage de Windows** est globale et reste modifiable dans tous les profils.
@@ -207,7 +207,7 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | Valeur | Rôle |
 |---|---|
 | `ImagePath`, `Crop_*` | Image choisie et cadrage par fichier ; les anciennes valeurs `CropPath` et `CropRect` restent lisibles |
-| `SlideshowFolder`, `SlideshowSeconds`, `SlideshowEnabled`, `SlideshowIndex` | Diaporama : dossier (`Images\Diaporama` par défaut), durée par image, activation et position |
+| `SlideshowFolder`, `SlideshowSeconds`, `SlideshowEnabled`, `SlideshowIndex` | Diaporama : dossier (`Diaporama` à côté de l’exécutable par défaut), durée par image, activation et position |
 | `CaptureHotkeyEnabled` | Activation de la capture d'écran par F7 |
 | `RefreshInterval` | Fréquence d'envoi (secondes) |
 | `PanelAlignment`, `VisiblePanels` | Alignement et tableaux affichés (dont `CpuCores`, exclusif ; les tableaux de capteurs avancés sont masqués par défaut) |

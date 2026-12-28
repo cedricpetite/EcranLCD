@@ -3258,9 +3258,8 @@ internal static class Program
     internal static int NormalizeSlideshowSeconds(int seconds) =>
         Math.Clamp(seconds, MinSlideshowSeconds, MaxSlideshowSeconds);
 
-    // Dossier par défaut des captures et du diaporama : Images\Diaporama.
-    internal static string DefaultSlideshowFolder => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Diaporama");
+    // Dossier par défaut des captures et du diaporama, à côté de l'exécutable.
+    internal static string DefaultSlideshowFolder => Path.Combine(AppContext.BaseDirectory, "Diaporama");
 
     internal static string LoadSlideshowFolder()
     {
@@ -3273,7 +3272,8 @@ internal static class Program
     internal static void SaveSlideshowFolder(string? folder)
     {
         using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
-        if (string.IsNullOrWhiteSpace(folder))
+        if (string.IsNullOrWhiteSpace(folder) || string.Equals(Path.TrimEndingDirectorySeparator(folder),
+                DefaultSlideshowFolder, StringComparison.OrdinalIgnoreCase))
             key.DeleteValue("SlideshowFolder", false);
         else
             key.SetValue("SlideshowFolder", folder, RegistryValueKind.String);
@@ -10666,7 +10666,7 @@ internal sealed class TrayContext : ApplicationContext
     private bool _slideshowEnabled;
     private int _slideshowIndex;
 
-    // Capture d'écran F7 : cadre 360 × 960 déplaçable, enregistré dans Images\Diaporama.
+    // Capture d'écran F7 : cadre 360 × 960 déplaçable, enregistré dans le dossier du diaporama par défaut.
     private const uint VkF7 = 0x76;
     private readonly GlobalKeyHook _hotkeyHook;
     private readonly ToolStripMenuItem _captureItem;
@@ -14264,7 +14264,7 @@ internal sealed class GlobalKeyHook : IDisposable
 }
 
 // Cadre 360 × 960 déplaçable sur tout l'écran ; la capture est enregistrée
-// en PNG dans le dossier par défaut du diaporama (Images\Diaporama).
+// en PNG dans le dossier Diaporama à côté de l'exécutable.
 internal sealed class CaptureFrameForm : Form
 {
     private bool _dragging;
@@ -14649,7 +14649,7 @@ internal sealed class SlideshowForm : Form
 
         Controls.Add(new Label
         {
-            Text = "Dossier par défaut : Images\\Diaporama (captures F7).\n"
+            Text = "Dossier par défaut et captures F7 : Diaporama, à côté d’EcranLCD.exe.\n"
                 + "Chaque image garde son propre cadrage.",
             Location = new Point(16, 178),
             AutoSize = true,

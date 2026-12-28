@@ -79,11 +79,9 @@ public class SlideshowTests
     }
 
     [Fact]
-    public void DefaultSlideshowFolder_PointeVersImagesDiaporama()
+    public void LeDossierDiaporamaParDefautEstACoteDeLExecutable()
     {
-        string pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
-        Assert.Equal(Path.Combine(pictures, "Diaporama"), Program.DefaultSlideshowFolder);
-        Assert.Equal("Diaporama", Path.GetFileName(Program.DefaultSlideshowFolder));
+        Assert.Equal(Path.Combine(AppContext.BaseDirectory, "Diaporama"), Program.DefaultSlideshowFolder);
     }
 
     [Fact]
