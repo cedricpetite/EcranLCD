@@ -482,6 +482,67 @@ public class ProfileTests
     }
 
     [Fact]
+    public void RenommerLeProfilRefuseUnNomDejaUtilise()
+    {
+        string root = NewRoot();
+        try
+        {
+            using RegistryKey active = Registry.CurrentUser.CreateSubKey(root);
+            active.SetValue("ProfileName", "Bureau");
+            using RegistryKey jeu = active.CreateSubKey(@"Profiles\Jeu");
+            jeu.SetValue("Theme", "Pastel");
+
+            Assert.Throws<IOException>(() => Program.RenameCurrentProfile("jeu", root));
+            Assert.Equal("Bureau", Program.LoadProfileName(root));
+            Assert.Equal("Pastel", jeu.GetValue("Theme"));
+
+            Program.SaveProfileName(Program.DefaultProfileName, root);
+            Assert.Throws<InvalidOperationException>(() => Program.RenameCurrentProfile("Personnalisé", root));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, false);
+        }
+    }
+
+    [Theory]
+    [InlineData("Soir")]
+    [InlineData("BUREAU")]
+    public void RenommerLeProfilConserveSesReglagesActifs(string nom)
+    {
+        string root = NewRoot();
+        try
+        {
+            using RegistryKey active = Registry.CurrentUser.CreateSubKey(root);
+            active.SetValue("ProfileName", "Bureau");
+            active.SetValue("PanelWidthPercent", 80);
+            active.SetValue("StartupEnabled", 1);
+            using (RegistryKey monitor = active.CreateSubKey("TaskbarMonitor"))
+                monitor.SetValue("Visible", 1);
+            using (RegistryKey saved = active.CreateSubKey(@"Profiles\Bureau"))
+                saved.SetValue("PanelWidthPercent", 100);
+
+            Program.RenameCurrentProfile(nom, root);
+            Program.SnapshotActiveProfileOnExit(root);
+
+            Assert.Equal(nom, Program.LoadProfileName(root));
+            Assert.Equal(80, active.GetValue("PanelWidthPercent"));
+            Assert.Equal(1, active.GetValue("StartupEnabled"));
+            using RegistryKey profiles = active.OpenSubKey("Profiles")!;
+            Assert.Equal(nom, Assert.Single(profiles.GetSubKeyNames()));
+            using RegistryKey renamed = profiles.OpenSubKey(nom)!;
+            Assert.Equal(80, renamed.GetValue("PanelWidthPercent"));
+            Assert.Null(renamed.GetValue("StartupEnabled"));
+            using RegistryKey renamedMonitor = renamed.OpenSubKey("TaskbarMonitor")!;
+            Assert.Equal(1, renamedMonitor.GetValue("Visible"));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, false);
+        }
+    }
+
+    [Fact]
     public void DupliquerLeProfilCopieLesReglagesActifsEtActiveLaCopie()
     {
         string root = NewRoot();

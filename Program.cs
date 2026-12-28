@@ -22,6 +22,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 
 namespace EcranLCD;
 
@@ -4221,6 +4222,87 @@ internal static partial class Program
         using RegistryKey key = Registry.CurrentUser.CreateSubKey(ResolveSettingsPath(root));
         key.SetValue("ProfileName", name, RegistryValueKind.String);
     }
+
+    internal static void RenameCurrentProfile(string name, string? root = null)
+    {
+        string current = LoadProfileName(root);
+        if (IsDefaultProfile(current))
+            throw new InvalidOperationException("Le profil « Par défaut » est en lecture seule.");
+        if (ValidateProfileName(name) is { } error)
+            throw new ArgumentException(error, nameof(name));
+        name = name.Trim();
+        if (string.Equals(name, current, StringComparison.Ordinal))
+            return;
+        if (!string.Equals(name, current, StringComparison.OrdinalIgnoreCase) && ProfileExists(name, root))
+            throw new IOException("Un profil porte déjà le nom « " + name + " ».");
+
+        SnapshotActiveToProfile(current, root);
+        using RegistryKey profiles = Registry.CurrentUser.OpenSubKey(
+            ResolveSettingsPath(root) + "\\" + ProfilesKeyName, writable: true)
+            ?? throw new IOException("Les profils sont introuvables dans le registre.");
+        string original = profiles.GetSubKeyNames().FirstOrDefault(candidate =>
+            string.Equals(candidate, current, StringComparison.OrdinalIgnoreCase))
+            ?? throw new IOException("Le profil en cours est introuvable.");
+
+        RenameProfileKey(profiles.Handle, original, name);
+        try
+        {
+            SaveProfileName(name, root);
+        }
+        catch (Exception failure)
+        {
+            try
+            {
+                RenameProfileKey(profiles.Handle, name, original);
+            }
+            catch (Exception rollback)
+            {
+                throw new AggregateException("Le nom d’origine du profil n’a pas pu être rétabli.", failure, rollback);
+            }
+            throw;
+        }
+    }
+
+    private static void RenameProfileKey(SafeRegistryHandle profiles, string current, string name)
+    {
+        if (string.Equals(current, name, StringComparison.Ordinal))
+            return;
+        if (!string.Equals(current, name, StringComparison.OrdinalIgnoreCase))
+        {
+            RenameRegistryKey(profiles, current, name);
+            return;
+        }
+
+        // Windows refuse de renommer directement une clé si seule la casse change.
+        string temporary = ".renommage-" + Guid.NewGuid().ToString("N");
+        RenameRegistryKey(profiles, current, temporary);
+        try
+        {
+            RenameRegistryKey(profiles, temporary, name);
+        }
+        catch (Exception failure)
+        {
+            try
+            {
+                RenameRegistryKey(profiles, temporary, current);
+            }
+            catch (Exception rollback)
+            {
+                throw new AggregateException("Le nom d’origine du profil n’a pas pu être rétabli.", failure, rollback);
+            }
+            throw;
+        }
+    }
+
+    private static void RenameRegistryKey(SafeRegistryHandle profiles, string current, string name)
+    {
+        int error = RegRenameKey(profiles, current, name);
+        if (error != 0)
+            throw new System.ComponentModel.Win32Exception(error);
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int RegRenameKey(SafeRegistryHandle key, string subKey, string newName);
 
     internal static bool ProfileExists(string name, string? root = null)
     {
@@ -12120,6 +12202,11 @@ internal sealed class TrayContext : ApplicationContext
         {
             Enabled = canEdit
         });
+        parent.DropDownItems.Add(new ToolStripMenuItem("Renommer le profil en cours…",
+            null, (_, _) => RenameCurrentProfile())
+        {
+            Enabled = canEdit
+        });
         parent.DropDownItems.Add(new ToolStripMenuItem("Dupliquer le profil en cours…",
             null, (_, _) => CreateProfile(duplicateCurrent: true)));
         parent.DropDownItems.Add(new ToolStripMenuItem("Supprimer le profil en cours…",
@@ -12202,6 +12289,27 @@ internal sealed class TrayContext : ApplicationContext
         {
             Program.WriteLog("profil (enregistrement) : " + ex.Message);
             ShowBalloon("Impossible d'enregistrer le profil : " + ex.Message, ToolTipIcon.Warning);
+        }
+    }
+
+    private void RenameCurrentProfile()
+    {
+        if (FocusOpenDialog<ProfileNameForm>())
+            return;
+        using var form = new ProfileNameForm(Program.LoadProfileName(), rename: true);
+        if (ShowDialogOnce(form) != DialogResult.OK)
+            return;
+
+        try
+        {
+            Program.RenameCurrentProfile(form.ProfileName);
+            UpdateTrayText();
+            ShowBalloon("Profil renommé en « " + form.ProfileName + " ».", ToolTipIcon.Info);
+        }
+        catch (Exception ex)
+        {
+            Program.WriteLog("profil (renommage) : " + ex.Message);
+            ShowBalloon("Impossible de renommer le profil : " + ex.Message, ToolTipIcon.Warning);
         }
     }
 
@@ -14540,9 +14648,10 @@ internal sealed class ProfileNameForm : Form
 
     public string ProfileName => _name.Text.Trim();
 
-    public ProfileNameForm(string? sourceProfile = null)
+    public ProfileNameForm(string? sourceProfile = null, bool rename = false)
     {
-        Text = sourceProfile is null ? "Nouveau profil" : "Dupliquer le profil en cours";
+        Text = rename ? "Renommer le profil en cours"
+            : sourceProfile is null ? "Nouveau profil" : "Dupliquer le profil en cours";
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -14569,7 +14678,7 @@ internal sealed class ProfileNameForm : Form
             ForeColor = Color.FromArgb(220, 220, 228),
             BorderStyle = BorderStyle.FixedSingle,
             Font = new Font("Segoe UI", 9.5f),
-            Text = sourceProfile is null ? "Nouveau profil" : "Copie de " + sourceProfile,
+            Text = sourceProfile is null ? "Nouveau profil" : rename ? sourceProfile : "Copie de " + sourceProfile,
         };
         Controls.Add(_name);
 
@@ -14586,7 +14695,15 @@ internal sealed class ProfileNameForm : Form
         validate.Location = new Point(176, 108);
         validate.Click += (_, _) =>
         {
-            string? error = Program.ValidateProfileName(_name.Text, sourceProfile);
+            string? error = Program.ValidateProfileName(_name.Text, rename ? null : sourceProfile);
+            if (error is null && rename)
+            {
+                if (string.Equals(ProfileName, sourceProfile, StringComparison.Ordinal))
+                    error = "Choisissez un nouveau nom.";
+                else if (!string.Equals(ProfileName, sourceProfile, StringComparison.OrdinalIgnoreCase)
+                    && Program.ProfileExists(ProfileName))
+                    error = "Un profil porte déjà ce nom.";
+            }
             if (error is not null)
             {
                 _error.Text = error;
