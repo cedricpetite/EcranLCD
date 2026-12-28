@@ -670,7 +670,7 @@ internal static class Program
         bool defaultProfile = IsDefaultProfile(LoadProfileName());
         if (defaultProfile)
             ResetSettingsToDefaults();
-        LoadRenderSettings();
+        ScreenRotation.Screen[] screens = LoadRenderSettings();
 
         // Le profil d'origine utilise toujours l'image à côté de l'exécutable.
         // Les autres profils conservent la priorité de l'argument de commande.
@@ -688,11 +688,11 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-        Application.Run(new TrayContext(image, portArg, quality, interval));
+        Application.Run(new TrayContext(image, portArg, quality, interval, screens));
         return 0;
     }
 
-    private static void LoadRenderSettings()
+    private static ScreenRotation.Screen[] LoadRenderSettings()
     {
         Alignment = LoadPanelAlignment();
         VisiblePanels = LoadVisiblePanels();
@@ -704,6 +704,14 @@ internal static class Program
         GameLayout = LoadGameLayout();
         PerformanceMode = LoadPerformanceMode();
         Theme.Current = Theme.Find(LoadThemeName());
+        ScreenRotation.Screen[] screens = LoadScreens(DesktopLayout);
+        PanelLayout first = screens[0].Layout;
+        PublishLayout(first.Order, first.Visible, first.AutoHeight, first.CpuCoresColumns, first.Alignment, () =>
+        {
+            PanelWidthPercent = first.WidthPercent;
+            PanelTransparency = first.Transparency;
+        });
+        return screens;
     }
 
     internal static Icon LoadIcon(string resourceName)
@@ -931,7 +939,7 @@ internal static class Program
     // Dessine la trame complète dans un Graphics existant (réutilisé par le moteur de rendu).
     internal static void DrawFrame(Graphics g, Bitmap baseFrame, int driveCount,
         TrafficSampler? traffic, SystemSampler? system, CpuCoreSampler? cores, SleepStatus sleep,
-        PanelLayout? layout = null)
+        PanelLayout? layout = null, long? dailyTrafficBytes = null)
     {
         lock (LayoutGate)
         {
@@ -939,7 +947,7 @@ internal static class Program
             _renderLayout = layout ?? previous ?? ResolveLayout(PerformanceLayout);
             try
             {
-                DrawFrameCore(g, baseFrame, driveCount, traffic, system, cores, sleep);
+                DrawFrameCore(g, baseFrame, driveCount, traffic, system, cores, sleep, dailyTrafficBytes);
             }
             finally
             {
@@ -949,7 +957,8 @@ internal static class Program
     }
 
     private static void DrawFrameCore(Graphics g, Bitmap baseFrame, int driveCount,
-        TrafficSampler? traffic, SystemSampler? system, CpuCoreSampler? cores, SleepStatus sleep)
+        TrafficSampler? traffic, SystemSampler? system, CpuCoreSampler? cores, SleepStatus sleep,
+        long? dailyTrafficBytes)
     {
         try
         {
@@ -995,6 +1004,8 @@ internal static class Program
                     DrawMemoryPanel(g, PanelTopOf(g, driveCount, PanelKind.Memory));
                 if (IsVisible(PanelKind.NetworkAdvanced))
                     DrawNetworkAdvancedPanel(g, PanelTopOf(g, driveCount, PanelKind.NetworkAdvanced));
+                if (IsVisible(PanelKind.DailyTraffic))
+                    DrawDailyTrafficPanel(g, dailyTrafficBytes, PanelTopOf(g, driveCount, PanelKind.DailyTraffic));
                 if (IsVisible(PanelKind.Audio))
                     DrawAudioPanel(g, PanelTopOf(g, driveCount, PanelKind.Audio));
             }
@@ -1147,6 +1158,7 @@ internal static class Program
     private const float StoragePanelHeight = 100f;
     private const float MemoryPanelHeight = 96f;
     private const float NetworkAdvancedPanelHeight = 96f;
+    private const float DailyTrafficPanelHeight = 60f;
     private const float AudioPanelHeight = 78f;
     internal const float DiskPadTop = 10f;
     internal const float DiskHeaderHeight = 20f;
@@ -1181,8 +1193,9 @@ internal static class Program
         Memory = 32768,
         NetworkAdvanced = 65536,
         Audio = 131072,
+        DailyTraffic = 262144,
         All = Clock | Disks | Network | System | Temperature | Sleep | Hardware | Fps | Processes
-            | Fans | Power | GpuAdvanced | Storage | Memory | NetworkAdvanced | Audio,
+            | Fans | Power | GpuAdvanced | Storage | Memory | NetworkAdvanced | Audio | DailyTraffic,
     }
 
     [Flags]
@@ -1212,7 +1225,7 @@ internal static class Program
         PanelKind.Fps, PanelKind.System, PanelKind.Processes, PanelKind.Temperature,
         PanelKind.Sleep, PanelKind.Hardware, PanelKind.Fans, PanelKind.Power,
         PanelKind.GpuAdvanced, PanelKind.Storage, PanelKind.Memory, PanelKind.NetworkAdvanced,
-        PanelKind.Audio, PanelKind.CpuCores,
+        PanelKind.Audio, PanelKind.DailyTraffic, PanelKind.CpuCores,
     };
 
     private static PanelKind[] _panelOrder = DefaultPanelOrder;
@@ -1251,10 +1264,10 @@ internal static class Program
     internal const PanelKind DefaultGamePanels =
         PanelKind.Performance | PanelKind.Fps | PanelKind.System | PanelKind.Temperature;
 
-    internal static PanelLayout ResolveLayout(bool playing)
+    internal static PanelLayout ResolveLayout(bool playing, PanelLayout? desktopScreen = null)
     {
         if (!playing)
-            return DesktopLayout;
+            return desktopScreen ?? DesktopLayout;
         return _gameLayout ?? DesktopLayout with { Visible = LegacyGamePanels };
     }
 
@@ -1303,7 +1316,7 @@ internal static class Program
 
     // Largeur horizontale des tableaux et de leur contenu, centrée sur l'écran.
     // 100 % conserve la disposition d'origine, sans toucher à l'image de fond.
-    internal const int MinPanelWidthPercent = 50;
+    internal const int MinPanelWidthPercent = 70;
     internal const int MaxPanelWidthPercent = 100;
     private static int _panelWidthPercent = MaxPanelWidthPercent;
 
@@ -1314,9 +1327,9 @@ internal static class Program
     }
 
     // Transparence appliquée aux seuls fonds des tableaux. 0 % conserve l'alpha
-    // du thème ; 100 % les rend totalement transparents, sans toucher à l'image.
+    // du thème ; 50 % les rend totalement transparents, sans toucher à l'image.
     internal const int MinPanelTransparency = 0;
-    internal const int MaxPanelTransparency = 100;
+    internal const int MaxPanelTransparency = 50;
     private static int _panelTransparency;
 
     internal static int PanelTransparency
@@ -1526,6 +1539,7 @@ internal static class Program
         PanelKind.Storage => StoragePanelHeight,
         PanelKind.Memory => MemoryPanelHeight,
         PanelKind.NetworkAdvanced => NetworkAdvancedPanelHeight,
+        PanelKind.DailyTraffic => DailyTrafficPanelHeight,
         PanelKind.Audio => AudioPanelHeight,
         PanelKind.CpuCores => StackAvailableHeight,
         _ => 0f,
@@ -2725,6 +2739,16 @@ internal static class Program
             new RectangleF(20, top + (compact ? 71 : 66), 320, 16), near);
     }
 
+    private static void DrawDailyTrafficPanel(Graphics g, long? bytes, float top)
+    {
+        DrawPanelBackground(g, new RectangleF(PanelLeft, top, PanelWidthPx, DailyTrafficPanelHeight));
+        using var format = new StringFormat { LineAlignment = StringAlignment.Center };
+        DrawPanelText(g, "Trafic du jour", Ui.Regular, Ui.Header,
+            new RectangleF(20, top + 6, 320, 18), format);
+        DrawPanelText(g, TaskbarMonitorForm.FormatDailyBytes(bytes), Ui.Value15, Ui.Value,
+            new RectangleF(20, top + 24, 320, 27), format);
+    }
+
     // Panneau « Audio » : périphérique de sortie par défaut, volume et sourdine.
     private static void DrawAudioPanel(Graphics g, float top)
     {
@@ -3763,7 +3787,7 @@ internal static class Program
         try
         {
             PanelLayout? layout = JsonSerializer.Deserialize<PanelLayout>(stored);
-            return layout?.Order is { Length: > 0 } ? NormalizeGameLayout(layout) : null;
+            return layout?.Order is { Length: > 0 } ? NormalizePanelLayout(layout, gaming: true) : null;
         }
         catch (JsonException)
         {
@@ -3773,21 +3797,86 @@ internal static class Program
 
     internal static PanelLayout SaveGameLayout(PanelLayout layout, string? root = null)
     {
-        PanelLayout normalized = NormalizeGameLayout(layout);
+        PanelLayout normalized = NormalizePanelLayout(layout, gaming: true);
         using RegistryKey key = Registry.CurrentUser.CreateSubKey(ResolveSettingsPath(root));
         key.SetValue("GameLayout", JsonSerializer.Serialize(normalized), RegistryValueKind.String);
         return normalized;
     }
 
-    private static PanelLayout NormalizeGameLayout(PanelLayout layout) => layout with
+    private static PanelLayout NormalizePanelLayout(PanelLayout layout, bool gaming) => layout with
     {
         Order = CompletePanelOrder(layout.Order),
-        Visible = NormalizeVisiblePanels(layout.Visible & (PanelKind.All | PanelKind.Performance | PanelKind.CpuCores)),
+        Visible = NormalizeVisiblePanels(layout.Visible & (gaming
+            ? PanelKind.All | PanelKind.Performance | PanelKind.CpuCores
+            : (PanelKind.All & ~PanelKind.Fps) | PanelKind.CpuCores)),
         AutoHeight = layout.AutoHeight & DefaultAutoHeightPanels,
         CpuCoresColumns = Math.Clamp(layout.CpuCoresColumns, MinCpuCoresColumns, MaxCpuCoresColumns),
         Alignment = layout.Alignment == PanelAlignment.Bottom ? PanelAlignment.Bottom : PanelAlignment.Top,
         WidthPercent = Math.Clamp(layout.WidthPercent, MinPanelWidthPercent, MaxPanelWidthPercent),
         Transparency = Math.Clamp(layout.Transparency, MinPanelTransparency, MaxPanelTransparency),
+    };
+
+    internal static ScreenRotation.Screen[] DefaultScreens(PanelLayout desktop,
+        bool rotate = false, int seconds = ScreenRotation.DefaultSeconds)
+    {
+        return
+        [
+            new(desktop, true, seconds),
+            new(WithPanels(desktop, PanelKind.Network, PanelKind.NetworkAdvanced, PanelKind.DailyTraffic),
+                rotate, seconds),
+            new(WithPanels(desktop, PanelKind.Temperature, PanelKind.Fans, PanelKind.Storage),
+                rotate, seconds),
+        ];
+
+        static PanelLayout WithPanels(PanelLayout layout, params PanelKind[] panels)
+        {
+            PanelKind visible = panels.Aggregate(PanelKind.None, (set, panel) => set | panel);
+            PanelKind[] order = panels.Concat(DefaultPanelOrder.Where(kind => !panels.Contains(kind))).ToArray();
+            return layout with { Order = order, Visible = visible, AutoHeight = layout.AutoHeight & visible };
+        }
+    }
+
+    internal static ScreenRotation.Screen[] LoadScreens(PanelLayout desktop, string? root = null)
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(ResolveSettingsPath(root));
+        if (key?.GetValue("LcdScreens") is string stored)
+        {
+            try
+            {
+                var screens = JsonSerializer.Deserialize<ScreenRotation.Screen[]>(stored);
+                if (screens is { Length: ScreenRotation.ScreenCount }
+                    && screens.All(screen => screen?.Layout?.Order is { Length: > 0 }))
+                    return screens.Select(NormalizeScreen).ToArray();
+            }
+            catch (JsonException)
+            {
+                // Une valeur illisible ne doit pas empêcher l'affichage du bureau.
+            }
+        }
+
+        bool legacyRotation = key?.GetValue("SceneRotationEnabled") is 1;
+        int seconds = key?.GetValue("SceneRotationSeconds") is int previous
+            ? previous : ScreenRotation.DefaultSeconds;
+        return DefaultScreens(desktop, legacyRotation, seconds).Select(NormalizeScreen).ToArray();
+    }
+
+    internal static ScreenRotation.Screen[] SaveScreens(ScreenRotation.Screen[] screens, string? root = null)
+    {
+        if (screens.Length != ScreenRotation.ScreenCount)
+            throw new ArgumentException("Il faut exactement trois écrans.", nameof(screens));
+
+        ScreenRotation.Screen[] normalized = screens.Select(NormalizeScreen).ToArray();
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(ResolveSettingsPath(root));
+        key.SetValue("LcdScreens", JsonSerializer.Serialize(normalized), RegistryValueKind.String);
+        key.DeleteValue("SceneRotationEnabled", throwOnMissingValue: false);
+        key.DeleteValue("SceneRotationSeconds", throwOnMissingValue: false);
+        return normalized;
+    }
+
+    private static ScreenRotation.Screen NormalizeScreen(ScreenRotation.Screen screen) => screen with
+    {
+        Layout = NormalizePanelLayout(screen.Layout, gaming: false),
+        Seconds = Math.Clamp(screen.Seconds, ScreenRotation.MinSeconds, ScreenRotation.MaxSeconds),
     };
 
     internal static void SavePanelOrder(IEnumerable<PanelKind> order)
@@ -8158,6 +8247,7 @@ internal sealed class Renderer : IDisposable
     private readonly CpuCoreSampler _cores = new();
     private readonly DailyTraffic _dailyTraffic = TaskbarMonitorSettings.LoadTraffic();
     private volatile TaskbarDisplaySettings? _taskbarDisplay;
+    internal volatile Program.PanelLayout? DesktopScreen;
     private TaskbarDisplaySettings? _sampledTaskbarDisplay;
     private TaskbarMetrics? _taskbarMetrics;
     private long _nextTaskbarTrafficSample;
@@ -8395,7 +8485,7 @@ internal sealed class Renderer : IDisposable
                         PixelFormat.Format24bppRgb);
                     using (Graphics graphics = Graphics.FromImage(_previewFrame))
                         Program.DrawFrame(graphics, baseFrame, drives.Length, _traffic, _system,
-                            _cores, _status(), layout);
+                            _cores, _status(), layout, _dailyTraffic.Bytes);
                     return new Bitmap(_previewFrame);
                 }
             }
@@ -8415,7 +8505,7 @@ internal sealed class Renderer : IDisposable
             _graphics ??= Graphics.FromImage(_frame);
             lock (Program.LayoutGate)
             {
-                Program.PanelLayout layout = Program.ResolveLayout(Program.PerformanceLayout);
+                Program.PanelLayout layout = Program.ResolveLayout(Program.PerformanceLayout, DesktopScreen);
                 if (_base is null || _rebuildBase || layout != _baseLayout)
                 {
                     _rebuildBase = false;
@@ -8425,7 +8515,7 @@ internal sealed class Renderer : IDisposable
                     _baseLayout = layout;
                 }
                 Program.DrawFrame(_graphics, _base, _drives.Length, _traffic, _system, _cores,
-                    _status(), layout);
+                    _status(), layout, _dailyTraffic.Bytes);
             }
             // L'encodage lit la trame : il doit rester dans la section verrouillée,
             // sinon l'aperçu en direct ne peut pas la cloner en même temps.
@@ -10490,6 +10580,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly ToolStripMenuItem _toggle;
     private readonly ToolStripMenuItem _startupItem;
     private readonly ToolStripMenuItem[] _profileSettingsItems;
+    private readonly ScreenRotation _screenRotation;
     private readonly LcdController _lcd;
     private string _imagePath;
     private readonly string? _portName;
@@ -10580,7 +10671,8 @@ internal sealed class TrayContext : ApplicationContext
         }
     }
 
-    public TrayContext(string imagePath, string? portName, int quality, double intervalSeconds)
+    public TrayContext(string imagePath, string? portName, int quality, double intervalSeconds,
+        ScreenRotation.Screen[] screens)
     {
         _imagePath = imagePath;
         _portName = portName;
@@ -10600,6 +10692,7 @@ internal sealed class TrayContext : ApplicationContext
         _slideshowSeconds = Program.LoadSlideshowSeconds();
         _slideshowEnabled = Program.LoadSlideshowEnabled();
         _slideshowIndex = Program.LoadSlideshowIndex();
+        _screenRotation = new ScreenRotation(screens);
         _captureHotkeyEnabled = Program.LoadCaptureHotkeyEnabled();
         bool startupEnabled = Program.IsStartupInstalled();
         try
@@ -10671,7 +10764,10 @@ internal sealed class TrayContext : ApplicationContext
 
         _lcd = new LcdController(portName, intervalSeconds, black, black, enabled);
         _lcd.Error += OnLcdError;
-        _renderer = new Renderer(source, quality, intervalSeconds, _lcd, CurrentSleepStatus);
+        _renderer = new Renderer(source, quality, intervalSeconds, _lcd, CurrentSleepStatus)
+        {
+            DesktopScreen = _screenRotation.Current,
+        };
         _lcd.SetImage(_renderer.RenderFirst());
 
         var menu = new ContextMenuStrip();
@@ -10793,7 +10889,7 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(wallpaperMenu);
 
         menu.Items.Add(new ToolStripMenuItem("Éclairage ARGB…", null, (_, _) => OpenArgbForm()));
-        menu.Items.Add(new ToolStripMenuItem("Disposition des tableaux…", null, (_, _) => EditLayout()));
+        menu.Items.Add(new ToolStripMenuItem("Disposition des écrans…", null, (_, _) => EditLayout()));
 
         _captureItem = new ToolStripMenuItem("Capture F7 (cadre 360 × 960)")
         {
@@ -11697,15 +11793,17 @@ internal sealed class TrayContext : ApplicationContext
     {
         if (FocusOpenDialog<LayoutForm>())
             return;
-        using var form = new LayoutForm(_renderer.PreviewLayout, _intervalSeconds);
+        using var form = new LayoutForm(_renderer.PreviewLayout, _intervalSeconds,
+            _screenRotation.Screens.ToArray());
         if (ShowDialogOnce(form) != DialogResult.OK)
             return;
 
-        Program.PanelLayout desktop = form.DesktopLayout;
+        ScreenRotation.Screen[] screens = Program.SaveScreens(form.Screens);
+        Program.PanelLayout desktop = screens[0].Layout;
         Program.PanelLayout? game = form.EditedGameLayout is { } edited
             ? Program.SaveGameLayout(edited) : Program.GameLayout;
 
-        // La normalisation et les écritures registre restent hors du verrou de rendu.
+        // L'écran 1 reste aussi lisible par les anciennes versions.
         Program.SavePanelOrder(desktop.Order);
         Program.PanelKind[] order = Program.LoadPanelOrder();
         Program.PublishLayout(order, desktop.Visible, desktop.AutoHeight, desktop.CpuCoresColumns, desktop.Alignment, () =>
@@ -11714,6 +11812,7 @@ internal sealed class TrayContext : ApplicationContext
             Program.PanelWidthPercent = desktop.WidthPercent;
             Program.PanelTransparency = desktop.Transparency;
             Program.GameLayout = game;
+            _screenRotation.SetScreens(screens);
             ApplyIntervals();
             _renderer.RemakeBase();
         });
@@ -11726,6 +11825,15 @@ internal sealed class TrayContext : ApplicationContext
         Program.SavePanelWidthPercent(Program.PanelWidthPercent);
         Program.SavePanelTransparency(Program.PanelTransparency);
         Program.SaveRefreshInterval(_intervalSeconds);
+        _renderer.DesktopScreen = _screenRotation.Current;
+    }
+
+    private bool ScreenRotationPaused => FpsSampler.GameActive || !_lcd.Enabled;
+
+    private void UpdateScreenRotation()
+    {
+        _screenRotation.Update(Environment.TickCount64, ScreenRotationPaused);
+        _renderer.DesktopScreen = _screenRotation.Current;
     }
 
     private static readonly string[] SleepLabels = { "Désactivée", "1 min", "10 min", "30 min", "1 h" };
@@ -12390,6 +12498,7 @@ internal sealed class TrayContext : ApplicationContext
 
         // FPS du jeu au premier plan (démarre la capture au premier jeu plein écran).
         FpsSampler.Sample();
+        UpdateScreenRotation();
         if (FpsSampler.ConsumeError() is string fpsError)
             ShowBalloon(fpsError, ToolTipIcon.Warning);
 
@@ -12821,13 +12930,14 @@ internal sealed class TrayContext : ApplicationContext
 // largeur et transparence réunis, avec refus des dispositions qui débordent.
 internal sealed class LayoutForm : Form
 {
-    private readonly LayoutPane _desktop;
+    private readonly LayoutPane[] _screens;
     private readonly LayoutPane _game;
     private readonly Program.PanelLayout _initialGame;
 
-    public LayoutForm(Func<Program.PanelLayout, Bitmap?> preview, double interval)
+    public LayoutForm(Func<Program.PanelLayout, Bitmap?> preview, double interval,
+        ScreenRotation.Screen[]? screens = null)
     {
-        Text = "Disposition des tableaux";
+        Text = "Disposition des écrans";
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -12835,34 +12945,58 @@ internal sealed class LayoutForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.FromArgb(24, 24, 28);
-        ClientSize = new Size(820, 780);
+        ClientSize = new Size(760, 800);
+
+        screens ??= Program.DefaultScreens(Program.DesktopLayout);
+        if (screens.Length != ScreenRotation.ScreenCount)
+            throw new ArgumentException("Il faut exactement trois écrans.", nameof(screens));
 
         var tabs = new TabControl { Dock = DockStyle.Fill };
-        var desktopTab = new TabPage("Bureau");
+        _screens = screens.Select(screen => new LayoutPane(screen.Layout, preview, interval,
+            gaming: false, screenOptions: true, screen.Enabled, screen.Seconds)
+        {
+            Dock = DockStyle.Fill,
+        }).ToArray();
+        for (int i = 0; i < _screens.Length; i++)
+        {
+            var tab = new TabPage($"Écran {i + 1}");
+            tab.Controls.Add(_screens[i]);
+            tabs.TabPages.Add(tab);
+        }
+
+        var screenMembership = new ScreenMembership();
+        screenMembership.Register(_screens.Select(pane => pane.Editor).ToArray());
+
         var gameTab = new TabPage("En jeu");
-        _desktop = new LayoutPane(Program.DesktopLayout, preview, interval, gaming: false) { Dock = DockStyle.Fill };
-        _game = new LayoutPane(Program.ResolveLayout(playing: true), preview, interval, gaming: true) { Dock = DockStyle.Fill };
+        _game = new LayoutPane(Program.ResolveLayout(playing: true), preview, interval, gaming: true)
+        {
+            Dock = DockStyle.Fill,
+        };
         _initialGame = _game.Draft;
-        desktopTab.Controls.Add(_desktop);
         gameTab.Controls.Add(_game);
-        tabs.TabPages.Add(desktopTab);
         tabs.TabPages.Add(gameTab);
 
         var validate = Ui.DialogButton("Valider", DialogResult.OK, new Size(90, 30));
         var cancel = Ui.DialogButton("Annuler", DialogResult.Cancel, new Size(90, 30));
         var reset = Ui.DialogButton("Réinitialiser", DialogResult.None, new Size(110, 30));
-        reset.Click += (_, _) => (tabs.SelectedTab == gameTab ? _game : _desktop).ResetTables();
+        reset.Click += (_, _) =>
+        {
+            LayoutPane current = tabs.SelectedIndex < _screens.Length
+                ? _screens[tabs.SelectedIndex] : _game;
+            current.ResetTables();
+        };
 
         void UpdateValidate()
         {
-            bool desktopFits = _desktop.Fits;
+            for (int i = 0; i < _screens.Length; i++)
+                tabs.TabPages[i].Text = $"Écran {i + 1}" + (_screens[i].Fits ? "" : " (déborde)");
             bool gameFits = _game.Fits;
-            desktopTab.Text = desktopFits ? "Bureau" : "Bureau (déborde)";
             gameTab.Text = gameFits ? "En jeu" : "En jeu (déborde)";
-            validate.Enabled = desktopFits && gameFits;
+            validate.Enabled = _screens.All(pane => pane.Fits) && gameFits;
         }
 
-        _desktop.Changed += (_, _) => UpdateValidate();
+        foreach (LayoutPane pane in _screens)
+            pane.Changed += (_, _) => UpdateValidate();
         _game.Changed += (_, _) => UpdateValidate();
         var buttons = new FlowLayoutPanel
         {
@@ -12877,12 +13011,41 @@ internal sealed class LayoutForm : Form
         buttons.Controls.Add(reset);
         AcceptButton = validate;
         CancelButton = cancel;
+        var tabSpacing = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 10,
+            BackColor = Color.FromArgb(24, 24, 28),
+        };
+        var leftSpacing = new Panel
+        {
+            Dock = DockStyle.Left,
+            Width = 10,
+            BackColor = Color.FromArgb(24, 24, 28),
+        };
+        var rightSpacing = new Panel
+        {
+            Dock = DockStyle.Right,
+            Width = 10,
+            BackColor = Color.FromArgb(24, 24, 28),
+        };
         Controls.Add(tabs);
+        Controls.Add(tabSpacing);
+        Controls.Add(leftSpacing);
+        Controls.Add(rightSpacing);
         Controls.Add(buttons);
         UpdateValidate();
+        tabs.SelectedIndexChanged += (_, _) =>
+        {
+            UpdateValidate();
+            PerformLayout();
+            LayoutPane selected = tabs.SelectedIndex < _screens.Length
+                ? _screens[tabs.SelectedIndex] : _game;
+            selected.MatchPreviewSizes();
+        };
     }
 
-    internal Program.PanelLayout DesktopLayout => _desktop.Draft;
+    internal ScreenRotation.Screen[] Screens => _screens.Select(pane => pane.Screen).ToArray();
 
     internal Program.PanelLayout? EditedGameLayout
     {
@@ -12895,21 +13058,42 @@ internal sealed class LayoutForm : Form
         }
     }
 
-    internal double Interval => _desktop.Interval;
+    internal double Interval => _screens[0].Interval;
 
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        MatchPreviewSizes();
         Activate();
     }
+
+    private void MatchPreviewSizes()
+    {
+        foreach (LayoutPane pane in _screens)
+            pane.MatchPreviewSizes();
+        _game.MatchPreviewSizes();
+    }
+
 }
 
 internal sealed class LayoutPane : Panel
 {
     private static readonly double[] IntervalValues = { 0.25, 0.5, 1.0 };
     private static readonly string[] IntervalLabels = { "0,25 s", "0,5 s", "1 s" };
+    private const int PreviewMargin = 10;
+    private const int SliderStep = 10;
 
     private readonly LayoutEditor _editor;
+    private readonly Panel _previewArea;
+    private readonly Panel _previewHost;
+    private readonly Label _previewTitle;
+    private readonly LivePreview _livePreview;
+    private Size? _matchedPreviewSize;
+    private readonly FlowLayoutPanel _settings;
+    private readonly FlowLayoutPanel _widthSettings;
+    private readonly Label _cpuCoresLabel;
+    private readonly ComboBox _cpuCoresCombo;
+    private readonly bool _gaming;
     private readonly Button _alignmentButton;
     private readonly Button _intervalButton;
     private Program.PanelAlignment _alignment;
@@ -12917,13 +13101,17 @@ internal sealed class LayoutPane : Panel
     private int _cpuCoresColumns;
     private int _panelWidthPercent;
     private int _panelTransparency;
+    private readonly CheckBox? _screenEnabled;
+    private readonly NumericUpDown? _screenSeconds;
 
     internal event EventHandler? Changed;
 
     internal LayoutPane(Program.PanelLayout layout, Func<Program.PanelLayout, Bitmap?> preview,
-        double interval, bool gaming)
+        double interval, bool gaming, bool screenOptions = false, bool enabled = true,
+        int seconds = ScreenRotation.DefaultSeconds)
     {
         BackColor = Color.FromArgb(24, 24, 28);
+        _gaming = gaming;
         _alignment = layout.Alignment;
         _interval = interval;
         _cpuCoresColumns = layout.CpuCoresColumns;
@@ -12941,13 +13129,22 @@ internal sealed class LayoutPane : Panel
             ForeColor = Color.FromArgb(170, 170, 180),
             Font = new Font("Segoe UI", 8f),
         };
-        var previewHost = new Panel
+        var previewArea = new Panel
         {
             Dock = DockStyle.Right,
             Width = 300,
-            Padding = new Padding(6),
             BackColor = Color.FromArgb(14, 14, 18),
         };
+        var previewHost = new Panel
+        {
+            Width = 300,
+            Padding = Padding.Empty,
+            BackColor = Color.FromArgb(14, 14, 18),
+        };
+        _previewArea = previewArea;
+        _previewHost = previewHost;
+        _previewArea.Resize += (_, _) => PositionPreview();
+        Controls.Add(_previewHost);
         var livePreview = new LivePreview(() => preview(Draft)) { Dock = DockStyle.Fill };
         livePreview.SetUpdateInterval(gaming ? 250 : (int)Math.Round(_interval * 1000));
         _editor.Changed += (_, _) =>
@@ -12978,16 +13175,17 @@ internal sealed class LayoutPane : Panel
             livePreview.SetUpdateInterval((int)Math.Round(_interval * 1000));
             UpdateSettingTexts();
         };
-        UpdateSettingTexts();
 
         var settings = new FlowLayoutPanel
         {
             Dock = DockStyle.Bottom,
-            Height = 38,
+            Height = 42,
             WrapContents = false,
-            Padding = new Padding(10, 4, 10, 4),
+            Padding = new Padding(0, 4, 0, 4),
             BackColor = Color.FromArgb(24, 24, 28),
         };
+        _settings = settings;
+        _settings.Resize += (_, _) => CenterSettings();
         settings.Controls.Add(_alignmentButton);
         _intervalButton.Visible = !gaming;
         settings.Controls.Add(_intervalButton);
@@ -13002,6 +13200,7 @@ internal sealed class LayoutPane : Panel
             Font = new Font("Segoe UI", 8.5f),
             Margin = new Padding(0, 8, 2, 0),
         };
+        _cpuCoresLabel = cpuCoresLabel;
         var cpuCoresCombo = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
@@ -13010,21 +13209,29 @@ internal sealed class LayoutPane : Panel
             ForeColor = Color.FromArgb(220, 220, 228),
             Font = new Font("Segoe UI", 8.5f),
             Width = 170,
+            Height = 21,
             Margin = new Padding(2, 4, 12, 3),
         };
+        _cpuCoresCombo = cpuCoresCombo;
         cpuCoresCombo.Items.Add("1 colonne × " + coreCount + " lignes");
         cpuCoresCombo.Items.Add("2 colonnes × " + ((coreCount + 1) / 2) + " lignes");
         cpuCoresCombo.SelectedIndex = _cpuCoresColumns == Program.MaxCpuCoresColumns ? 1 : 0;
+        // La hauteur WinForms de la liste inclut deux pixels de bordure.
+        _alignmentButton.Height = Math.Max(1, cpuCoresCombo.Height - 2);
+        _intervalButton.Height = Math.Max(1, cpuCoresCombo.Height - 2);
         cpuCoresCombo.SelectedIndexChanged += (_, _) =>
         {
             _cpuCoresColumns = cpuCoresCombo.SelectedIndex == 1
                 ? Program.MaxCpuCoresColumns
                 : Program.MinCpuCoresColumns;
+            FitComboWidth();
             Changed?.Invoke(this, EventArgs.Empty);
             livePreview.RefreshNow();
         };
         settings.Controls.Add(cpuCoresLabel);
         settings.Controls.Add(cpuCoresCombo);
+        UpdateSettingTexts();
+        FitComboWidth();
 
         var widthSettings = new FlowLayoutPanel
         {
@@ -13034,9 +13241,10 @@ internal sealed class LayoutPane : Panel
             Padding = new Padding(10, 2, 10, 2),
             BackColor = Color.FromArgb(24, 24, 28),
         };
+        _widthSettings = widthSettings;
         var widthLabel = new Label
         {
-            Text = "Largeur des tableaux :",
+            Text = "Largeur",
             AutoSize = true,
             ForeColor = Color.FromArgb(170, 170, 180),
             Font = new Font("Segoe UI", 8.5f),
@@ -13044,11 +13252,13 @@ internal sealed class LayoutPane : Panel
         };
         var widthSlider = new TrackBar
         {
-            Width = 220,
+            Width = 140,
             Minimum = Program.MinPanelWidthPercent,
             Maximum = Program.MaxPanelWidthPercent,
             Value = _panelWidthPercent,
-            TickFrequency = 10,
+            TickFrequency = SliderStep,
+            SmallChange = SliderStep,
+            LargeChange = SliderStep,
             Margin = new Padding(0, 0, 8, 0),
             AccessibleName = "Largeur des tableaux en pourcentage",
         };
@@ -13062,7 +13272,13 @@ internal sealed class LayoutPane : Panel
         };
         widthSlider.ValueChanged += (_, _) =>
         {
-            _panelWidthPercent = widthSlider.Value;
+            int steppedValue = SnapToStep(widthSlider);
+            if (widthSlider.Value != steppedValue)
+            {
+                widthSlider.Value = steppedValue;
+                return;
+            }
+            _panelWidthPercent = steppedValue;
             widthValue.Text = WidthLabel();
             Changed?.Invoke(this, EventArgs.Empty);
             livePreview.RefreshNow();
@@ -13071,14 +13287,6 @@ internal sealed class LayoutPane : Panel
         widthSettings.Controls.Add(widthSlider);
         widthSettings.Controls.Add(widthValue);
 
-        var transparencySettings = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Bottom,
-            Height = 50,
-            WrapContents = false,
-            Padding = new Padding(10, 2, 10, 2),
-            BackColor = Color.FromArgb(24, 24, 28),
-        };
         var transparencyLabel = new Label
         {
             Text = "Transparence des tableaux :",
@@ -13089,11 +13297,13 @@ internal sealed class LayoutPane : Panel
         };
         var transparencySlider = new TrackBar
         {
-            Width = 220,
+            Width = 140,
             Minimum = Program.MinPanelTransparency,
             Maximum = Program.MaxPanelTransparency,
             Value = _panelTransparency,
-            TickFrequency = 10,
+            TickFrequency = SliderStep,
+            SmallChange = SliderStep,
+            LargeChange = SliderStep,
             Margin = new Padding(0, 0, 8, 0),
             AccessibleName = "Transparence des tableaux en pourcentage",
         };
@@ -13107,50 +13317,258 @@ internal sealed class LayoutPane : Panel
         };
         transparencySlider.ValueChanged += (_, _) =>
         {
-            _panelTransparency = transparencySlider.Value;
+            int steppedValue = SnapToStep(transparencySlider);
+            if (transparencySlider.Value != steppedValue)
+            {
+                transparencySlider.Value = steppedValue;
+                return;
+            }
+            _panelTransparency = steppedValue;
             transparencyValue.Text = _panelTransparency + " %";
             Changed?.Invoke(this, EventArgs.Empty);
             livePreview.RefreshNow();
         };
-        transparencySettings.Controls.Add(transparencyLabel);
-        transparencySettings.Controls.Add(transparencySlider);
-        transparencySettings.Controls.Add(transparencyValue);
+        widthSettings.Controls.Add(transparencyLabel);
+        widthSettings.Controls.Add(transparencySlider);
+        widthSettings.Controls.Add(transparencyValue);
 
+        FlowLayoutPanel? options = null;
+        if (screenOptions)
+        {
+            options = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                Height = 38,
+                WrapContents = false,
+                Padding = new Padding(10, 5, 10, 2),
+                BackColor = Color.FromArgb(32, 32, 38),
+            };
+            _screenEnabled = new CheckBox
+            {
+                Text = "Activer cet écran",
+                Checked = enabled,
+                AutoSize = true,
+                ForeColor = Color.FromArgb(220, 220, 228),
+                Font = new Font("Segoe UI", 8.5f),
+                Margin = new Padding(0, 3, 24, 0),
+                AccessibleName = "Activer cet écran",
+            };
+            var durationLabel = new Label
+            {
+                Text = "Durée :",
+                AutoSize = true,
+                ForeColor = Color.FromArgb(170, 170, 180),
+                Font = new Font("Segoe UI", 8.5f),
+                Margin = new Padding(0, 5, 4, 0),
+            };
+            _screenSeconds = new NumericUpDown
+            {
+                Minimum = ScreenRotation.MinSeconds,
+                Maximum = ScreenRotation.MaxSeconds,
+                Value = Math.Clamp(seconds, ScreenRotation.MinSeconds, ScreenRotation.MaxSeconds),
+                Width = 65,
+                Enabled = enabled,
+                AccessibleName = "Durée de l’écran en secondes",
+            };
+            var secondsLabel = new Label
+            {
+                Text = "s",
+                AutoSize = true,
+                ForeColor = Color.FromArgb(170, 170, 180),
+                Font = new Font("Segoe UI", 8.5f),
+                Margin = new Padding(4, 5, 0, 0),
+            };
+            _screenEnabled.CheckedChanged += (_, _) =>
+            {
+                _screenSeconds.Enabled = _screenEnabled.Checked;
+                Changed?.Invoke(this, EventArgs.Empty);
+            };
+            _screenSeconds.ValueChanged += (_, _) => Changed?.Invoke(this, EventArgs.Empty);
+            options.Controls.Add(_screenEnabled);
+            options.Controls.Add(durationLabel);
+            options.Controls.Add(_screenSeconds);
+            options.Controls.Add(secondsLabel);
+        }
+
+        _previewTitle = previewTitle;
+        _livePreview = livePreview;
+
+        var settingsSpacing = new Panel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 10,
+            BackColor = Color.FromArgb(24, 24, 28),
+        };
         Controls.Add(_editor);
-        Controls.Add(previewHost);
+        Controls.Add(previewArea);
         Controls.Add(widthSettings);
-        Controls.Add(transparencySettings);
         Controls.Add(settings);
+        if (options is not null)
+            Controls.Add(options);
+        Controls.Add(settingsSpacing);
     }
+
+    internal LayoutEditor Editor => _editor;
 
     internal Program.PanelLayout Draft => new(_editor.Order, _editor.VisiblePanels, _editor.AutoHeightPanels,
         _cpuCoresColumns, _alignment, _panelWidthPercent, _panelTransparency);
+
+    internal int PreviewWidth => _previewArea.Width;
+
+    internal int PreferredPreviewWidth
+    {
+        get
+        {
+            if (_livePreview.Height <= 0)
+                return _previewArea.Width;
+            int imageWidth = (int)Math.Ceiling(_livePreview.Height * Program.PanelWidth / (double)Program.PanelHeight);
+            return imageWidth + 2 * PreviewMargin;
+        }
+    }
+
+    internal void SetPreviewWidth(int width)
+    {
+        _previewArea.Width = width;
+        _previewHost.Width = Math.Max(1, width - 2 * PreviewMargin);
+        PositionPreview();
+    }
+
+    private void PositionPreview()
+    {
+        if (_previewArea is null || _previewHost is null || _widthSettings is null
+            || _editor.Width <= 0 || ClientSize.Width <= 0)
+            return;
+
+        int leftBoundary = _editor.Left + (int)Math.Round(_editor.ScreenRight);
+        int centerX = (leftBoundary + ClientSize.Width) / 2;
+        if (_matchedPreviewSize is Size matchedSize && _previewTitle is not null && _editor.Height > 0)
+        {
+            int contentHeight = matchedSize.Height + _previewTitle.Height + 2 * PreviewMargin;
+            int areaHeight = Math.Min(_editor.Height, contentHeight);
+            int top = _editor.Top + (int)Math.Round(_editor.ScreenTop) - PreviewMargin;
+            _previewArea.Dock = DockStyle.None;
+            _previewArea.SetBounds(centerX - _previewArea.Width / 2, top, _previewArea.Width, areaHeight);
+            _previewHost.SetBounds(centerX - _previewHost.Width / 2, top, _previewHost.Width, areaHeight);
+        }
+        else
+        {
+            _previewHost.Height = _previewArea.Height;
+            _previewHost.Location = new Point(centerX - _previewHost.Width / 2, _previewArea.Top);
+        }
+        if (_editor.Height > 0)
+            _editor.SetNoteTopBetween(_previewHost.Bottom, _widthSettings.Top);
+        _previewArea.BringToFront();
+        _previewHost.BringToFront();
+    }
+
+    internal void MatchPreviewSizes()
+    {
+        if (_editor.Width <= 0 || _livePreview.Width <= 0 || _livePreview.Height <= 0)
+            return;
+        if (_matchedPreviewSize is Size matchedSize)
+        {
+            _livePreview.SetImageSize(matchedSize);
+            _editor.FreezeScreenBounds();
+            _editor.AlignScreenWithFirstRow();
+            CenterLivePreviewBetweenFrames();
+            CenterSettings();
+            return;
+        }
+
+        var size = new Size(178, 474);
+        _matchedPreviewSize = size;
+        _editor.SetFixedScreenSize(size);
+        _livePreview.SetImageSize(size);
+
+        int areaWidth = size.Width + 2 * PreviewMargin;
+        SetPreviewWidth(areaWidth);
+        _editor.FreezeScreenBounds();
+        _editor.AlignScreenWithFirstRow();
+        CenterLivePreviewBetweenFrames();
+        CenterSettings();
+    }
+
+    private void CenterLivePreviewBetweenFrames()
+    {
+        if (ClientSize.Width <= 0 || _editor.Width <= 0)
+            return;
+
+        _previewArea.Width = _previewHost.Width + 2 * PreviewMargin;
+        PerformLayout();
+        PositionPreview();
+    }
+
+    internal ScreenRotation.Screen Screen => new(Draft, _screenEnabled?.Checked ?? true,
+        (int)(_screenSeconds?.Value ?? ScreenRotation.DefaultSeconds));
 
     internal double Interval => _interval;
     internal bool Fits => _editor.Fits;
     internal void ResetTables() => _editor.Reset();
 
-    private string WidthLabel() => _panelWidthPercent + " %"
-        + (_panelWidthPercent <= Program.CompactPanelWidthPercent ? " · Mode compact" : "");
+    private static int SnapToStep(TrackBar slider)
+    {
+        int minimum = slider.Minimum;
+        int stepped = minimum + ((slider.Value - minimum + SliderStep / 2) / SliderStep) * SliderStep;
+        return Math.Clamp(stepped, minimum, slider.Maximum);
+    }
+
+    private string WidthLabel() => _panelWidthPercent + " %";
 
     private static Button SettingButton() => new()
     {
-        AutoSize = true,
+        AutoSize = false,
+        Size = new Size(180, 21),
         FlatStyle = FlatStyle.Flat,
         UseVisualStyleBackColor = false,
         ForeColor = Color.FromArgb(220, 220, 228),
         BackColor = Color.FromArgb(32, 32, 38),
+        Font = new Font("Segoe UI", 8f),
         Margin = new Padding(0, 3, 12, 3),
-        Padding = new Padding(8, 2, 8, 2),
+        Padding = new Padding(8, 0, 8, 0),
+        TextAlign = ContentAlignment.MiddleCenter,
     };
 
     private void UpdateSettingTexts()
     {
         _alignmentButton.Text = "Alignement : "
             + (_alignment == Program.PanelAlignment.Bottom ? "en bas" : "en haut");
+        FitButtonWidth(_alignmentButton);
         int index = Math.Max(0, Array.IndexOf(IntervalValues, _interval));
         _intervalButton.Text = "Fréquence de rafraîchissement : " + IntervalLabels[index];
+        FitButtonWidth(_intervalButton);
+        CenterSettings();
     }
+
+    private static void FitButtonWidth(Button button)
+    {
+        int textWidth = TextRenderer.MeasureText(button.Text, button.Font).Width;
+        button.Width = textWidth + button.Padding.Horizontal + 12;
+    }
+
+    private void FitComboWidth()
+    {
+        string text = _cpuCoresCombo.SelectedItem?.ToString() ?? string.Empty;
+        int textWidth = TextRenderer.MeasureText(text, _cpuCoresCombo.Font).Width;
+        _cpuCoresCombo.Width = textWidth + 40;
+        CenterSettings();
+    }
+
+    internal void CenterSettings()
+    {
+        if (_settings is null || _cpuCoresLabel is null || _cpuCoresCombo is null)
+            return;
+
+        int contentWidth = OuterWidth(_alignmentButton)
+            + (_gaming ? 0 : OuterWidth(_intervalButton))
+            + OuterWidth(_cpuCoresLabel) + OuterWidth(_cpuCoresCombo);
+        int spacing = Math.Max(0, (_settings.ClientSize.Width - contentWidth) / 2);
+        int marginBias = (_cpuCoresCombo.Margin.Right - _alignmentButton.Margin.Left) / 2;
+        int leftSpacing = Math.Max(0, spacing + marginBias);
+        int rightSpacing = Math.Max(0, spacing - marginBias);
+        _settings.Padding = new Padding(leftSpacing, 4, rightSpacing, 4);
+    }
+
+    private static int OuterWidth(Control control) => control.Width + control.Margin.Horizontal;
 }
 
 // Éditeur de disposition : liste à cocher de tous les tableaux à gauche, aperçu à
@@ -13166,10 +13584,17 @@ internal sealed class LayoutEditor : Control
     private readonly HashSet<Program.PanelKind> _enabled = new();
     private readonly HashSet<Program.PanelKind> _autoHeight = new();
     private readonly bool _gaming;
+    private ScreenMembership? _membership;
     private int _dragIndex = -1;
     private int _driveCount = -1;
     private float _scale = 1f;
     private RectangleF _screen;
+    private Size? _fixedScreenSize;
+    private RectangleF? _fixedScreenBounds;
+    private int? _noteTop;
+
+    internal float ScreenRight => _screen.Right;
+    internal float ScreenTop => _screen.Top;
 
     public event EventHandler? Changed;
 
@@ -13233,6 +13658,7 @@ internal sealed class LayoutEditor : Control
         SetTables(_gaming ? Program.DefaultGamePanelOrder : Program.EditablePanelOrder,
             _gaming ? Program.DefaultGamePanels : Program.DefaultVisiblePanels, Program.DefaultAutoHeightPanels);
         _dragIndex = -1;
+        _membership?.Refresh();
         Changed?.Invoke(this, EventArgs.Empty);
         Invalidate();
     }
@@ -13271,13 +13697,70 @@ internal sealed class LayoutEditor : Control
         return total <= Program.StackAvailableHeight + 0.5f;
     }
 
+    internal float MaximumPreviewScale
+    {
+        get
+        {
+            float areaLeft = ListWidth + MarginPx;
+            float areaWidth = Math.Max(40, Width - areaLeft - MarginPx);
+            float areaHeight = Math.Max(40, Height - 2 * MarginPx - 18);
+            return Math.Max(0.05f, Math.Min(areaWidth / Program.PanelWidth,
+                areaHeight / Program.PanelHeight));
+        }
+    }
+
+    internal void SetFixedScreenSize(Size size)
+    {
+        _fixedScreenBounds = null;
+        _fixedScreenSize = size;
+        UpdateMetrics();
+        Invalidate();
+    }
+
+    internal void FreezeScreenBounds()
+    {
+        _fixedScreenBounds = _screen;
+        UpdateMetrics();
+        Invalidate();
+    }
+
+    internal void AlignScreenWithFirstRow()
+    {
+        Size size = _fixedScreenSize ?? new Size((int)_screen.Width, (int)_screen.Height);
+        _fixedScreenBounds = new RectangleF(ListWidth + MarginPx + 30, MarginPx, size.Width, size.Height);
+        _screen = _fixedScreenBounds.Value;
+        Invalidate();
+    }
+
+    internal void SetNoteTopBetween(int liveBottom, int nextTop)
+    {
+        if (Height <= 0)
+            return;
+        int centeredTop = liveBottom + (nextTop - liveBottom - 14) / 2;
+        _noteTop = Math.Clamp(centeredTop - Top, MarginPx, Height - MarginPx - 14);
+        Invalidate();
+    }
+
     private void UpdateMetrics()
     {
         float areaLeft = ListWidth + MarginPx;
         float areaWidth = Math.Max(40, Width - areaLeft - MarginPx);
         float areaHeight = Math.Max(40, Height - 2 * MarginPx - 18);
-        _scale = Math.Max(0.05f, Math.Min(areaWidth / Program.PanelWidth,
-            areaHeight / Program.PanelHeight));
+        if (_fixedScreenBounds is RectangleF fixedBounds)
+        {
+            _scale = fixedBounds.Width / Program.PanelWidth;
+            _screen = fixedBounds;
+            return;
+        }
+        if (_fixedScreenSize is Size fixedSize)
+        {
+            _scale = fixedSize.Width / (float)Program.PanelWidth;
+            _screen = new RectangleF(areaLeft + (areaWidth - fixedSize.Width) / 2f,
+                MarginPx + (areaHeight - fixedSize.Height) / 2f, fixedSize.Width, fixedSize.Height);
+            return;
+        }
+
+        _scale = MaximumPreviewScale;
         float w = Program.PanelWidth * _scale;
         float h = Program.PanelHeight * _scale;
         _screen = new RectangleF(areaLeft + (areaWidth - w) / 2f,
@@ -13341,7 +13824,7 @@ internal sealed class LayoutEditor : Control
         g.DrawString(fits
                 ? "Cochez dans la liste · glissez dans l'aperçu pour réordonner"
                 : "Dépassement de l'écran : décochez un tableau pour valider",
-            Ui.Small, note, new RectangleF(MarginPx, Height - MarginPx - 12, Width - 2 * MarginPx, 14));
+            Ui.Small, note, new RectangleF(MarginPx, _noteTop ?? Height - MarginPx - 12, Width - 2 * MarginPx, 14));
     }
 
     // Liste de tous les tableaux avec leur case à cocher.
@@ -13363,7 +13846,7 @@ internal sealed class LayoutEditor : Control
             using var text = new SolidBrush(enabled
                 ? Color.FromArgb(236, 236, 242)
                 : Color.FromArgb(110, 110, 120));
-            g.DrawString(Label(_order[i]), Ui.Small, text, 26, y + 1);
+            g.DrawString(LabelWithScreens(_order[i]), Ui.Small, text, 26, y + 1);
 
             // Case « Auto » : active ou non l'étirement du tableau pour occuper l'écran.
             Program.PanelKind kind = _order[i];
@@ -13430,9 +13913,15 @@ internal sealed class LayoutEditor : Control
         Program.PanelKind.Memory => "Mémoire",
         Program.PanelKind.NetworkAdvanced => "Réseau avancé",
         Program.PanelKind.Audio => "Audio",
+        Program.PanelKind.DailyTraffic => "Trafic du jour",
         Program.PanelKind.CpuCores => "Processeurs logiques",
         _ => kind.ToString(),
     };
+
+    internal void SetMembership(ScreenMembership membership) => _membership = membership;
+
+    private string LabelWithScreens(Program.PanelKind kind) =>
+        Label(kind) + (_membership?.GetSuffix(kind) ?? string.Empty);
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
@@ -13490,6 +13979,7 @@ internal sealed class LayoutEditor : Control
         _order.Clear();
         _order.AddRange(sorted);
         _dragIndex = -1;
+        _membership?.Refresh();
         Changed?.Invoke(this, EventArgs.Empty);
         Invalidate();
     }
@@ -13547,6 +14037,7 @@ internal sealed class LivePreview : Control
     private readonly Func<Bitmap?> _snapshot;
     private readonly System.Windows.Forms.Timer _timer;
     private Bitmap? _frame;
+    private Size? _fixedImageSize;
 
     public LivePreview(Func<Bitmap?> snapshot)
     {
@@ -13586,17 +14077,32 @@ internal sealed class LivePreview : Control
     // Cadence de rafraîchissement de l'aperçu (suit la fréquence choisie).
     public void SetUpdateInterval(int milliseconds) => _timer.Interval = Math.Max(100, milliseconds);
 
+    internal void SetImageSize(Size size)
+    {
+        _fixedImageSize = size;
+        Invalidate();
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.Clear(Color.Black);
         if (_frame is null)
             return;
 
-        float scale = Math.Min(Width / (float)Program.PanelWidth, Height / (float)Program.PanelHeight);
-        float width = Program.PanelWidth * scale;
-        float height = Program.PanelHeight * scale;
+        Size imageSize;
+        if (_fixedImageSize is Size fixedSize)
+        {
+            imageSize = fixedSize;
+        }
+        else
+        {
+            float scale = Math.Min(Width / (float)Program.PanelWidth, Height / (float)Program.PanelHeight);
+            imageSize = new Size((int)Math.Round(Program.PanelWidth * scale),
+                (int)Math.Round(Program.PanelHeight * scale));
+        }
         e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        e.Graphics.DrawImage(_frame, (Width - width) / 2f, (Height - height) / 2f, width, height);
+        e.Graphics.DrawImage(_frame, (Width - imageSize.Width) / 2f, (Height - imageSize.Height) / 2f,
+            imageSize.Width, imageSize.Height);
     }
 
     protected override void Dispose(bool disposing)

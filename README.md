@@ -11,7 +11,7 @@
 
 ---
 
-| Tableau de bord LCD | FPS en jeu | Disposition des tableaux | Menu de notification |
+| Tableau de bord LCD | FPS en jeu | Disposition des écrans | Menu de notification |
 |:---:|:---:|:---:|:---:|
 | <img src="docs/apercu.png" width="160" alt="Aperçu du tableau de bord sur le LCD"> | <img src="docs/performance.png" width="160" alt="Graphique des FPS et mode performance"> | <img src="docs/disposition.png" width="355" alt="Éditeur des tableaux avec aperçu en direct"> | <img src="docs/menu-notification.png" width="180" alt="Menu trié : sous-menus, commandes directes, puis Quitter"> |
 
@@ -91,7 +91,7 @@ Le bandeau transparent reste sur la **barre des tâches de l’écran principal 
 
 ### 🎮 FPS du jeu
 
-- **Mode performance en jeu** : le LCD bascule sur l'onglet **En jeu** lorsqu'un jeu plein écran passe au premier plan. La disposition **Bureau** revient à la fermeture du jeu ou quand il quitte le premier plan. Sans personnalisation, EcranLCD garde l'affichage historique : bandeau performance, FPS, système et températures, ou **Processeurs logiques** si ce tableau est seul affiché au bureau. La cadence accélérée en jeu reste active.
+- **Mode performance en jeu** : le LCD bascule sur l'onglet **En jeu** lorsqu'un jeu plein écran passe au premier plan. La rotation des écrans reprend à la fermeture du jeu ou quand il quitte le premier plan. Sans personnalisation, EcranLCD garde l'affichage historique : bandeau performance, FPS, système et températures, ou **Processeurs logiques** si ce tableau est seul affiché au bureau. La cadence accélérée en jeu reste active.
 
 - **Mesure automatique** des images par seconde du jeu au premier plan (fenêtre plein écran) : FPS glissant sur la dernière seconde, rafraîchi à la cadence de l'écran, avec un graphique sur 60 secondes dont l'échelle part de 0-200 FPS et s'agrandit automatiquement par pas de 50 FPS si le jeu dépasse (la courbe reste bornée au panneau).
 - **Affichage lié à la partie** : le tableau apparaît quand un jeu plein écran est lancé et disparaît quand il est fermé ou passe au second plan - le graphique repart de zéro à chaque nouveau jeu.
@@ -115,13 +115,14 @@ Le bandeau transparent reste sur la **barre des tâches de l’écran principal 
 - Un profil reprend **tous** les réglages : image et cadrage, tableau, thème, ARGB, alarme, veille, diaporama, capture F7, TrafficMonitor, refroidissement et animation de démarrage. Le lancement avec Windows reste une option globale, indépendante des profils.
 - **Réinitialiser les paramètres par défaut…** active « Par défaut » et relance l'application. Les profils personnalisés sont conservés ; le trafic réseau du jour reste global.
 
-### Disposition des tableaux
+### Disposition des écrans
 
-- Les onglets **Bureau** et **En jeu** permettent de choisir séparément les tableaux, leur ordre, leur alignement, leur largeur et leur transparence. Chaque onglet offre un aperçu ; les réglages suivent le profil actif.
-- **Disposition des tableaux… → Largeur des tableaux** règle de 50 à 100 % la largeur des tableaux et de leur contenu, centrés horizontalement, avec aperçu en direct. La valeur 100 % conserve la disposition d'origine.
+- **Clic droit → Disposition des écrans…** ouvre les onglets **Écran 1**, **Écran 2**, **Écran 3** et **En jeu**. Chaque écran permet de choisir les tableaux, leur ordre, leur alignement, leur largeur et leur transparence, avec aperçu. L’écran 1 correspond au bureau habituel ; les deux autres proposent des dispositions Réseau et Températures modifiables.
+- **Activer cet écran** inclut l’écran dans la rotation. Deux écrans cochés ou plus alternent dans l’ordre des onglets ; un seul reste fixe. Si tous sont décochés, l’écran 1 reste affiché sans rotation.
+- **Durée** règle séparément chaque écran de 5 secondes à 2 minutes (15 secondes par défaut). La rotation conserve le fond et le diaporama.
+- Le décompte se met en pause pendant une partie ou quand le LCD est éteint. La disposition **En jeu** reste prioritaire si le mode performance est actif. Au retour, le décompte reprend sur le même écran avec son temps restant.
 - Le texte conserve ses proportions quand la largeur diminue. À **75 % ou moins**, le **mode compact** réorganise les informations : températures sur une ligne par capteur, débits réseau sous le titre, espace libre et capacité sur une ligne par disque. Les noms longs peuvent être abrégés.
-- **Disposition des tableaux… → Transparence des tableaux** règle de 0 à 100 % la transparence globale des fonds, avec aperçu en direct. La valeur 0 % conserve la transparence propre à chaque thème.
-- Ces réglages sont mémorisés dans le profil actif. Ils ne modifient ni l'image de fond, ni le diaporama. La transparence ne change ni les textes ni les bordures.
+- Tous ces réglages sont mémorisés dans le profil actif. Ils ne modifient ni l'image de fond, ni le diaporama. La transparence ne change ni les textes ni les bordures. Dans **Par défaut**, seul l’écran 1 est actif.
 
 ### 🌡 Alarme de surchauffe
 
@@ -211,9 +212,10 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | `CpuCoresColumns` | Disposition du tableau Processeurs logiques : 1 ou 2 colonnes |
 | `AutoHeightPanels` | Tableaux à hauteur automatique (Réseau, Système par défaut) |
 | `PanelOrder` | Ordre des tableaux |
-| `PanelWidthPercent` | Largeur des tableaux et de leur contenu, de 50 à 100 % (`100` par défaut) |
-| `PanelTransparency` | Transparence globale des fonds de tableaux, de 0 à 100 % (`0` par défaut) |
+| `PanelWidthPercent` | Largeur des tableaux et de leur contenu, de 70 à 100 % (`100` par défaut) |
+| `PanelTransparency` | Transparence globale des fonds de tableaux, de 0 à 50 % (`0` par défaut) |
 | `GameLayout` | Disposition personnalisée En jeu, enregistrée dans le profil actif |
+| `LcdScreens` | Disposition, activation et durée des trois écrans LCD, par profil |
 | `PerformanceMode` | Mode performance automatique pendant les parties |
 | `Theme` | Thème courant |
 | `ProfileName`, `Profiles\<nom>` | Profil actif et réglages enregistrés par profil |

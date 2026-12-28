@@ -20,7 +20,7 @@ public class LayoutPublicationTests
             {
                 Order = [Program.PanelKind.Fps, Program.PanelKind.Temperature],
                 Visible = Program.PanelKind.Fps | Program.PanelKind.Temperature,
-                WidthPercent = 65,
+                WidthPercent = 70,
             };
             Program.GameLayout = game;
             Assert.Same(game, Program.ResolveLayout(playing: true));

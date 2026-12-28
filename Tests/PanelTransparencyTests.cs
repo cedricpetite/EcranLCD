@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace EcranLCD.Tests;
 
 [Collection("Layout")]
@@ -7,9 +9,10 @@ public class PanelTransparencyTests
     [InlineData(null, 100)]
     [InlineData("", 100)]
     [InlineData("invalide", 100)]
-    [InlineData("0", 50)]
-    [InlineData("49", 50)]
-    [InlineData("50", 50)]
+    [InlineData("0", 70)]
+    [InlineData("49", 70)]
+    [InlineData("50", 70)]
+    [InlineData("70", 70)]
     [InlineData("75", 75)]
     [InlineData("100", 100)]
     [InlineData("150", 100)]
@@ -24,8 +27,10 @@ public class PanelTransparencyTests
     [InlineData("invalide", 0)]
     [InlineData("-10", 0)]
     [InlineData("35", 35)]
-    [InlineData("100", 100)]
-    [InlineData("150", 100)]
+    [InlineData("50", 50)]
+    [InlineData("60", 50)]
+    [InlineData("100", 50)]
+    [InlineData("150", 50)]
     public void ParsePanelTransparency_BorneLaValeur(string? value, int expected)
     {
         Assert.Equal(expected, Program.ParsePanelTransparency(value));
@@ -42,16 +47,18 @@ public class PanelTransparencyTests
             Program.PanelTransparency = 0;
             Assert.Equal(Theme.Classique.PanelAlpha, Ui.Panel.Color.A);
 
-            Program.PanelTransparency = 50;
+            Program.PanelTransparency = 25;
             int expected = (int)Math.Round(Theme.Classique.PanelAlpha * 0.5);
             Assert.Equal(expected, Ui.Panel.Color.A);
             Assert.Equal(Theme.Classique.PanelColor, Color.FromArgb(255, Ui.Panel.Color));
 
-            Program.PanelTransparency = 100;
+            Program.PanelTransparency = 50;
             Assert.Equal(0, Ui.Panel.Color.A);
-            Assert.Equal(100, Program.PanelTransparency);
+            Assert.Equal(50, Program.PanelTransparency);
+            Program.PanelTransparency = 100;
+            Assert.Equal(50, Program.PanelTransparency);
             Program.PanelTransparency = 150;
-            Assert.Equal(100, Program.PanelTransparency);
+            Assert.Equal(50, Program.PanelTransparency);
         }
         finally
         {
@@ -88,7 +95,7 @@ public class PanelTransparencyTests
             Program.PanelWidthPercent = 100;
             Program.PanelTransparency = 0;
             using Bitmap opaque = Program.ComposeBase(source, Array.Empty<Program.DriveSnapshot>());
-            Program.PanelTransparency = 100;
+            Program.PanelTransparency = 50;
             using Bitmap transparent = Program.ComposeBase(source, Array.Empty<Program.DriveSnapshot>());
 
             // Le bas du tableau des disques est vide : seuls son fond et son liseré
@@ -143,7 +150,7 @@ public class PanelTransparencyTests
 
             Program.PanelWidthPercent = 100;
             using Bitmap full = Program.ComposeBase(source, Array.Empty<Program.DriveSnapshot>());
-            Program.PanelWidthPercent = 50;
+            Program.PanelWidthPercent = 70;
             using Bitmap half = Program.ComposeBase(source, Array.Empty<Program.DriveSnapshot>());
 
             Assert.NotEqual(background, full.GetPixel(30, 40));
@@ -161,7 +168,7 @@ public class PanelTransparencyTests
             Assert.InRange(TitleWidth(narrowSystem), TitleWidth(wideSystem) - 2, TitleWidth(wideSystem) + 2);
 
             Program.PanelWidthPercent = 20;
-            Assert.Equal(50, Program.PanelWidthPercent);
+            Assert.Equal(70, Program.PanelWidthPercent);
             Program.PanelWidthPercent = 150;
             Assert.Equal(100, Program.PanelWidthPercent);
         }
@@ -195,11 +202,13 @@ public class PanelTransparencyTests
         try
         {
             Program.PanelWidthPercent = 100;
-            Program.PanelTransparency = 25;
+            Program.PanelTransparency = 20;
             using var form = new LayoutForm(_ => null, 0.5);
+            form.Show();
+            Application.DoEvents();
             TabControl tabs = form.Controls.OfType<TabControl>().Single();
             LayoutPane desktop = tabs.TabPages[0].Controls.OfType<LayoutPane>().Single();
-            LayoutPane game = tabs.TabPages[1].Controls.OfType<LayoutPane>().Single();
+            LayoutPane game = tabs.TabPages[3].Controls.OfType<LayoutPane>().Single();
             TrackBar[] sliders = desktop.Controls.OfType<FlowLayoutPanel>()
                 .SelectMany(panel => panel.Controls.OfType<TrackBar>())
                 .ToArray();
@@ -207,31 +216,71 @@ public class PanelTransparencyTests
                 slider.AccessibleName == "Largeur des tableaux en pourcentage");
             TrackBar transparencySlider = sliders.Single(slider =>
                 slider.AccessibleName == "Transparence des tableaux en pourcentage");
+            Assert.Same(widthSlider.Parent, transparencySlider.Parent);
+            Button[] settingButtons = desktop.Controls.OfType<FlowLayoutPanel>()
+                .SelectMany(panel => panel.Controls.OfType<Button>())
+                .Where(button => button.Text.StartsWith("Alignement") || button.Text.StartsWith("Fréquence"))
+                .ToArray();
+            ComboBox coresCombo = desktop.Controls.OfType<FlowLayoutPanel>()
+                .SelectMany(panel => panel.Controls.OfType<ComboBox>()).Single();
 
-            Assert.Equal(50, widthSlider.Minimum);
+            Assert.Equal(2, settingButtons.Length);
+            FlowLayoutPanel settings = (FlowLayoutPanel)coresCombo.Parent!;
+            Assert.True(coresCombo.Right <= settings.ClientSize.Width,
+                $"Liste hors cadre : right={coresCombo.Right}, client={settings.ClientSize.Width}, padding={settings.Padding}.");
+            Assert.All(settingButtons, button => Assert.Equal(coresCombo.Height, button.Height));
+            Assert.All(settingButtons, button => Assert.True(button.Width >=
+                TextRenderer.MeasureText(button.Text, button.Font).Width + button.Padding.Horizontal));
+            Assert.Contains(desktop.Controls.OfType<Panel>(),
+                panel => panel.Dock == DockStyle.Bottom && panel.Height == 10);
+
+            Assert.Equal(70, widthSlider.Minimum);
             Assert.Equal(100, widthSlider.Maximum);
             Assert.Equal(100, widthSlider.Value);
-            widthSlider.Value = 75;
-            Assert.Equal(75, form.DesktopLayout.WidthPercent);
+            widthSlider.Value = 70;
+            Assert.Equal(70, form.Screens[0].Layout.WidthPercent);
             Assert.Equal(100, Program.PanelWidthPercent);
-            Assert.Contains(widthSlider.Parent!.Controls.OfType<Label>(), label => label.Text == "75 % · Mode compact");
-            widthSlider.Value = 76;
-            Assert.Contains(widthSlider.Parent.Controls.OfType<Label>(), label => label.Text == "76 %");
+            Assert.Contains(widthSlider.Parent!.Controls.OfType<Label>(), label => label.Text == "Largeur");
+            Assert.Contains(widthSlider.Parent.Controls.OfType<Label>(), label => label.Text == "70 %");
+            widthSlider.Value = 80;
+            Assert.Contains(widthSlider.Parent.Controls.OfType<Label>(), label => label.Text == "Largeur");
+            Assert.Contains(widthSlider.Parent.Controls.OfType<Label>(), label => label.Text == "80 %");
+            widthSlider.Value = 75;
+            Assert.Equal(80, widthSlider.Value);
+            Assert.Equal(80, form.Screens[0].Layout.WidthPercent);
+            widthSlider.Value = 73;
+            Assert.Equal(70, widthSlider.Value);
+            Assert.Equal(70, form.Screens[0].Layout.WidthPercent);
 
-            Assert.Equal(25, transparencySlider.Value);
-            transparencySlider.Value = 60;
-            Assert.Equal(60, form.DesktopLayout.Transparency);
-            Assert.Equal(25, Program.PanelTransparency);
+            Assert.Equal(20, transparencySlider.Value);
+            transparencySlider.Value = 45;
+            Assert.Equal(50, transparencySlider.Value);
+            Assert.Equal(50, form.Screens[0].Layout.Transparency);
+            Assert.Equal(20, Program.PanelTransparency);
+
+            CheckBox enabled = desktop.Controls.OfType<FlowLayoutPanel>()
+                .SelectMany(panel => panel.Controls.OfType<CheckBox>())
+                .Single(check => check.AccessibleName == "Activer cet écran");
+            NumericUpDown seconds = desktop.Controls.OfType<FlowLayoutPanel>()
+                .SelectMany(panel => panel.Controls.OfType<NumericUpDown>())
+                .Single(input => input.AccessibleName == "Durée de l’écran en secondes");
+            Assert.True(enabled.Checked);
+            Assert.True(seconds.Enabled);
+            seconds.Value = 30;
+            enabled.Checked = false;
+            Assert.False(seconds.Enabled);
+            Assert.False(form.Screens[0].Enabled);
+            Assert.Equal(30, form.Screens[0].Seconds);
 
             Assert.Null(form.EditedGameLayout);
-            tabs.SelectedIndex = 1;
+            tabs.SelectedIndex = 3;
             TrackBar gameWidth = game.Controls.OfType<FlowLayoutPanel>()
                 .SelectMany(panel => panel.Controls.OfType<TrackBar>())
                 .Single(slider => slider.AccessibleName == widthSlider.AccessibleName);
             Assert.Equal(100, gameWidth.Value);
-            gameWidth.Value = 65;
-            Assert.Equal(65, form.EditedGameLayout!.WidthPercent);
-            Assert.Equal(76, form.DesktopLayout.WidthPercent);
+            gameWidth.Value = 70;
+            Assert.Equal(70, form.EditedGameLayout!.WidthPercent);
+            Assert.Equal(70, form.Screens[0].Layout.WidthPercent);
             Assert.Equal(100, Program.PanelWidthPercent);
             Assert.DoesNotContain(Program.PanelKind.Fps, desktop.Controls.OfType<LayoutEditor>().Single().Order);
             Assert.Contains(Program.PanelKind.Fps, game.Controls.OfType<LayoutEditor>().Single().Order);
@@ -241,5 +290,78 @@ public class PanelTransparencyTests
             Program.PanelWidthPercent = savedWidthPercent;
             Program.PanelTransparency = savedTransparency;
         }
+    }
+
+    [Fact]
+    public void LesDeuxApercusOntExactementLaMemeTaille()
+    {
+        using var form = new LayoutForm(_ => null, 0.5);
+        form.Show();
+        Application.DoEvents();
+        try
+        {
+            TabControl tabs = form.Controls.OfType<TabControl>().Single();
+            LayoutPane pane = tabs.TabPages[0].Controls.OfType<LayoutPane>().Single();
+            LayoutEditor editor = pane.Controls.OfType<LayoutEditor>().Single();
+            FieldInfo screenField = typeof(LayoutEditor).GetField("_screen",
+                BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+            pane.MatchPreviewSizes();
+            Application.DoEvents();
+
+            var screen = (RectangleF)screenField.GetValue(editor)!;
+            LivePreview live = FindDescendant<LivePreview>(pane)!;
+            FieldInfo sizeField = typeof(LivePreview).GetField("_fixedImageSize",
+                BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var liveSize = (Size?)sizeField.GetValue(live);
+
+            Assert.NotNull(liveSize);
+            Assert.True(liveSize.Value.Height >= 200, $"Aperçu trop petit : {liveSize.Value.Height} pixels.");
+            Assert.Equal(178, liveSize.Value.Width);
+            Assert.Equal(474, liveSize.Value.Height);
+            Assert.Equal(230f, screen.Left);
+            Assert.Equal(10f, screen.Top);
+            Assert.Equal(screen.Width, liveSize.Value.Width);
+            Assert.Equal(screen.Height, liveSize.Value.Height);
+
+            Panel host = (Panel)live.Parent!;
+            Panel previewArea = pane.Controls.OfType<Panel>().Single(panel => panel.Width == host.Width + 20);
+            int hostLeft = host.Left;
+            int leftBoundary = editor.Left + (int)Math.Round(screen.Right);
+            int leftGap = hostLeft - leftBoundary;
+            int rightGap = pane.ClientSize.Width - hostLeft - host.Width;
+            Assert.Equal(liveSize.Value.Width, host.Width);
+            Assert.Equal(host.Width + 20, previewArea.Width);
+            Assert.Equal(liveSize.Value.Height + 40, host.Height);
+            Assert.Equal(liveSize.Value.Height + 40, previewArea.Height);
+            Assert.Equal(editor.Top + (int)Math.Round(screen.Top), host.Top + 10);
+            FieldInfo noteField = typeof(LayoutEditor).GetField("_noteTop",
+                BindingFlags.Instance | BindingFlags.NonPublic)!;
+            int? noteTop = (int?)noteField.GetValue(editor);
+            FlowLayoutPanel widthSettings = (FlowLayoutPanel)FindDescendant<TrackBar>(pane)!.Parent!;
+            int expectedNoteTop = Math.Clamp(host.Bottom + (widthSettings.Top - host.Bottom - 14) / 2 - editor.Top,
+                10, editor.Height - 24);
+            Assert.True(noteTop.HasValue);
+            Assert.Equal(expectedNoteTop, noteTop.Value);
+            Assert.True(Math.Abs(leftGap - rightGap) <= 1,
+                $"Espaces inégaux : gauche={leftGap}, droite={rightGap}.");
+        }
+        finally
+        {
+            form.Close();
+        }
+    }
+
+    private static T? FindDescendant<T>(Control parent) where T : Control
+    {
+        foreach (Control child in parent.Controls)
+        {
+            if (child is T match)
+                return match;
+            T? nested = FindDescendant<T>(child);
+            if (nested is not null)
+                return nested;
+        }
+        return null;
     }
 }

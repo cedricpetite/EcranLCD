@@ -30,12 +30,13 @@ public class SensorPanelsTests
     }
 
     [Fact]
-    public void EditablePanelOrder_ContientLesSeptNouveauxTableaux()
+    public void EditablePanelOrder_ContientTousLesTableauxPersonnalisables()
     {
         var editable = Program.EditablePanelOrder.ToList();
-        Assert.Equal(16, editable.Count);
+        Assert.Equal(17, editable.Count);
         foreach (Program.PanelKind kind in NewPanels)
             Assert.Contains(kind, editable);
+        Assert.Contains(Program.PanelKind.DailyTraffic, editable);
     }
 
     [Theory]

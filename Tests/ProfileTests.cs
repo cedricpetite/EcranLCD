@@ -9,6 +9,45 @@ public class ProfileTests
         @"Software\EcranLCD-Tests\" + Guid.NewGuid().ToString("N");
 
     [Fact]
+    public void LesEcransPersonnalisesSuiventLeProfil()
+    {
+        string root = NewRoot();
+        try
+        {
+            ScreenRotation.Screen[] screens = Program.DefaultScreens(Program.DesktopLayout);
+            screens[1] = screens[1] with
+            {
+                Enabled = true,
+                Seconds = 30,
+                Layout = screens[1].Layout with { WidthPercent = 70 },
+            };
+            screens[2] = screens[2] with { Enabled = false, Seconds = 45 };
+            Program.SaveScreens(screens, root);
+            Program.SnapshotActiveToProfile("Rotation", root);
+            Program.ResetSettingsToDefaults(root);
+
+            ScreenRotation.Screen[] defaults = Program.LoadScreens(Program.DesktopLayout, root);
+            Assert.Equal(1, defaults.Count(screen => screen.Enabled));
+            Assert.Equal(15, defaults[0].Seconds);
+
+            Assert.True(Program.LoadProfileIntoActive("Rotation", root));
+            ScreenRotation.Screen[] custom = Program.LoadScreens(Program.DesktopLayout, root);
+            Assert.Equal(2, custom.Count(screen => screen.Enabled));
+            Assert.Equal(30, custom[1].Seconds);
+            Assert.Equal(70, custom[1].Layout.WidthPercent);
+            Assert.False(custom[2].Enabled);
+            Assert.Equal(45, custom[2].Seconds);
+            using RegistryKey active = Registry.CurrentUser.OpenSubKey(root)!;
+            Assert.Null(active.GetValue("SceneRotationEnabled"));
+            Assert.Null(active.GetValue("SceneRotationSeconds"));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, false);
+        }
+    }
+
+    [Fact]
     public void LaDispositionEnJeuSuitLeProfilSansModifierLeBureau()
     {
         string root = NewRoot();
@@ -18,10 +57,10 @@ public class ProfileTests
             const Program.PanelKind fps = Program.PanelKind.Fps;
             const Program.PanelKind gpu = Program.PanelKind.GpuAdvanced;
             var layout = new Program.PanelLayout([gpu, fps, gpu], fps | gpu, Program.PanelKind.None,
-                2, Program.PanelAlignment.Bottom, 65, 20);
+                2, Program.PanelAlignment.Bottom, 70, 20);
             Program.SaveGameLayout(layout, root);
             using (RegistryKey key = Registry.CurrentUser.CreateSubKey(root))
-                key.SetValue("PanelWidthPercent", 91, RegistryValueKind.DWord);
+                key.SetValue("PanelWidthPercent", 90, RegistryValueKind.DWord);
             Program.SnapshotActiveToProfile("Jeu", root);
 
             Program.ResetSettingsToDefaults(root);
@@ -30,14 +69,14 @@ public class ProfileTests
 
             Program.PanelLayout? loaded = Program.LoadGameLayout(root);
             Assert.NotNull(loaded);
-            Assert.Equal(65, loaded.WidthPercent);
+            Assert.Equal(70, loaded.WidthPercent);
             Assert.Equal(20, loaded.Transparency);
             Assert.Equal(fps | gpu, loaded.Visible);
             Assert.Equal(Program.PanelAlignment.Bottom, loaded.Alignment);
             Assert.True(Array.IndexOf(loaded.Order, gpu) < Array.IndexOf(loaded.Order, fps));
             Assert.Single(loaded.Order, kind => kind == gpu);
             using RegistryKey active = Registry.CurrentUser.OpenSubKey(root)!;
-            Assert.Equal(91, active.GetValue("PanelWidthPercent"));
+            Assert.Equal(90, active.GetValue("PanelWidthPercent"));
         }
         finally
         {
