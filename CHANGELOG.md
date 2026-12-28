@@ -3,6 +3,50 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [1.14.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.14.0) - 2026-12-28
+
+### Ajouté
+
+- **Renommer le profil en cours…** : le profil reste actif et conserve ses réglages, sans redémarrage. La commande se trouve entre **Enregistrer** et **Dupliquer**.
+
+## [1.13.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.13.0) - 2026-12-28
+
+### Ajouté
+
+- **Sauvegarde JSON** : export et import des profils personnalisés, du profil actif et de l’option de démarrage avec Windows. Le trafic du jour est exclu. À l’import, seuls les profils de même nom sont remplacés.
+
+## [1.12.1](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.12.1) - 2026-12-28
+
+### Corrigé
+
+- **Captures F7 et diaporama** : le dossier `Diaporama` à côté d’`EcranLCD.exe` reçoit les captures et devient le dossier par défaut du diaporama. Les dossiers personnalisés restent valides.
+
+## [1.12.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.12.0) - 2026-12-28
+
+### Ajouté
+
+- **Dupliquer le profil en cours…** : crée et active une copie des réglages actuels.
+
+### Modifié
+
+- **Menu Profils** : les commandes sont ordonnées ainsi : Nouveau, Enregistrer, Dupliquer, Supprimer.
+
+## [1.11.1](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.11.1) - 2026-12-28
+
+### Corrigé
+
+- **Profils** : les nouveaux profils partent des réglages par défaut. Une erreur pendant le chargement restaure les réglages précédents et le nom du profil actif.
+- **Écrans LCD** : la fréquence est partagée entre les trois onglets. Valider conserve l’écran courant et sa durée restante s’il reste actif.
+- **Récapitulatif et éditeur** : le survol suit la disposition affichée et inclut « Trafic du jour ». Un clic dans la marge ne bascule plus le premier tableau.
+
+## [1.11.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.11.0) - 2026-12-28
+
+### Ajouté
+
+- **Profils** : les réglages suivent le profil actif. « Par défaut » reste en lecture seule et le démarrage avec Windows reste global.
+- **Écrans LCD** : trois dispositions de bureau avec rotation et durées réglables, plus une disposition dédiée en jeu. Les aperçus ont la même taille et la liste indique sur quels écrans chaque tableau est coché.
+- **Tableaux et éclairage** : largeur de 70 à 100 % et transparence de 0 à 50 %, par pas de 10 %. Une palette ARGB peut être extraite d’une image.
+
 ## [1.10.0] - 2026-12-27
 
 ### Ajouté
