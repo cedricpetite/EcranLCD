@@ -6,7 +6,7 @@
 [![langage](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)
 [![écran](https://img.shields.io/badge/%C3%A9cran-LCD%20360%C3%97960-lightgrey)](https://img.shields.io/badge/%C3%A9cran-LCD%20360%C3%97960-lightgrey)
 [![statut](https://img.shields.io/badge/statut-stable-green)](https://img.shields.io/badge/statut-stable-green)
-[![version des sources](https://img.shields.io/badge/sources-v1.11.1-blue)](https://github.com/cedricpetite/EcranLCD/tree/v1.11.1)
+[![version des sources](https://img.shields.io/badge/sources-v1.12.0-blue)](https://github.com/cedricpetite/EcranLCD/tree/v1.12.0)
 [![tests](https://github.com/cedricpetite/EcranLCD/actions/workflows/tests.yml/badge.svg)](https://github.com/cedricpetite/EcranLCD/actions/workflows/tests.yml)
 
 ---
@@ -111,7 +111,9 @@ Le bandeau transparent reste sur la **barre des tâches de l’écran principal 
 - **Clic droit → Profils** : « Par défaut » est en lecture seule et verrouille tous les menus de réglage. Il affiche `defaut.png`, livré à côté de `EcranLCD.exe`, applique un éclairage rouge uniforme et laisse le refroidissement en automatique. Si `defaut.png` manque, l'application cherche l'ancienne image `image.jpg`.
 - **Nouveau profil…** crée un profil personnalisé avec les réglages par défaut, puis relance l’application pour l’activer et déverrouiller les menus de réglage. Ces profils sont enregistrés sous `HKCU\Software\EcranLCD\Profiles\<nom>`.
 - Un clic sur un profil enregistre d'abord les réglages du profil courant s'il est personnalisé, charge le profil choisi et relance l'application.
-- Un profil personnalisé est enregistré automatiquement à la fermeture ou via **Enregistrer les réglages actuels**. **Supprimer le profil actuel…** retire ce profil et revient à « Par défaut ». Le nom du profil actif apparaît dans l'infobulle.
+- Un profil personnalisé est enregistré automatiquement à la fermeture ou via **Enregistrer le profil en cours…**.
+- **Dupliquer le profil en cours…** reprend les réglages du profil actif dans une copie, puis relance l’application pour l’activer.
+- **Supprimer le profil en cours…** retire ce profil et revient à « Par défaut ». Le nom du profil actif apparaît dans l'infobulle.
 - Un profil reprend **tous** les réglages : image et cadrage, tableau, thème, ARGB, alarme, veille, diaporama, capture F7, TrafficMonitor, refroidissement et animation de démarrage. Le lancement avec Windows reste une option globale, indépendante des profils.
 - **Réinitialiser les paramètres par défaut…** active « Par défaut » et relance l'application. Les profils personnalisés sont conservés ; le trafic réseau du jour reste global.
 
@@ -189,7 +191,7 @@ Chaque intro dure quatre secondes et affiche **« Bonjour Cédric »** avant le 
 
 ## Démarrage rapide
 
-1. Récupérez les [sources de `v1.11.1`](https://github.com/cedricpetite/EcranLCD/tree/v1.11.1) ou l’[archive Windows x64](https://github.com/cedricpetite/EcranLCD/releases/latest), puis suivez la section [Compilation](#compilation) si vous compilez vous-même.
+1. Récupérez les [sources de `v1.12.0`](https://github.com/cedricpetite/EcranLCD/tree/v1.12.0) ou l’[archive Windows x64](https://github.com/cedricpetite/EcranLCD/releases/latest), puis suivez la section [Compilation](#compilation) si vous compilez vous-même.
 2. Lancez `EcranLCD.exe` : l’icône apparaît dans la zone de notification. Windows peut la placer sous `^`.
 3. Créez un profil personnalisé via **Profils → Nouveau profil…** pour modifier le fond d’écran ou la disposition des tableaux.
 4. Réglez **TrafficMonitor** et **Animation de démarrage** depuis le menu. L’option **Lancer au démarrage de Windows** est globale et reste modifiable dans tous les profils.
