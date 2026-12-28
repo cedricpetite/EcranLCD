@@ -3,6 +3,12 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [1.14.4](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.14.4) - 2026-12-28
+
+### Corrigé
+
+- **TrafficMonitor** : le bandeau n’est plus repositionné à chaque tick quand sa position est stable. Il se recale au réaffichage ou si la géométrie, le DPI ou la fenêtre de la barre des tâches changent.
+
 ## [1.14.3](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.14.3) - 2026-12-28
 
 ### Corrigé

@@ -9,6 +9,21 @@ public class TaskbarMonitorTests
     private static readonly TaskbarFontSettings BaseFont = new(TemperatureTrayIcon.FontFamilyName, 9f);
 
     [Fact]
+    public void LaPositionStableEstReutiliseeEtRecaleeQuandLaBarreChange()
+    {
+        var position = new TaskbarMonitorForm.TaskbarPosition(new IntPtr(1),
+            new Rectangle(1300, 1032, 300, 48), 96);
+
+        Assert.False(position.NeedsUpdate(position, visible: true));
+        Assert.True(position.NeedsUpdate(position, visible: false));
+        Assert.True(position.NeedsUpdate(null, visible: true));
+        Assert.True(position.NeedsUpdate(position with { Dpi = 120 }, visible: true));
+        Assert.True(position.NeedsUpdate(position with { Taskbar = new IntPtr(2) }, visible: true));
+        Assert.True(position.NeedsUpdate(position with { Bounds = new Rectangle(1300, 0, 300, 48) }, visible: true));
+        Assert.True(position.NeedsUpdate(position with { Bounds = new Rectangle(1200, 1032, 400, 48) }, visible: true));
+    }
+
+    [Fact]
     public void LeBandeauOccupeLeVideDansLaBarrePrincipale()
     {
         var screen = new Rectangle(0, 0, 1920, 1080);

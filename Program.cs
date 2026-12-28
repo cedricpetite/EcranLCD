@@ -13634,19 +13634,6 @@ internal sealed class LayoutPane : Panel
     internal Program.PanelLayout Draft => new(_editor.Order, _editor.VisiblePanels, _editor.AutoHeightPanels,
         _cpuCoresColumns, _alignment, _panelWidthPercent, _panelTransparency);
 
-    internal int PreviewWidth => _previewArea.Width;
-
-    internal int PreferredPreviewWidth
-    {
-        get
-        {
-            if (_livePreview.Height <= 0)
-                return _previewArea.Width;
-            int imageWidth = (int)Math.Ceiling(_livePreview.Height * Program.PanelWidth / (double)Program.PanelHeight);
-            return imageWidth + 2 * PreviewMargin;
-        }
-    }
-
     internal void SetPreviewWidth(int width)
     {
         _previewArea.Width = width;

@@ -31,6 +31,7 @@ internal sealed class TaskbarMonitorForm : Form
     private TaskbarMetrics? _renderedMetrics;
     private Rectangle _renderedBounds;
     private TaskbarLayout? _renderedLayout;
+    private TaskbarPosition? _positioned;
     private long _hideSince = -1;
     private bool _forceRender = true;
     private bool _drawFailed;
@@ -49,6 +50,13 @@ internal sealed class TaskbarMonitorForm : Form
     }
 
     protected override bool ShowWithoutActivation => true;
+
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        _positioned = null;
+        _forceRender = true;
+        base.OnHandleDestroyed(e);
+    }
 
     protected override CreateParams CreateParams
     {
@@ -129,13 +137,18 @@ internal sealed class TaskbarMonitorForm : Form
         TaskbarMetrics? fresh = metrics is not null && now - metrics.SampledAt <= MaximumSampleAgeMs
             ? metrics
             : null;
-        if (!Visible)
-            Show();
-        const uint NoActivatePosition = 0x0010;
-        const uint ShowWindow = 0x0040;
-        if (!SetWindowPos(Handle, new IntPtr(-1), bounds.X, bounds.Y, bounds.Width, bounds.Height,
-                NoActivatePosition | ShowWindow))
-            throw new Win32Exception(Marshal.GetLastWin32Error());
+        var position = new TaskbarPosition(area.Handle, bounds, area.Dpi);
+        if (position.NeedsUpdate(_positioned, Visible))
+        {
+            if (!Visible)
+                Show();
+            const uint NoActivatePosition = 0x0010;
+            const uint ShowWindow = 0x0040;
+            if (!SetWindowPos(Handle, new IntPtr(-1), bounds.X, bounds.Y, bounds.Width, bounds.Height,
+                    NoActivatePosition | ShowWindow))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            _positioned = position;
+        }
         if (_forceRender || !Equals(_renderedMetrics, fresh) || _renderedBounds != bounds
             || _renderedLayout != layout)
         {
@@ -159,6 +172,11 @@ internal sealed class TaskbarMonitorForm : Form
     }
 
     internal readonly record struct TaskbarArea(IntPtr Handle, Rectangle Space, uint Dpi);
+
+    internal readonly record struct TaskbarPosition(IntPtr Taskbar, Rectangle Bounds, uint Dpi)
+    {
+        internal bool NeedsUpdate(TaskbarPosition? previous, bool visible) => !visible || this != previous;
+    }
 
     internal static TaskbarArea? ReadPrimaryTaskbar() =>
         ReadPrimaryTaskbar(Screen.PrimaryScreen?.Bounds ?? Rectangle.Empty);
