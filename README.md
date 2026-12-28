@@ -6,7 +6,7 @@
 [![langage](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)
 [![écran](https://img.shields.io/badge/%C3%A9cran-LCD%20360%C3%97960-lightgrey)](https://img.shields.io/badge/%C3%A9cran-LCD%20360%C3%97960-lightgrey)
 [![statut](https://img.shields.io/badge/statut-stable-green)](https://img.shields.io/badge/statut-stable-green)
-[![version des sources](https://img.shields.io/badge/sources-v1.10.0-blue)](https://github.com/cedricpetite/EcranLCD/tree/v1.10.0)
+[![version des sources](https://img.shields.io/badge/sources-v1.11.0-blue)](https://github.com/cedricpetite/EcranLCD/tree/v1.11.0)
 [![tests](https://github.com/cedricpetite/EcranLCD/actions/workflows/tests.yml/badge.svg)](https://github.com/cedricpetite/EcranLCD/actions/workflows/tests.yml)
 
 ---
@@ -189,7 +189,7 @@ Chaque intro dure quatre secondes et affiche **« Bonjour Cédric »** avant le 
 
 ## Démarrage rapide
 
-1. Pour cette version, récupérez les [sources de `v1.10.0`](https://github.com/cedricpetite/EcranLCD/tree/v1.10.0) et suivez la section [Compilation](#compilation). La [dernière archive Windows x64 publiée](https://github.com/cedricpetite/EcranLCD/releases/latest) correspond à `v1.7.0`.
+1. Récupérez les [sources de `v1.11.0`](https://github.com/cedricpetite/EcranLCD/tree/v1.11.0) ou l’[archive Windows x64](https://github.com/cedricpetite/EcranLCD/releases/latest), puis suivez la section [Compilation](#compilation) si vous compilez vous-même.
 2. Lancez `EcranLCD.exe` : l’icône apparaît dans la zone de notification. Windows peut la placer sous `^`.
 3. Créez un profil personnalisé via **Profils → Nouveau profil…** pour modifier le fond d’écran ou la disposition des tableaux.
 4. Réglez **TrafficMonitor** et **Animation de démarrage** depuis le menu. L’option **Lancer au démarrage de Windows** est globale et reste modifiable dans tous les profils.
