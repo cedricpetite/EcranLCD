@@ -3,6 +3,12 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [1.14.5](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.14.5) - 2026-12-28
+
+### Corrigé
+
+- **TrafficMonitor** : le bandeau repasse au premier plan si la barre des tâches le recouvre. Depuis la `v1.14.4`, il pouvait rester caché derrière elle.
+
 ## [1.14.4](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.14.4) - 2026-12-28
 
 ### Corrigé

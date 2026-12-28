@@ -138,7 +138,8 @@ internal sealed class TaskbarMonitorForm : Form
             ? metrics
             : null;
         var position = new TaskbarPosition(area.Handle, bounds, area.Dpi);
-        if (position.NeedsUpdate(_positioned, Visible))
+        // La barre des tâches peut repasser devant le bandeau sans changer de géométrie.
+        if (position.NeedsUpdate(_positioned, Visible) || IsBehind(Handle, area.Handle))
         {
             if (!Visible)
                 Show();
@@ -176,6 +177,19 @@ internal sealed class TaskbarMonitorForm : Form
     internal readonly record struct TaskbarPosition(IntPtr Taskbar, Rectangle Bounds, uint Dpi)
     {
         internal bool NeedsUpdate(TaskbarPosition? previous, bool visible) => !visible || this != previous;
+    }
+
+    internal static bool IsBehind(IntPtr window, IntPtr other)
+    {
+        const uint PreviousWindow = 3;
+        // L'ordre peut changer pendant le parcours : la limite évite une boucle sans fin.
+        for (int i = 0; i < 1_000 && window != IntPtr.Zero; i++)
+        {
+            window = GetWindow(window, PreviousWindow);
+            if (window != IntPtr.Zero && window == other)
+                return true;
+        }
+        return false;
     }
 
     internal static TaskbarArea? ReadPrimaryTaskbar() =>
@@ -634,6 +648,10 @@ internal sealed class TaskbarMonitorForm : Form
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter,
         int x, int y, int width, int height, uint flags);
+
+    [DllImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern IntPtr GetWindow(IntPtr window, uint command);
 
     [DllImport("user32.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]

@@ -24,6 +24,25 @@ public class TaskbarMonitorTests
     }
 
     [Fact]
+    public void LeBandeauDetecteLaFenetrePasseeDevant()
+    {
+        using var band = new Form { TopMost = true, ShowInTaskbar = false };
+        using var bar = new Form { TopMost = true, ShowInTaskbar = false };
+        IntPtr bandHandle = band.Handle;
+        IntPtr barHandle = bar.Handle;
+
+        bar.TopMost = false;
+        bar.TopMost = true;
+        Assert.True(TaskbarMonitorForm.IsBehind(bandHandle, barHandle));
+        Assert.False(TaskbarMonitorForm.IsBehind(barHandle, bandHandle));
+
+        band.TopMost = false;
+        band.TopMost = true;
+        Assert.False(TaskbarMonitorForm.IsBehind(bandHandle, barHandle));
+        Assert.False(TaskbarMonitorForm.IsBehind(bandHandle, IntPtr.Zero));
+    }
+
+    [Fact]
     public void LeBandeauOccupeLeVideDansLaBarrePrincipale()
     {
         var screen = new Rectangle(0, 0, 1920, 1080);
