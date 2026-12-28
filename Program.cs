@@ -3240,12 +3240,14 @@ internal static partial class Program
     }
 
     internal const string SettingsKeyPath = @"Software\EcranLCD";
+    private const string DefaultImageFileName = "defaut.png";
+    private const string LegacyImageFileName = "image.jpg";
 
     internal static string ResolveDefaultImage(string? directory = null)
     {
         directory ??= AppContext.BaseDirectory;
-        string image = Path.Combine(directory, "defaut.png");
-        string legacyImage = Path.Combine(directory, "image.jpg");
+        string image = Path.Combine(directory, DefaultImageFileName);
+        string legacyImage = Path.Combine(directory, LegacyImageFileName);
         return File.Exists(image) || !File.Exists(legacyImage) ? image : legacyImage;
     }
 
@@ -5558,14 +5560,16 @@ internal static class ThermalInfo
         double PowerOnHours, double? MediaErrors);
 
     // Instantané immutable d'une carte graphique. Chaque carte est lue avec ses
-    // propres valeurs, puis le GPU au cœur le plus chaud est retenu pour l'affichage
-    // et l'alarme. Les autres cartes ne peuvent plus lui transmettre leurs valeurs.
+    // propres valeurs. Le capteur de secours sert à la sélection et à l'alarme
+    // si le cœur est indisponible, sans se substituer à une mesure affichée.
     internal sealed record GpuSnapshot
     {
         internal double CoreTemp { get; init; }
         internal double HotSpotTemp { get; init; }
         internal double MemoryTemp { get; init; }
         internal double VrmTemp { get; init; }
+        internal double FallbackTemperature { get; init; }
+        internal double AlarmTemperature => CoreTemp > 0 ? CoreTemp : FallbackTemperature;
         internal double MemoryBytes { get; init; }
         internal double MemoryUsedBytes { get; init; }
         internal bool HasMemoryUsage { get; init; }
@@ -5942,7 +5946,8 @@ internal static class ThermalInfo
                 switch (type)
                 {
                     case HardwareType.Cpu:
-                        if (Pick(temperatures, CpuPackageSensor, "Core Max") is double cpuValue)
+                        if ((FindPreferredTemperature(temperatures, CpuPackageSensor, "Core Max")
+                            ?? temperatures.Max(reading => (double?)reading.Value)) is double cpuValue)
                             cpuTemp = cpuValue;
                         if (FindExactTemperature(temperatures, CpuPackageSensor) is double package)
                         {
@@ -5965,12 +5970,14 @@ internal static class ThermalInfo
                         if (type == HardwareType.GpuAmd && hardware.Name == CoolingHardware.RadeonName)
                             radeonCore = FindExactTemperature(temperatures, "GPU Core");
 
+                        var readings = ReadGpuTemperatures(temperatures);
                         var currentGpu = new GpuSnapshot
                         {
-                            CoreTemp = Pick(temperatures, "GPU Core") ?? 0,
-                            HotSpotTemp = Pick(temperatures, "GPU Hot Spot", "GPU Hotspot") ?? 0,
-                            MemoryTemp = Pick(temperatures, "GPU Memory", "GPU Memory Junction") ?? 0,
-                            VrmTemp = Pick(temperatures, "GPU VRM", "GPU VR SoC", "GPU VRM Temperature") ?? 0,
+                            CoreTemp = readings.Core,
+                            HotSpotTemp = readings.HotSpot,
+                            MemoryTemp = readings.Memory,
+                            VrmTemp = readings.Vrm,
+                            FallbackTemperature = readings.Fallback,
                             MemoryBytes = gpuMemory,
                             MemoryUsedBytes = gpuMemoryUsed,
                             HasMemoryUsage = gpuMemoryUsedFound || gpuMemoryUsageFallbackFound,
@@ -5996,7 +6003,7 @@ internal static class ThermalInfo
             ApplySystemMeasurements(clockCount > 0 ? clockSum / clockCount : 0,
                 cpuPower, cpuVoltage, board33, board3Standby, board5, board12, packageTemperature);
             ApplyGpuSnapshot(gpuSnapshot);
-            double gpuTemp = gpuSnapshot?.CoreTemp ?? 0;
+            double gpuTemp = gpuSnapshot?.AlarmTemperature ?? 0;
             if (gpuSnapshot?.FanFound == true)
                 fans.Add(new FanReading("GPU", gpuSnapshot.FanRpm));
 
@@ -6005,7 +6012,8 @@ internal static class ThermalInfo
             _storages.Clear();
             _storages.AddRange(storages);
 
-            ApplyMeasurements(now, cpuTemp, gpuTemp, ssdTemp, new TrayTemperatures(cpuPackage, radeonCore));
+            ApplyMeasurements(now, cpuTemp, gpuTemp, ssdTemp, new TrayTemperatures(cpuPackage, radeonCore),
+                gpuCoreTemperature: gpuSnapshot?.CoreTemp ?? 0);
         }
         catch
         {
@@ -6052,13 +6060,12 @@ internal static class ThermalInfo
         GpuFanRpm = snapshot?.FanRpm ?? 0;
     }
 
-    // Le GPU au cœur le plus chaud pilote l'affichage et l'alarme. Un relevé vide
-    // ne remplace jamais un relevé valide, même si sa température est élevée.
+    // Un relevé vide ne remplace jamais un relevé valide, même si sa température est élevée.
     internal static GpuSnapshot? SelectGpuSnapshot(GpuSnapshot? selected, GpuSnapshot current)
     {
         if (!current.HasReadings)
             return selected;
-        if (selected is null || !selected.HasReadings || current.CoreTemp > selected.CoreTemp)
+        if (selected is null || !selected.HasReadings || current.AlarmTemperature > selected.AlarmTemperature)
             return current;
         return selected;
     }
@@ -6067,8 +6074,17 @@ internal static class ThermalInfo
         temperatures.Where(t => t.Name == name && t.Value is > 0 and <= 125)
             .Max(t => (double?)t.Value);
 
+    internal static (double Core, double HotSpot, double Memory, double Vrm, double Fallback)
+        ReadGpuTemperatures(IReadOnlyList<(string Name, double Value)> temperatures) => (
+            FindPreferredTemperature(temperatures, "GPU Core") ?? 0,
+            FindPreferredTemperature(temperatures, "GPU Hot Spot", "GPU Hotspot") ?? 0,
+            FindPreferredTemperature(temperatures, "GPU Memory", "GPU Memory Junction") ?? 0,
+            FindPreferredTemperature(temperatures, "GPU VRM", "GPU VR SoC", "GPU VRM Temperature") ?? 0,
+            temperatures.Where(reading => reading.Value is > 0 and <= 125)
+                .Max(reading => (double?)reading.Value) ?? 0);
+
     internal static void ApplyMeasurements(long now, double cpuTemp, double gpuTemp, double ssdTemp,
-        TrayTemperatures tray = default)
+        TrayTemperatures tray = default, double? gpuCoreTemperature = null)
     {
         lock (_overheatGate)
         {
@@ -6084,7 +6100,7 @@ internal static class ThermalInfo
             // capteurs. Le relevé de l'alarme conserve ses propres priorités.
             var rows = new List<Row>(3);
             AddRow(rows, "CPU", tray.CpuPackage ?? _cpuTemp);
-            AddRow(rows, "GPU", tray.RadeonCore ?? _gpuTemp);
+            AddRow(rows, "GPU", tray.RadeonCore ?? gpuCoreTemperature ?? _gpuTemp);
             AddRow(rows, "SSD", _ssdTemp);
             Volatile.Write(ref _rows, rows);
             UpdateOverheatLocked(now);
@@ -6256,21 +6272,20 @@ internal static class ThermalInfo
         }
     }
 
-    private static double? Pick(List<(string Name, double Value)> values, params string[] preferred)
+    private static double? FindPreferredTemperature(IReadOnlyList<(string Name, double Value)> values,
+        params string[] preferred)
     {
         foreach (string name in preferred)
         {
             foreach ((string sensorName, double value) in values)
             {
-                if (string.Equals(sensorName, name, StringComparison.OrdinalIgnoreCase))
+                if (value is > 0 and <= 125
+                    && string.Equals(sensorName, name, StringComparison.OrdinalIgnoreCase))
                     return value;
             }
         }
 
-        double? max = null;
-        foreach ((string _, double value) in values)
-            max = max is null ? value : Math.Max(max.Value, value);
-        return max;
+        return null;
     }
 
     private static void AddRow(List<Row> rows, string label, double value)
@@ -13226,11 +13241,20 @@ internal sealed class LayoutForm : Form
 
         void UpdateValidate()
         {
+            bool anyEnabled = _screens.Any(pane => pane.ScreenEnabled);
+            bool desktopFits = true;
             for (int i = 0; i < _screens.Length; i++)
-                tabs.TabPages[i].Text = $"Écran {i + 1}" + (_screens[i].Fits ? "" : " (déborde)");
+            {
+                LayoutPane pane = _screens[i];
+                bool fits = pane.Fits;
+                tabs.TabPages[i].Text = $"Écran {i + 1}" + (fits ? "" : " (déborde)");
+                // Quand aucun écran n'est coché, la rotation affiche le premier.
+                if (pane.ScreenEnabled || (!anyEnabled && i == 0))
+                    desktopFits &= fits;
+            }
             bool gameFits = _game.Fits;
             gameTab.Text = gameFits ? "En jeu" : "En jeu (déborde)";
-            validate.Enabled = _screens.All(pane => pane.Fits) && gameFits;
+            validate.Enabled = desktopFits && gameFits;
         }
 
         foreach (LayoutPane pane in _screens)
@@ -13743,7 +13767,9 @@ internal sealed class LayoutPane : Panel
         PositionPreview();
     }
 
-    internal ScreenRotation.Screen Screen => new(Draft, _screenEnabled?.Checked ?? true,
+    internal bool ScreenEnabled => _screenEnabled?.Checked ?? true;
+
+    internal ScreenRotation.Screen Screen => new(Draft, ScreenEnabled,
         (int)(_screenSeconds?.Value ?? ScreenRotation.DefaultSeconds));
 
     internal void SetInterval(double interval)
@@ -14074,7 +14100,7 @@ internal sealed class LayoutEditor : Control
             : Color.FromArgb(239, 68, 68));
         g.DrawString(fits
                 ? "Cochez dans la liste · glissez dans l'aperçu pour réordonner"
-                : "Dépassement de l'écran : décochez un tableau pour valider",
+                : "Dépassement de l'écran : réduisez le nombre de tableaux",
             Ui.Small, note, new RectangleF(MarginPx, _noteTop ?? Height - MarginPx - 12, Width - 2 * MarginPx, 14));
     }
 

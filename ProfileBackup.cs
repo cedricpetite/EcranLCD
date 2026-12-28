@@ -176,6 +176,8 @@ internal static partial class Program
 
         // Les cadrages utilisent une clé calculée à partir du chemin de chaque image.
         // Retrouver les anciens chemins pour les images copiées à côté de l'exécutable.
+        RelocateCrop(Path.Combine(destination, DefaultImageFileName));
+        RelocateCrop(Path.Combine(destination, LegacyImageFileName));
         foreach (string file in ListSlideshowImages(folder ?? Path.Combine(destination, "Diaporama")))
             RelocateCrop(file);
         if (image is not null)

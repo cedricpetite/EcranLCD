@@ -165,6 +165,49 @@ public class ThermalInfoSnapshotTests
     }
 
     [Fact]
+    public void LesCapteursGpuAbsentsNeReprennentPasLaTemperatureDuCoeur()
+    {
+        var readings = ThermalInfo.ReadGpuTemperatures(
+            [("GPU Core", 67), ("GPU Hot Spot", double.NaN), ("GPU Memory", 0), ("GPU VRM", 140)]);
+
+        Assert.Equal((67d, 0d, 0d, 0d, 67d), readings);
+        Assert.Equal((0d, 90d, 75d, 45d, 90d), ThermalInfo.ReadGpuTemperatures(
+            [("GPU Hotspot", 90), ("GPU Memory Junction", 75), ("GPU VRM Temperature", 45)]));
+    }
+
+    [Fact]
+    public void UnCapteurGpuDeSecoursAlimenteLAlarmeSansImiterLeCoeur()
+    {
+        try
+        {
+            ThermalInfo.InvalidateMeasurements();
+            ThermalInfo.ConfigureAlarm(true, 95, 85, 70);
+            var readings = ThermalInfo.ReadGpuTemperatures([("GPU Hotspot", 92)]);
+            var gpu = new ThermalInfo.GpuSnapshot
+            {
+                CoreTemp = readings.Core,
+                HotSpotTemp = readings.HotSpot,
+                FallbackTemperature = readings.Fallback,
+                HasReadings = true,
+            };
+            ThermalInfo.ApplyGpuSnapshot(gpu);
+            ThermalInfo.ApplyMeasurements(10_000, 0, gpu.AlarmTemperature, 0, gpuCoreTemperature: gpu.CoreTemp);
+            ThermalInfo.ApplyMeasurements(15_000, 0, gpu.AlarmTemperature, 0, gpuCoreTemperature: gpu.CoreTemp);
+
+            Assert.Equal(0, ThermalInfo.GpuCoreTemp);
+            Assert.Equal(92, ThermalInfo.GpuHotSpotTemp);
+            Assert.Empty(ThermalInfo.Rows);
+            Assert.Equal(new ThermalInfo.OverheatInfo("GPU", 92, 85), ThermalInfo.GetHealth(15_000).Overheat);
+        }
+        finally
+        {
+            ThermalInfo.InvalidateMeasurements();
+            ThermalInfo.ConfigureAlarm(true, ThermalInfo.DefaultCpuThreshold, ThermalInfo.DefaultGpuThreshold,
+                ThermalInfo.DefaultSsdThreshold);
+        }
+    }
+
+    [Fact]
     public void TemperaturesDeNotification_UtilisentLesCapteursExacts()
     {
         (string Name, double Value)[] readings =

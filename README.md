@@ -6,7 +6,7 @@
 [![langage](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)
 [![écran](https://img.shields.io/badge/%C3%A9cran-LCD%20360%C3%97960-lightgrey)](https://img.shields.io/badge/%C3%A9cran-LCD%20360%C3%97960-lightgrey)
 [![statut](https://img.shields.io/badge/statut-stable-green)](https://img.shields.io/badge/statut-stable-green)
-[![version des sources](https://img.shields.io/badge/sources-v1.14.1-blue)](https://github.com/cedricpetite/EcranLCD/tree/v1.14.1)
+[![version des sources](https://img.shields.io/badge/sources-v1.14.2-blue)](https://github.com/cedricpetite/EcranLCD/tree/v1.14.2)
 [![tests](https://github.com/cedricpetite/EcranLCD/actions/workflows/tests.yml/badge.svg)](https://github.com/cedricpetite/EcranLCD/actions/workflows/tests.yml)
 
 ---
@@ -125,6 +125,7 @@ Le bandeau transparent reste sur la **barre des tâches de l’écran principal 
 
 - **Clic droit → Disposition des écrans…** ouvre les onglets **Écran 1**, **Écran 2**, **Écran 3** et **En jeu**. Chaque écran permet de choisir les tableaux, leur ordre, leur alignement, leur largeur et leur transparence, avec aperçu. L’écran 1 correspond au bureau habituel ; les deux autres proposent des dispositions Réseau et Températures modifiables.
 - **Activer cet écran** inclut l’écran dans la rotation. Deux écrans cochés ou plus alternent dans l’ordre des onglets ; un seul reste fixe. Si tous sont décochés, l’écran 1 reste affiché sans rotation.
+- Une disposition de bureau qui déborde bloque la validation seulement si elle est utilisée. Cela inclut l’écran 1 quand tous les écrans sont décochés.
 - **Durée** règle séparément chaque écran de 5 secondes à 2 minutes (15 secondes par défaut). La rotation conserve le fond et le diaporama.
 - Le décompte se met en pause pendant une partie ou quand le LCD est éteint. La disposition **En jeu** reste prioritaire si le mode performance est actif. Au retour, le décompte reprend sur le même écran avec son temps restant.
 - Le texte conserve ses proportions quand la largeur diminue. À **75 % ou moins**, le **mode compact** réorganise les informations : températures sur une ligne par capteur, débits réseau sous le titre, espace libre et capacité sur une ligne par disque. Les noms longs peuvent être abrégés.
@@ -195,7 +196,7 @@ Chaque intro dure quatre secondes et affiche **« Bonjour Cédric »** avant le 
 
 ## Démarrage rapide
 
-1. Récupérez les [sources de `v1.14.1`](https://github.com/cedricpetite/EcranLCD/tree/v1.14.1) ou l’[archive Windows x64](https://github.com/cedricpetite/EcranLCD/releases/latest), puis suivez la section [Compilation](#compilation) si vous compilez vous-même.
+1. Récupérez les [sources de `v1.14.2`](https://github.com/cedricpetite/EcranLCD/tree/v1.14.2) ou l’[archive Windows x64](https://github.com/cedricpetite/EcranLCD/releases/latest), puis suivez la section [Compilation](#compilation) si vous compilez vous-même.
 2. Lancez `EcranLCD.exe` : l’icône apparaît dans la zone de notification. Windows peut la placer sous `^`.
 3. Créez un profil personnalisé via **Profils → Nouveau profil…** pour modifier le fond d’écran ou la disposition des tableaux.
 4. Réglez **TrafficMonitor** et **Animation de démarrage** depuis le menu. L’option **Lancer au démarrage de Windows** est globale et reste modifiable dans tous les profils.

@@ -91,6 +91,41 @@ public class ProfileBackupTests
     }
 
     [Fact]
+    public void LImportRelogeLesCadragesDesFondsImplicitesEtHistoriques()
+    {
+        string id = Guid.NewGuid().ToString("N");
+        string root = @"Software\EcranLCD-Tests\" + id;
+        string source = root + @"\Source";
+        string target = root + @"\Cible";
+        string folder = Path.Combine(Path.GetTempPath(), "EcranLCD-Sauvegarde-" + id);
+        string oldInstall = Path.Combine(folder, "Ancien");
+        string newInstall = Path.Combine(folder, "Nouveau");
+        Directory.CreateDirectory(newInstall);
+        try
+        {
+            var modernCrop = new ImageCrop(0.1, 0.1, 0.8, 0.9);
+            var legacyCrop = new ImageCrop(0.2, 0.1, 0.8, 0.9);
+            Program.SaveProfileName("Bureau", source);
+            Program.SaveImageCrop(Path.Combine(oldInstall, "defaut.png"), modernCrop, source);
+            Program.SaveImageCrop(Path.Combine(oldInstall, "image.jpg"), legacyCrop, source);
+            string json = Path.Combine(folder, Program.BackupFileName);
+            Program.ExportProfileBackup(json, source, oldInstall);
+
+            Program.ImportProfileBackup(json, target, newInstall);
+
+            using RegistryKey active = Registry.CurrentUser.OpenSubKey(target)!;
+            Assert.Null(active.GetValue("ImagePath"));
+            Assert.Equal(modernCrop, Program.LoadImageCrop(Path.Combine(newInstall, "defaut.png"), target));
+            Assert.Equal(legacyCrop, Program.LoadImageCrop(Path.Combine(newInstall, "image.jpg"), target));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, false);
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public void UnImportInvalideNeModifiePasLesReglages()
     {
         string root = @"Software\EcranLCD-Tests\" + Guid.NewGuid().ToString("N");

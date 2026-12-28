@@ -337,6 +337,36 @@ public class PanelTransparencyTests
     }
 
     [Fact]
+    public void SeulsLesEcransUtilisesDoiventTenirDansLaDisposition()
+    {
+        var compact = Program.DesktopLayout with { Visible = Program.PanelKind.Clock };
+        var overflow = compact with { Visible = Program.PanelKind.All & ~Program.PanelKind.Fps };
+        ScreenRotation.Screen[] screens =
+        [
+            new(overflow, false, 15),
+            new(compact, true, 15),
+            new(compact, false, 15),
+        ];
+        using var form = new LayoutForm(_ => null, 0.5, screens);
+        var validate = Assert.IsType<Button>(form.AcceptButton);
+        var tabs = form.Controls.OfType<TabControl>().Single();
+        CheckBox first = ScreenToggle(0);
+        CheckBox second = ScreenToggle(1);
+
+        Assert.True(validate.Enabled);
+        first.Checked = true;
+        Assert.False(validate.Enabled);
+        first.Checked = false;
+        Assert.True(validate.Enabled);
+        second.Checked = false;
+        Assert.False(validate.Enabled);
+
+        CheckBox ScreenToggle(int index) => tabs.TabPages[index].Controls.OfType<LayoutPane>().Single()
+            .Controls.OfType<FlowLayoutPanel>().SelectMany(panel => panel.Controls.OfType<CheckBox>())
+            .Single(checkBox => checkBox.Text == "Activer cet écran");
+    }
+
+    [Fact]
     public void LesDeuxApercusOntExactementLaMemeTaille()
     {
         using var form = new LayoutForm(_ => null, 0.5);

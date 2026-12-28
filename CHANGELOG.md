@@ -3,6 +3,14 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [1.14.2](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.14.2) - 2026-12-28
+
+### Corrigé
+
+- **Températures GPU** : un capteur absent reste indisponible au lieu d’afficher la température d’un autre capteur. Le repli de l’alarme reste disponible.
+- **Sauvegarde JSON** : l’import reloge les cadrages de `defaut.png` et `image.jpg` si le dossier d’installation change.
+- **Disposition LCD** : un écran désactivé qui déborde ne bloque plus la validation, sauf l’écran 1 lorsqu’il sert de repli.
+
 ## [1.14.1](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.14.1) - 2026-12-28
 
 ### Corrigé
