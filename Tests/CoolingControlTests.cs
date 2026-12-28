@@ -100,6 +100,44 @@ public class CoolingControlTests
     }
 
     [Fact]
+    public async Task LeRetourEnAutomatiqueAttendLeControleurEtSignaleUnEchec()
+    {
+        using var release = new ManualResetEventSlim();
+        var restoring = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failingFan = new FakeFan
+        {
+            Restore = () =>
+            {
+                restoring.SetResult();
+                if (!release.Wait(TimeSpan.FromSeconds(10)))
+                    throw new TimeoutException();
+                throw new IOException("Pilote indisponible.");
+            },
+        };
+        var workingFan = new FakeFan();
+        var pump = new CoolingControl("Pompe", 40, 85);
+        var caseFan = new CoolingControl("Boîtier", 30, 85);
+        pump.Request(60);
+        caseFan.Request(55);
+        pump.Update(new CoolingControl.Reading(failingFan, 60, 2000, 50), false, 1000);
+        caseFan.Update(new CoolingControl.Reading(workingFan, 55, 1200, 50), false, 1000);
+
+        Task<bool> shutdown = Task.Run(() => CoolingHardware.RestoreAutomatic([pump, caseFan]));
+        try
+        {
+            await restoring.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(shutdown.IsCompleted);
+        }
+        finally
+        {
+            release.Set();
+        }
+        Assert.False(await shutdown.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(new int?[] { 55, null }, workingFan.Commands);
+        Assert.Contains("Impossible de rendre la main", pump.TakeWarning());
+    }
+
+    [Fact]
     public void LePilotePeutRestreindreLaPlageManuelle()
     {
         var channel = new CoolingControl("Radeon", 30, 80);
@@ -119,8 +157,13 @@ public class CoolingControlTests
         public float Minimum { get; init; }
         public float Maximum { get; init; } = 100;
         public bool CanRetryAutomatic => true;
+        internal Action? Restore { get; init; }
         internal List<int?> Commands { get; } = new();
         public void SetManual(int percent) => Commands.Add(percent);
-        public void SetAutomatic() => Commands.Add(null);
+        public void SetAutomatic()
+        {
+            Commands.Add(null);
+            Restore?.Invoke();
+        }
     }
 }

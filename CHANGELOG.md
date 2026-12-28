@@ -3,6 +3,13 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [1.14.1](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.14.1) - 2026-12-28
+
+### Corrigé
+
+- **Reconnexion USB** : la détection du LCD ne retient que les périphériques présents et démarrés, même si d’anciens ports COM restent dans le registre.
+- **Refroidissement** : à la fermeture ou au changement de profil, EcranLCD attend la réponse des contrôleurs au retour en automatique. Une restauration non confirmée déclenche un avertissement.
+
 ## [1.14.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.14.0) - 2026-12-28
 
 ### Ajouté

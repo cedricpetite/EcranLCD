@@ -3200,16 +3200,26 @@ internal static partial class Program
     internal static string? FindPanelPort()
     {
         using RegistryKey? usb = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\USB");
-        return FindPanelPort(usb);
+        const uint DeviceStarted = 0x8;
+        return FindPanelPort(usb, instance =>
+            CM_Locate_DevNode(out uint device, instance, 0) == 0
+            && CM_Get_DevNode_Status(out uint status, out _, device, 0) == 0
+            && (status & DeviceStarted) != 0);
     }
 
-    internal static string? FindPanelPort(RegistryKey? usb)
+    [DllImport("cfgmgr32.dll", EntryPoint = "CM_Locate_DevNodeW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint CM_Locate_DevNode(out uint device, string instanceId, uint flags);
+
+    [DllImport("cfgmgr32.dll", ExactSpelling = true)]
+    private static extern uint CM_Get_DevNode_Status(out uint status, out uint problem, uint device, uint flags);
+
+    internal static string? FindPanelPort(RegistryKey? usb, Func<string, bool> isPresent)
     {
         if (usb is null)
             return null;
 
         foreach (string vidKeyName in usb.GetSubKeyNames()
-                     .Where(n => n.StartsWith("VID_33C3", StringComparison.OrdinalIgnoreCase)))
+                     .Where(n => n.StartsWith("VID_33C3&", StringComparison.OrdinalIgnoreCase)))
         {
             using RegistryKey? vidKey = usb.OpenSubKey(vidKeyName);
             if (vidKey is null)
@@ -3218,7 +3228,8 @@ internal static partial class Program
             {
                 using RegistryKey? instanceKey = vidKey.OpenSubKey(instance);
                 using RegistryKey? parameters = instanceKey?.OpenSubKey("Device Parameters");
-                if (parameters?.GetValue("PortName") is string name && name.Length > 0)
+                if (parameters?.GetValue("PortName") is string name && !string.IsNullOrWhiteSpace(name)
+                    && isPresent(@"USB\" + vidKeyName + "\\" + instance))
                     return name;
             }
         }
@@ -8340,6 +8351,7 @@ internal sealed class Renderer : IDisposable
     private readonly object _gate = new();
     private readonly object _frameGate = new();
     private readonly ManualResetEventSlim _stop = new();
+    private readonly TaskCompletionSource<bool> _coolingRestored = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private volatile int _intervalMs;
     private volatile bool _exit;
     private volatile bool _rebuildBase;
@@ -8637,12 +8649,18 @@ internal sealed class Renderer : IDisposable
         }
     }
 
-    public void Dispose()
+    internal Task<bool> StopForShutdown()
     {
         if (_exit)
-            return;
+            return _coolingRestored.Task;
         _exit = true;
         _stop.Set();
+        return _coolingRestored.Task;
+    }
+
+    public void Dispose()
+    {
+        _ = StopForShutdown();
         Thread? thread = _thread;
         if (thread == Thread.CurrentThread)
             return;
@@ -8663,6 +8681,14 @@ internal sealed class Renderer : IDisposable
     {
         if (Interlocked.Exchange(ref _cleaned, 1) != 0)
             return;
+
+        // La restauration doit précéder les libérations qui peuvent bloquer.
+        // Le thread de rendu reste le seul à écrire dans les contrôleurs.
+        bool restored = false;
+        Program.RunCleanup(() => restored = CoolingHardware.RestoreAutomatic(CoolingHardware.Channels),
+            "rendu (retour du refroidissement en automatique)");
+        _coolingRestored.TrySetResult(restored);
+
         Program.RunCleanup(() => _graphics?.Dispose(), "rendu (graphics)");
         _graphics = null;
         lock (_frameGate)
@@ -10776,7 +10802,8 @@ internal sealed class TrayContext : ApplicationContext
         _openDialogs[type] = form;
         try
         {
-            return form.ShowDialog();
+            DialogResult result = form.ShowDialog();
+            return _exiting ? DialogResult.Cancel : result;
         }
         finally
         {
@@ -11027,7 +11054,7 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.AddRange(groups[false].ToArray());
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(new ToolStripMenuItem("Quitter", null, (_, _) => ExitThread()));
+        menu.Items.Add(new ToolStripMenuItem("Quitter", null, (_, _) => Shutdown()));
 
         _tray = new NotifyIcon
         {
@@ -12267,7 +12294,7 @@ internal sealed class TrayContext : ApplicationContext
         try
         {
             Program.ImportProfileBackup(dialog.FileName);
-            RestartApplication(exitOnFailure: true);
+            RestartApplication();
         }
         catch (Exception ex)
         {
@@ -12431,24 +12458,50 @@ internal sealed class TrayContext : ApplicationContext
         }
     }
 
-    // Relance l'application pour appliquer le profil chargé dans le registre.
-    private void RestartApplication(bool exitOnFailure = false)
+    private void RestartApplication() => Shutdown(restart: true);
+
+    private async void Shutdown(bool restart = false)
     {
-        string? exe = Environment.ProcessPath;
-        try
+        if (_exiting)
+            return;
+        _exiting = true;
+        _idle.Stop();
+        _slideshowTimer.Stop();
+        _argbTimer?.Stop();
+        _taskbarMonitorTimer.Stop();
+        _hoverTimer.Stop();
+        FpsSampler.StopCapture();
+        foreach (Form dialog in _openDialogs.Values.ToArray())
+            dialog.Close();
+        if (_tray.ContextMenuStrip is { } menu)
+            menu.Enabled = false;
+
+        Task<bool> restoration = _renderer.StopForShutdown();
+        if (await Task.WhenAny(restoration, Task.Delay(Program.ThreadJoinTimeout)) != restoration)
+            ShowBalloon("Fermeture en attente : le pilote doit rendre la main au refroidissement.", ToolTipIcon.Warning);
+        if (!await restoration)
         {
-            if (string.IsNullOrEmpty(exe))
-                throw new InvalidOperationException("Chemin de l'application introuvable.");
-            Process.Start(CreateProfileRestartInfo(exe, _portName, _quality));
-        }
-        catch (Exception ex)
-        {
-            Program.WriteLog("profil (redémarrage) : " + ex.Message);
-            MessageBox.Show("Le profil est enregistré, mais le redémarrage automatique a échoué :\n"
-                + ex.Message + "\nRedémarrez EcranLCD pour l'appliquer.", "EcranLCD",
+            Program.WriteLog("Refroidissement : retour en automatique non confirmé à la fermeture.");
+            MessageBox.Show("Le retour du refroidissement en automatique n’a pas pu être confirmé.\n"
+                + "Vérifiez les consignes dans le contrôleur du matériel.", "EcranLCD",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            if (!exitOnFailure)
-                return;
+        }
+
+        if (restart)
+        {
+            try
+            {
+                string exe = Environment.ProcessPath
+                    ?? throw new InvalidOperationException("Chemin de l'application introuvable.");
+                using Process? child = Process.Start(CreateProfileRestartInfo(exe, _portName, _quality));
+            }
+            catch (Exception ex)
+            {
+                Program.WriteLog("profil (redémarrage) : " + ex.Message);
+                MessageBox.Show("Le profil est enregistré, mais le redémarrage automatique a échoué :\n"
+                    + ex.Message + "\nRedémarrez EcranLCD pour l'appliquer.", "EcranLCD",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
         ExitThread();
     }

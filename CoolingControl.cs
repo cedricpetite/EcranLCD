@@ -156,13 +156,12 @@ internal sealed class CoolingControl(string label, int minimum, double temperatu
         if (_owner is null)
             return true;
 
-        // LHM modifie son mode interne avant l'appel au pilote. Si cet appel
-        // a échoué, rappeler SetDefault dans ce même mode ne réessaie rien.
-        if (_restorePending && !_owner.CanRetryAutomatic)
-            return false;
-
         try
         {
+            // LHM modifie son mode interne avant l'appel au pilote. Si cet appel
+            // a échoué, rappeler SetDefault dans ce même mode ne réessaie rien.
+            if (_restorePending && !_owner.CanRetryAutomatic)
+                return false;
             _owner.SetAutomatic();
             _owner = null;
             _confirmed = false;
@@ -256,10 +255,16 @@ internal static class CoolingHardware
         public void SetAutomatic() => control.SetDefault();
     }
 
+    internal static bool RestoreAutomatic(IEnumerable<CoolingControl> channels)
+    {
+        bool restored = true;
+        foreach (CoolingControl channel in channels)
+            restored &= channel.RestoreAutomatic();
+        return restored;
+    }
+
     internal static void Close()
     {
-        foreach (CoolingControl channel in Channels)
-            channel.RestoreAutomatic();
         AdlxFanControl? radeon = _radeonControl;
         _radeonControl = null;
         radeon?.Dispose();

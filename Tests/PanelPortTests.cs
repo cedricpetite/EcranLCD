@@ -18,7 +18,8 @@ public class PanelPortTests
                 @"VID_33C3&PID_1234\Instance\Device Parameters");
             parameters.SetValue("PortName", "COM42");
 
-            Assert.Equal("COM42", Program.FindPanelPort(usb));
+            Assert.Equal("COM42", Program.FindPanelPort(usb,
+                instance => instance == @"USB\VID_33C3&PID_1234\Instance"));
         }
         finally
         {
@@ -36,8 +37,30 @@ public class PanelPortTests
             using RegistryKey other = usb.CreateSubKey(@"VID_1234&PID_5678\Instance\Device Parameters");
             other.SetValue("PortName", "COM99");
 
-            Assert.Null(Program.FindPanelPort(usb));
-            Assert.Null(Program.FindPanelPort(null));
+            Assert.Null(Program.FindPanelPort(usb, _ => true));
+            Assert.Null(Program.FindPanelPort(null, _ => true));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, false);
+        }
+    }
+
+    [Fact]
+    public void LaReconnexionIgnoreLesAnciensPortsDuLcd()
+    {
+        string root = NewRoot();
+        try
+        {
+            using RegistryKey usb = Registry.CurrentUser.CreateSubKey(root);
+            using RegistryKey ancien = usb.CreateSubKey(@"VID_33C3&PID_1234\01\Device Parameters");
+            ancien.SetValue("PortName", "COM41");
+            using RegistryKey nouveau = usb.CreateSubKey(@"VID_33C3&PID_1234\02\Device Parameters");
+            nouveau.SetValue("PortName", "COM42");
+
+            Assert.Null(Program.FindPanelPort(usb, _ => false));
+            Assert.Equal("COM42", Program.FindPanelPort(usb,
+                instance => instance == @"USB\VID_33C3&PID_1234\02"));
         }
         finally
         {
