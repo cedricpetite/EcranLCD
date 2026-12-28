@@ -291,7 +291,7 @@ internal static class Ui
 // Protocole réel, relevé sur l'application d'origine :
 //   ouverture 9600 8N1 + DTR, F0 A5 5A 0F (l'écran renvoie son n° de série),
 //   AA BB 64 CC DD (mode affichage), puis JPEG baseline brut en continu.
-internal static class Program
+internal static partial class Program
 {
     internal const int PanelWidth = 360;
     internal const int PanelHeight = 960;
@@ -4366,14 +4366,14 @@ internal static class Program
         || name.Equals("Stats", StringComparison.OrdinalIgnoreCase);
 
     private static ProfileSnapshot ReadProfileSnapshot(RegistryKey key, bool root,
-        bool skipLegacyTraffic = false)
+        bool skipLegacyTraffic = false, bool filterSettings = true)
     {
         var snapshot = new ProfileSnapshot();
         foreach (string name in key.GetValueNames())
         {
-            if (name.Equals("ProfileName", StringComparison.OrdinalIgnoreCase)
+            if (filterSettings && (name.Equals("ProfileName", StringComparison.OrdinalIgnoreCase)
                 || (root && name.Equals("StartupEnabled", StringComparison.OrdinalIgnoreCase))
-                || (skipLegacyTraffic && name.Equals("DailyTraffic", StringComparison.OrdinalIgnoreCase)))
+                || (skipLegacyTraffic && name.Equals("DailyTraffic", StringComparison.OrdinalIgnoreCase))))
                 continue;
             object value = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames)
                 ?? throw new IOException("Impossible de lire la valeur de profil « " + name + " ».");
@@ -4382,14 +4382,14 @@ internal static class Program
 
         foreach (string name in key.GetSubKeyNames())
         {
-            if (root && IsSharedSubKey(name))
+            if (filterSettings && root && IsSharedSubKey(name))
                 continue;
             using RegistryKey? child = key.OpenSubKey(name);
             if (child is not null)
             {
                 bool skipTraffic = root
                     && name.Equals("TaskbarMonitor", StringComparison.OrdinalIgnoreCase);
-                snapshot.SubKeys.Add(name, ReadProfileSnapshot(child, root: false, skipTraffic));
+                snapshot.SubKeys.Add(name, ReadProfileSnapshot(child, root: false, skipTraffic, filterSettings));
             }
         }
         return snapshot;
@@ -4399,20 +4399,20 @@ internal static class Program
         bool preserveProfileName, bool preserveSharedSubKeys, bool preserveStartup = false)
     {
         ReplaceActiveProfileValues(key, snapshot.Values, preserveProfileName, preserveStartup,
-            () => ReplaceProfileSubKeys(key, snapshot.SubKeys, preserveSharedSubKeys));
+            () => ReplaceProfileSubKeys(key, snapshot.SubKeys, preserveSharedSubKeys ? IsSharedSubKey : null));
     }
 
     private static void ReplaceProfileSubKeys(RegistryKey key,
-        IReadOnlyDictionary<string, ProfileSnapshot> desired, bool preserveSharedSubKeys)
+        IReadOnlyDictionary<string, ProfileSnapshot> desired, Func<string, bool>? preserveSubKey)
     {
         var previous = new Dictionary<string, ProfileSnapshot>(StringComparer.OrdinalIgnoreCase);
         foreach (string name in key.GetSubKeyNames())
         {
-            if (preserveSharedSubKeys && IsSharedSubKey(name))
+            if (preserveSubKey?.Invoke(name) == true)
                 continue;
             using RegistryKey? child = key.OpenSubKey(name);
             if (child is not null)
-                previous.Add(name, ReadProfileSnapshot(child, root: false));
+                previous.Add(name, ReadProfileSnapshot(child, root: false, filterSettings: false));
         }
 
         try
@@ -4434,7 +4434,7 @@ internal static class Program
             var errors = new List<Exception> { error };
             foreach (string name in key.GetSubKeyNames().ToArray())
             {
-                if (preserveSharedSubKeys && IsSharedSubKey(name))
+                if (preserveSubKey?.Invoke(name) == true)
                     continue;
                 if (!previous.ContainsKey(name) && !desired.ContainsKey(name))
                     continue;
@@ -12128,8 +12128,66 @@ internal sealed class TrayContext : ApplicationContext
             Enabled = canEdit
         });
         parent.DropDownItems.Add(new ToolStripSeparator());
+        parent.DropDownItems.Add(new ToolStripMenuItem("Exporter la sauvegarde…",
+            null, (_, _) => ExportProfileBackup()));
+        parent.DropDownItems.Add(new ToolStripMenuItem("Importer la sauvegarde…",
+            null, (_, _) => ImportProfileBackup()));
+        parent.DropDownItems.Add(new ToolStripSeparator());
         parent.DropDownItems.Add(new ToolStripMenuItem("Réinitialiser les paramètres par défaut…",
             null, (_, _) => ResetAllSettings()));
+    }
+
+    private void ExportProfileBackup()
+    {
+        using var dialog = new SaveFileDialog
+        {
+            Title = "Exporter la sauvegarde EcranLCD",
+            InitialDirectory = AppContext.BaseDirectory,
+            FileName = Program.BackupFileName,
+            Filter = "Sauvegarde JSON (*.json)|*.json",
+            DefaultExt = "json",
+        };
+        if (dialog.ShowDialog() != DialogResult.OK)
+            return;
+
+        try
+        {
+            Program.ExportProfileBackup(dialog.FileName);
+            ShowBalloon("Sauvegarde exportée : " + dialog.FileName, ToolTipIcon.Info);
+        }
+        catch (Exception ex)
+        {
+            Program.WriteLog("sauvegarde (exportation) : " + ex.Message);
+            ShowBalloon("Impossible d’exporter la sauvegarde : " + ex.Message, ToolTipIcon.Warning);
+        }
+    }
+
+    private void ImportProfileBackup()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Importer la sauvegarde EcranLCD",
+            InitialDirectory = AppContext.BaseDirectory,
+            Filter = "Sauvegarde JSON (*.json)|*.json",
+            CheckFileExists = true,
+        };
+        if (dialog.ShowDialog() != DialogResult.OK
+            || MessageBox.Show("Les profils portant le même nom seront remplacés. Les autres seront conservés.\n\n"
+                + "EcranLCD restaurera le profil actif et l’option de démarrage avec Windows, puis redémarrera.",
+                "Importer la sauvegarde", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+            return;
+
+        try
+        {
+            Program.ImportProfileBackup(dialog.FileName);
+            RestartApplication(exitOnFailure: true);
+        }
+        catch (Exception ex)
+        {
+            Program.WriteLog("sauvegarde (importation) : " + ex.Message);
+            MessageBox.Show("Impossible d’importer la sauvegarde :\n" + ex.Message,
+                "Importer la sauvegarde", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void SaveCurrentProfile()
@@ -12266,7 +12324,7 @@ internal sealed class TrayContext : ApplicationContext
     }
 
     // Relance l'application pour appliquer le profil chargé dans le registre.
-    private void RestartApplication()
+    private void RestartApplication(bool exitOnFailure = false)
     {
         string? exe = Environment.ProcessPath;
         try
@@ -12281,7 +12339,8 @@ internal sealed class TrayContext : ApplicationContext
             MessageBox.Show("Le profil est enregistré, mais le redémarrage automatique a échoué :\n"
                 + ex.Message + "\nRedémarrez EcranLCD pour l'appliquer.", "EcranLCD",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
+            if (!exitOnFailure)
+                return;
         }
         ExitThread();
     }
