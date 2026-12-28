@@ -6,7 +6,7 @@
 [![langage](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)
 [![écran](https://img.shields.io/badge/%C3%A9cran-LCD%20360%C3%97960-lightgrey)](https://img.shields.io/badge/%C3%A9cran-LCD%20360%C3%97960-lightgrey)
 [![statut](https://img.shields.io/badge/statut-stable-green)](https://img.shields.io/badge/statut-stable-green)
-[![version des sources](https://img.shields.io/badge/sources-v1.14.5-blue)](https://github.com/cedricpetite/EcranLCD/tree/v1.14.5)
+[![version des sources](https://img.shields.io/badge/sources-v1.14.6-blue)](https://github.com/cedricpetite/EcranLCD/tree/v1.14.6)
 [![tests](https://github.com/cedricpetite/EcranLCD/actions/workflows/tests.yml/badge.svg)](https://github.com/cedricpetite/EcranLCD/actions/workflows/tests.yml)
 
 ---
@@ -88,7 +88,7 @@ Le bandeau transparent reste sur la **barre des tâches de l’écran principal 
 - **Clic droit → Refroidissement** : choix indépendant entre **Automatique** et **Vitesse manuelle…** pour le ventilateur général, la pompe et la Radeon RX 9060 XT. Le menu indique les mesures disponibles en pourcentage et en tr/min. En manuel, le curseur et le champ numérique règlent la même consigne.
 - Le pilotage utilise les canaux 2 et 3 de la carte ASRock B660 Steel Legend et l’interface ADLX du pilote AMD pour la Radeon. Fermer FanControl avant de passer en manuel : les deux applications ne doivent pas régler les mêmes canaux.
 - Lors d’une fermeture ou d’un changement de profil, EcranLCD attend la réponse des contrôleurs au retour en automatique. Si le pilote refuse la restauration, un avertissement s’affiche.
-- Les consignes manuelles suivent le profil actif et sont réappliquées au lancement ou au changement de profil. Le profil « Par défaut » verrouille le menu et laisse les canaux en automatique. Les consignes minimales sont de 30 % pour les ventilateurs et de 40 % pour la pompe, avec la plage du pilote. EcranLCD rend la main au contrôleur en cas de température excessive, de retour RPM incohérent ou lors d’une fermeture normale. Un arrêt brutal du processus ne permet pas de garantir cette restauration.
+- Les consignes manuelles suivent le profil actif et sont réappliquées au lancement ou au changement de profil. Le profil « Par défaut » verrouille le menu et laisse les canaux en automatique. Les consignes minimales sont de 30 % pour les ventilateurs et de 40 % pour la pompe, avec la plage du pilote. EcranLCD rend la main au contrôleur en cas de température excessive, de retour RPM incohérent, lors d’une fermeture normale ou à la fin de la session Windows (déconnexion, arrêt, redémarrage). Un arrêt brutal du processus ou un pilote bloqué ne permettent pas de garantir cette restauration.
 
 ### 🎮 FPS du jeu
 
@@ -197,7 +197,7 @@ Chaque intro dure quatre secondes et affiche **« Bonjour Cédric »** avant le 
 
 ## Démarrage rapide
 
-1. Récupérez les [sources de `v1.14.5`](https://github.com/cedricpetite/EcranLCD/tree/v1.14.5) ou l’[archive Windows x64](https://github.com/cedricpetite/EcranLCD/releases/latest), puis suivez la section [Compilation](#compilation) si vous compilez vous-même.
+1. Récupérez les [sources de `v1.14.6`](https://github.com/cedricpetite/EcranLCD/tree/v1.14.6) ou l’[archive Windows x64](https://github.com/cedricpetite/EcranLCD/releases/latest), puis suivez la section [Compilation](#compilation) si vous compilez vous-même.
 2. Lancez `EcranLCD.exe` : l’icône apparaît dans la zone de notification. Windows peut la placer sous `^`.
 3. Créez un profil personnalisé via **Profils → Nouveau profil…** pour modifier le fond d’écran ou la disposition des tableaux.
 4. Réglez **TrafficMonitor** et **Animation de démarrage** depuis le menu. L’option **Lancer au démarrage de Windows** est globale et reste modifiable dans tous les profils.

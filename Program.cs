@@ -763,15 +763,17 @@ internal static partial class Program
 
     private static readonly object LogGate = new();
 
+    // Les tests le redirigent pour ne pas écrire dans le journal de l'utilisateur.
+    internal static string LogDirectory { get; set; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EcranLCD");
+
     // Journal minimal : une ligne par nouvelle erreur, dans %LOCALAPPDATA%\EcranLCD.
     internal static void WriteLog(string message)
     {
         try
         {
-            string dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EcranLCD");
-            Directory.CreateDirectory(dir);
-            WriteLogToFile(Path.Combine(dir, "ecranlcd.log"), message);
+            Directory.CreateDirectory(LogDirectory);
+            WriteLogToFile(Path.Combine(LogDirectory, "ecranlcd.log"), message);
         }
         catch
         {
@@ -10694,6 +10696,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly Renderer _renderer;
     private string[] _ignoredGameApplications;
     private readonly Control _marshal;
+    private readonly SessionEndWindow _sessionEnd;
     private volatile bool _exiting;
     private string _argbMode;
     private bool _argbOff;
@@ -11059,6 +11062,7 @@ internal sealed class TrayContext : ApplicationContext
             _lcd.PlayStartupAnimation(selectedStyle);
         _lcd.Start();
         _renderer.Start();
+        _sessionEnd = new SessionEndWindow(EndSession);
         _idle.Start();
 
         // Reprend le diaporama mémorisé si son dossier contient encore des images.
@@ -12455,6 +12459,16 @@ internal sealed class TrayContext : ApplicationContext
         ExitThread();
     }
 
+    // Windows peut arrêter le processus dès le retour de cette méthode : le
+    // refroidissement passe donc en premier, sans message ni attente asynchrone.
+    private void EndSession()
+    {
+        _exiting = true;
+        if (!SessionEndWindow.WaitForRestoration(_renderer.StopForShutdown(), Program.ThreadJoinTimeout))
+            Program.WriteLog("Refroidissement : retour en automatique non confirmé à la fin de session.");
+        ExitThread();
+    }
+
     internal static ProcessStartInfo CreateProfileRestartInfo(string exe, string? portName, int quality)
     {
         var start = new ProcessStartInfo
@@ -13124,6 +13138,7 @@ internal sealed class TrayContext : ApplicationContext
         _lcd.Dispose();
         _tray.Dispose();
         _marshal.Dispose();
+        _sessionEnd.Dispose();
         _iconOn.Dispose();
         _iconOff.Dispose();
         base.ExitThreadCore();

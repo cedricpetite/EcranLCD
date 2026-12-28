@@ -3,6 +3,13 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [1.14.6](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.14.6) - 2026-12-28
+
+### Corrigé
+
+- **Refroidissement** : à la déconnexion, à l’arrêt ou au redémarrage de Windows, EcranLCD rend la main au contrôle automatique avant de se fermer. Le trafic du jour est aussi enregistré.
+- **Journal** : les tests automatisés n’écrivent plus dans le journal de l’utilisateur.
+
 ## [1.14.5](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.14.5) - 2026-12-28
 
 ### Corrigé
