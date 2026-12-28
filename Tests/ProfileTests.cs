@@ -482,6 +482,46 @@ public class ProfileTests
     }
 
     [Fact]
+    public void DupliquerLeProfilCopieLesReglagesActifsEtActiveLaCopie()
+    {
+        string root = NewRoot();
+        try
+        {
+            using RegistryKey active = Registry.CurrentUser.CreateSubKey(root);
+            active.SetValue("ProfileName", "Bureau");
+            active.SetValue("PanelWidthPercent", 80);
+            active.SetValue("StartupEnabled", 1);
+            using (RegistryKey monitor = active.CreateSubKey("TaskbarMonitor"))
+            {
+                monitor.SetValue("Visible", 1);
+                monitor.SetValue("DailyTraffic", "2026-12-28 123");
+            }
+            using (RegistryKey saved = active.CreateSubKey(@"Profiles\Bureau"))
+                saved.SetValue("PanelWidthPercent", 90);
+
+            Assert.Throws<ArgumentException>(() =>
+                Program.CreateAndActivateProfile("bureau", root, duplicateCurrent: true));
+            Program.CreateAndActivateProfile("Copie", root, duplicateCurrent: true);
+
+            Assert.Equal("Copie", Program.LoadProfileName(root));
+            Assert.Equal(80, active.GetValue("PanelWidthPercent"));
+            Assert.Equal(1, active.GetValue("StartupEnabled"));
+            using RegistryKey original = active.OpenSubKey(@"Profiles\Bureau")!;
+            Assert.Equal(80, original.GetValue("PanelWidthPercent"));
+            using RegistryKey copy = active.OpenSubKey(@"Profiles\Copie")!;
+            Assert.Equal(80, copy.GetValue("PanelWidthPercent"));
+            Assert.Null(copy.GetValue("StartupEnabled"));
+            using RegistryKey copyMonitor = copy.OpenSubKey("TaskbarMonitor")!;
+            Assert.Equal(1, copyMonitor.GetValue("Visible"));
+            Assert.Null(copyMonitor.GetValue("DailyTraffic"));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, false);
+        }
+    }
+
+    [Fact]
     public void ChargementDeProfil_AvecActivation_EnregistreLeNomEtLesValeurs()
     {
         string root = NewRoot();

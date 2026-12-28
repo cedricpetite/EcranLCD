@@ -4190,7 +4190,7 @@ internal static class Program
     internal static bool IsDefaultProfile(string name) =>
         string.Equals(name, DefaultProfileName, StringComparison.OrdinalIgnoreCase);
 
-    internal static string? ValidateProfileName(string? name)
+    internal static string? ValidateProfileName(string? name, string? sourceProfile = null)
     {
         string value = name?.Trim() ?? string.Empty;
         if (value.Length == 0)
@@ -4203,6 +4203,8 @@ internal static class Program
             return "Le nom ne peut pas contenir de barre oblique inversée.";
         if (value.EndsWith('.') || value.EndsWith(' '))
             return "Le nom ne peut pas se terminer par un point ou une espace.";
+        if (string.Equals(value, sourceProfile, StringComparison.OrdinalIgnoreCase))
+            return "Choisissez un nom différent de celui du profil en cours.";
         return null;
     }
 
@@ -4267,14 +4269,23 @@ internal static class Program
         SaveProfileSnapshot(name, ReadProfileSnapshot(active, root: true), root);
     }
 
-    internal static void CreateAndActivateProfile(string name, string? root = null)
+    internal static void CreateAndActivateProfile(string name, string? root = null, bool duplicateCurrent = false)
     {
-        if (ValidateProfileName(name) is { } error)
+        string current = LoadProfileName(root);
+        if (ValidateProfileName(name, duplicateCurrent ? current : null) is { } error)
             throw new ArgumentException(error, nameof(name));
         name = name.Trim();
 
-        SnapshotActiveToProfile(LoadProfileName(root), root);
-        SaveProfileSnapshot(name, DefaultProfileSettings(), root);
+        ProfileSnapshot snapshot = DefaultProfileSettings();
+        if (!IsDefaultProfile(current))
+        {
+            using RegistryKey active = Registry.CurrentUser.CreateSubKey(ResolveSettingsPath(root));
+            ProfileSnapshot currentSettings = ReadProfileSnapshot(active, root: true);
+            SaveProfileSnapshot(current, currentSettings, root);
+            if (duplicateCurrent)
+                snapshot = currentSettings;
+        }
+        SaveProfileSnapshot(name, snapshot, root);
         if (!LoadProfileIntoActive(name, root, activate: true))
             throw new IOException("Impossible de charger le nouveau profil « " + name + " ».");
     }
@@ -12102,14 +12113,16 @@ internal sealed class TrayContext : ApplicationContext
         }
 
         parent.DropDownItems.Add(new ToolStripSeparator());
-        parent.DropDownItems.Add(new ToolStripMenuItem("Enregistrer les réglages actuels",
+        parent.DropDownItems.Add(new ToolStripMenuItem("Nouveau profil…",
+            null, (_, _) => CreateProfile()));
+        parent.DropDownItems.Add(new ToolStripMenuItem("Enregistrer le profil en cours…",
             null, (_, _) => SaveCurrentProfile())
         {
             Enabled = canEdit
         });
-        parent.DropDownItems.Add(new ToolStripMenuItem("Nouveau profil…",
-            null, (_, _) => CreateProfile()));
-        parent.DropDownItems.Add(new ToolStripMenuItem("Supprimer le profil actuel…",
+        parent.DropDownItems.Add(new ToolStripMenuItem("Dupliquer le profil en cours…",
+            null, (_, _) => CreateProfile(duplicateCurrent: true)));
+        parent.DropDownItems.Add(new ToolStripMenuItem("Supprimer le profil en cours…",
             null, (_, _) => DeleteCurrentProfile())
         {
             Enabled = canEdit
@@ -12134,11 +12147,12 @@ internal sealed class TrayContext : ApplicationContext
         }
     }
 
-    private void CreateProfile()
+    private void CreateProfile(bool duplicateCurrent = false)
     {
         if (FocusOpenDialog<ProfileNameForm>())
             return;
-        using var form = new ProfileNameForm();
+        string current = Program.LoadProfileName();
+        using var form = new ProfileNameForm(duplicateCurrent ? current : null);
         if (ShowDialogOnce(form) != DialogResult.OK)
             return;
 
@@ -12146,20 +12160,22 @@ internal sealed class TrayContext : ApplicationContext
         try
         {
             bool exists = Program.ProfileExists(name)
-                || string.Equals(name, Program.LoadProfileName(), StringComparison.OrdinalIgnoreCase);
+                || string.Equals(name, current, StringComparison.OrdinalIgnoreCase);
+            string settings = duplicateCurrent ? "les réglages du profil en cours" : "les réglages par défaut";
             if (exists
                 && MessageBox.Show("Le profil « " + name + " » existe déjà.\n"
-                    + "Le remplacer par les réglages par défaut ?", "EcranLCD",
+                    + "Le remplacer par " + settings + " ?", "EcranLCD",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
-            Program.CreateAndActivateProfile(name);
+            Program.CreateAndActivateProfile(name, duplicateCurrent: duplicateCurrent);
             RestartApplication();
         }
         catch (Exception ex)
         {
             Program.WriteLog("profil (création) : " + ex.Message);
-            ShowBalloon("Impossible de créer le profil : " + ex.Message, ToolTipIcon.Warning);
+            string action = duplicateCurrent ? "dupliquer" : "créer";
+            ShowBalloon("Impossible de " + action + " le profil : " + ex.Message, ToolTipIcon.Warning);
         }
     }
 
@@ -14457,7 +14473,7 @@ internal sealed class CaptureFrameForm : Form
     }
 }
 
-// Saisie du nom d'un nouveau profil (ou d'un profil à remplacer).
+// Saisie du nom pour créer ou dupliquer un profil.
 internal sealed class ProfileNameForm : Form
 {
     private readonly TextBox _name;
@@ -14465,9 +14481,9 @@ internal sealed class ProfileNameForm : Form
 
     public string ProfileName => _name.Text.Trim();
 
-    public ProfileNameForm()
+    public ProfileNameForm(string? sourceProfile = null)
     {
-        Text = "Nouveau profil";
+        Text = sourceProfile is null ? "Nouveau profil" : "Dupliquer le profil en cours";
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -14494,7 +14510,7 @@ internal sealed class ProfileNameForm : Form
             ForeColor = Color.FromArgb(220, 220, 228),
             BorderStyle = BorderStyle.FixedSingle,
             Font = new Font("Segoe UI", 9.5f),
-            Text = "Nouveau profil",
+            Text = sourceProfile is null ? "Nouveau profil" : "Copie de " + sourceProfile,
         };
         Controls.Add(_name);
 
@@ -14511,7 +14527,7 @@ internal sealed class ProfileNameForm : Form
         validate.Location = new Point(176, 108);
         validate.Click += (_, _) =>
         {
-            string? error = Program.ValidateProfileName(_name.Text);
+            string? error = Program.ValidateProfileName(_name.Text, sourceProfile);
             if (error is not null)
             {
                 _error.Text = error;
