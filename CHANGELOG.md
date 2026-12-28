@@ -3,6 +3,14 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [1.14.3](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.14.3) - 2026-12-28
+
+### Corrigé
+
+- **Aperçu LCD** : la composition se fait en arrière-plan ; un relevé lent ne bloque plus l’édition de la disposition.
+- **Graphique FPS** : la courbe, le nom du jeu et les statistiques sont lus ensemble. Le passage à un autre jeu efface aussi le dernier compteur.
+- **Mode jeu** : seule la zone cliente compte pour la détection du plein écran. Les applications courantes hors jeu sont ignorées et chaque profil peut ajouter ses propres exclusions.
+
 ## [1.14.2](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.14.2) - 2026-12-28
 
 ### Corrigé

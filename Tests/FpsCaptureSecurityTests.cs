@@ -11,6 +11,38 @@ public class FpsCaptureSecurityTests
     private const string ValidPipe = "EcranLCD-fps-123-" + GuidN;
 
     [Fact]
+    public void LeGraphiqueGardeUnInstantaneCoherentApresUnChangementDeJeu()
+    {
+        try
+        {
+            var first = new GameDetection.Game(123, "Premier", DateTime.UnixEpoch);
+            FpsSampler.UpdateGame(first);
+            FpsSampler.Push(80);
+            FpsSampler.Push(140);
+            double[] previousValues = new double[TimeHistory.Capacity];
+            var previous = FpsSampler.ReadChart(previousValues);
+
+            Assert.True(FpsSampler.UpdateGame(new GameDetection.Game(123, "Second", DateTime.UnixEpoch.AddSeconds(1))));
+            double[] currentValues = new double[TimeHistory.Capacity];
+            var current = FpsSampler.ReadChart(currentValues);
+
+            Assert.Equal("Premier", previous.GameName);
+            Assert.Equal(140, previous.Fps);
+            Assert.Equal(new double[] { 80, 140 }, previousValues[..previous.Count]);
+            Assert.Equal("Second", current.GameName);
+            Assert.Equal(0, current.Fps);
+            Assert.Equal(0, current.Count);
+            Assert.Equal(default, current.Stats);
+            FpsSampler.UpdateGame(null);
+            Assert.False(FpsSampler.ReadChart(currentValues).Playing);
+        }
+        finally
+        {
+            FpsSampler.UpdateGame(null);
+        }
+    }
+
+    [Fact]
     public void CapturePipeName_AccepteUniquementLeFormatGenere()
     {
         Assert.True(FpsCapture.IsValidCapturePipeName(ValidPipe));

@@ -1868,10 +1868,13 @@ internal static partial class Program
 
         using var near = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
 
-        bool playing = FpsSampler.GameActive;
+        Span<double> fpsValues = stackalloc double[TimeHistory.Capacity];
+        FpsSampler.ChartSnapshot chart = FpsSampler.ReadChart(fpsValues);
+        ReadOnlySpan<double> history = fpsValues[..chart.Count];
+        bool playing = chart.Playing;
         DrawPanelText(g, compact ? "FPS" : "FPS du jeu", titleFont, headerBrush,
             new RectangleF(20, top + 6, 80, 18), near);
-        DrawPanelText(g, playing ? FpsSampler.GameName : "En attente d’un jeu", scaleFont, scaleBrush,
+        DrawPanelText(g, playing ? chart.GameName : "En attente d’un jeu", scaleFont, scaleBrush,
             new RectangleF(compact ? 80 : 100, top + 6, compact ? 260 : 240, 18), near);
 
         var graph = new RectangleF(graphLeft, top + graphTopOffset, graphWidth, graphHeight);
@@ -1879,10 +1882,9 @@ internal static partial class Program
         float rightEdge = graph.Right;
 
         // Échelle 0-200 FPS par défaut, agrandie par pas de 50 si le jeu la dépasse.
-        int count = playing ? FpsSampler.Count : 0;
         double peak = 0;
-        for (int i = 0; i < count; i++)
-            peak = Math.Max(peak, FpsSampler.At(i));
+        foreach (double value in history)
+            peak = Math.Max(peak, value);
         double max = Math.Max(FpsGraphMax, Math.Ceiling(peak / 50.0) * 50);
 
         Pen grid = Ui.GridPen;
@@ -1895,21 +1897,21 @@ internal static partial class Program
             g.DrawLine(grid, graphLeft, bottom, rightEdge, bottom);
         }
 
-        if (count > 1)
-            DrawFpsArea(g, count, graph, max);
+        if (history.Length > 1)
+            DrawFpsArea(g, history, chart.Fps, graph, max);
         else
             g.DrawLine(Ui.FlatPen, graphLeft, bottom - 1, rightEdge, bottom - 1);
 
-        if (playing && !FpsSampler.Capturing)
+        if (playing && !chart.Capturing)
             DrawPanelText(g, "capture inactive", scaleFont, scaleBrush,
                 new RectangleF(graphLeft, graph.Top + 1, compact ? 240 : 120, 10), near);
 
         // Nombre de FPS en filigrane jaune au centre du graphique.
         if (playing)
-            DrawFpsWatermark(g, graph, graphHeight);
+            DrawFpsWatermark(g, graph, graphHeight, chart.Fps);
 
         // Statistiques de la partie : moyenne, 1 % low, 0,1 % low et minimum.
-        FpsSampler.SessionStats stats = playing ? FpsSampler.Stats() : default;
+        FpsSampler.SessionStats stats = chart.Stats;
         Font statsFont = Ui.Small;
         string statsText = "aucune image mesurée";
         if (stats.Average > 0)
@@ -1929,21 +1931,19 @@ internal static partial class Program
 
     // Remplit l'aire sous la courbe des FPS puis trace la courbe, colorée selon le
     // nombre d'images par seconde (vert ≥ 60, ambre 30-60, rouge < 30).
-    private static void DrawFpsArea(Graphics g, int count, RectangleF graph, double max)
+    private static void DrawFpsArea(Graphics g, ReadOnlySpan<double> values, double fps, RectangleF graph, double max)
     {
+        int count = values.Length;
         var points = new PointF[count];
-        var values = new double[count];
         float step = (graph.Width - 1f) / (count - 1);
         for (int i = 0; i < count; i++)
         {
-            double v = FpsSampler.At(i);
-            values[i] = v;
             float x = graph.Left + i * step;
-            float y = graph.Bottom - (float)(v / max * (graph.Height - 2));
+            float y = graph.Bottom - (float)(values[i] / max * (graph.Height - 2));
             points[i] = new PointF(x, Math.Clamp(y, graph.Top, graph.Bottom - 1f));
         }
 
-        Color color = FpsColor(FpsSampler.Now);
+        Color color = FpsColor(fps);
         using (var area = new GraphicsPath())
         {
             area.AddLines(points);
@@ -1999,9 +1999,8 @@ internal static partial class Program
 
     // Le dessin et le remplacement de la police sont dans le même verrou : une police
     // ne peut pas être libérée pendant qu'un autre thread l'utilise.
-    private static void DrawFpsWatermark(Graphics g, RectangleF graph, float graphHeight)
+    private static void DrawFpsWatermark(Graphics g, RectangleF graph, float graphHeight, double fps)
     {
-        double fps = FpsSampler.Now;
         if (fps <= 0)
             return;
 
@@ -7443,15 +7442,6 @@ internal static class FpsSampler
     private static long _lastFrameStamp;
     private static readonly object Gate = new();
 
-    // Applications plein écran qui ne sont pas des jeux.
-    private static readonly string[] Ignored =
-    {
-        "explorer", "dwm", "LockApp", "ShellExperienceHost", "StartMenuExperienceHost",
-        "SearchHost", "TextInputHost", "ApplicationFrameHost",
-        "chrome", "msedge", "firefox", "opera", "brave", "vlc", "mpv", "potplayermini64",
-        "SnippingTool",
-    };
-
     private static double _now;
     private static string _gameName = "";
     private static int _watchPid;
@@ -7475,31 +7465,24 @@ internal static class FpsSampler
 
     internal readonly record struct SessionStats(double Average, double Low1, double Low01, double Min);
 
-    internal static double Now
-    {
-        get { lock (Gate) return _now; }
-    }
+    internal readonly record struct ChartSnapshot(bool Playing, bool Capturing, string GameName,
+        double Fps, int Count, SessionStats Stats);
 
-    internal static string GameName
-    {
-        get { lock (Gate) return _gameName; }
-    }
-
-    internal static int Count
-    {
-        get { lock (Gate) return History.Count; }
-    }
-
-    // Vrai tant que le jeu observé tourne (le tableau FPS n'est affiché que là).
+    // Vrai tant que le jeu observé reste au premier plan en plein écran.
     internal static bool GameActive => _gameActive;
 
-    // Vrai quand le flux de capture est connecté (PresentMon transmet ses données).
-    internal static bool Capturing => _connected;
-
-    internal static double At(int index)
+    internal static ChartSnapshot ReadChart(Span<double> history)
     {
         lock (Gate)
-            return Values[History.Index(index)];
+        {
+            if (!_gameActive)
+                return new ChartSnapshot(false, false, "", 0, 0, default);
+            int count = Math.Min(History.Count, history.Length);
+            int start = History.Count - count;
+            for (int i = 0; i < count; i++)
+                history[i] = Values[History.Index(start + i)];
+            return new ChartSnapshot(true, _connected, _gameName, _now, count, ReadStats());
+        }
     }
 
     // Erreur à signaler une seule fois à l'utilisateur (null si rien à dire).
@@ -7515,19 +7498,11 @@ internal static class FpsSampler
 
     // Appelé une fois par seconde : suit le jeu lancé, démarre la capture si besoin
     // et complète l'historique. Le tableau disparaît dès que le jeu est fermé.
-    internal static void Sample()
+    internal static void Sample(IReadOnlyCollection<string> ignoredApplications)
     {
-        (int pid, string name) = DetectGame();
-        if (pid != 0 && (pid != _watchPid || !_gameActive))
-            StartWatching(pid, name);
-
-        // Le jeu n'est plus au premier plan ou son processus est terminé :
-        // le mode performance et la capture doivent s'arrêter avec lui.
-        if (pid == 0 || !IsWatchedGameAlive())
-        {
-            _watchPid = 0;
-            _gameActive = false;
-        }
+        GameDetection.Game? game = GameDetection.ForegroundGame(ignoredApplications);
+        if (UpdateGame(game) && game is { } current)
+            Program.WriteLog("FPS : jeu détecté " + current.Name + " (" + current.Pid + ")");
 
         bool enabled = (Program.EffectivePanels & Program.PanelKind.Fps) != 0;
         if (enabled && _gameActive)
@@ -7586,51 +7561,36 @@ internal static class FpsSampler
         }
     }
 
-    // Nouveau jeu observé : repart d'un graphique vide sous son nom.
-    private static void StartWatching(int pid, string name)
+    // Changer le jeu et effacer ses mesures sont une seule opération pour le rendu.
+    internal static bool UpdateGame(GameDetection.Game? game)
     {
-        DateTime watchStart = default;
-        try
-        {
-            using Process process = Process.GetProcessById(pid);
-            watchStart = process.StartTime;
-        }
-        catch
-        {
-            // heure de démarrage indisponible : le suivi se fait alors par PID
-        }
-
         lock (Gate)
         {
-            _watchPid = pid;
-            _gameName = name;
-            _watchStart = watchStart;
+            if (game is not { } current)
+            {
+                _watchPid = 0;
+                _gameActive = false;
+                return false;
+            }
+
+            if (_gameActive && current.Pid == _watchPid && string.Equals(_gameName, current.Name, StringComparison.OrdinalIgnoreCase)
+                && (_watchStart == current.StartedAt || current.StartedAt == default))
+                return false;
+
+            _watchPid = current.Pid;
+            _gameName = current.Name;
+            _watchStart = current.StartedAt;
+            _now = 0;
             History.Clear();
             Array.Clear(FrameTimes);
             _frameTotal = 0;
             _frameTimeSum = 0;
             RecentFrameTimes.Clear();
             _recentFrameSum = 0;
+            Frames.Clear();
             _retryAfter = DateTime.MinValue; // nouveau jeu : nouvelle tentative immédiate
             _gameActive = true;
-        }
-        Program.WriteLog("FPS : jeu détecté " + name + " (" + pid + ")");
-    }
-
-    // Le processus observé tourne-t-il toujours ? (PID et heure de démarrage,
-    // pour ne pas confondre un PID réutilisé avec le jeu.)
-    private static bool IsWatchedGameAlive()
-    {
-        if (_watchPid == 0)
-            return false;
-        try
-        {
-            using Process process = Process.GetProcessById(_watchPid);
-            return !process.HasExited && (_watchStart == default || process.StartTime == _watchStart);
-        }
-        catch
-        {
-            return false;
+            return true;
         }
     }
 
@@ -7650,18 +7610,15 @@ internal static class FpsSampler
     }
 
     // Statistiques de la partie en cours (percentiles sur les temps de frame).
-    internal static SessionStats Stats()
+    private static SessionStats ReadStats()
     {
-        lock (Gate)
-        {
-            if (_frameTotal == 0)
-                return new SessionStats(0, 0, 0, 0);
-            return new SessionStats(
-                1000.0 * _frameTotal / _frameTimeSum,
-                1000.0 / PercentileMs(0.99),
-                1000.0 / PercentileMs(0.999),
-                1000.0 / PercentileMs(1.0));
-        }
+        if (_frameTotal == 0)
+            return default;
+        return new SessionStats(
+            1000.0 * _frameTotal / _frameTimeSum,
+            1000.0 / PercentileMs(0.99),
+            1000.0 / PercentileMs(0.999),
+            1000.0 / PercentileMs(1.0));
     }
 
     // Temps de frame tel que la proportion demandée des frames soit plus rapide
@@ -7687,41 +7644,6 @@ internal static class FpsSampler
             int index = History.Add(Environment.TickCount64);
             Values[index] = _now;
         }
-    }
-
-    // Jeu au premier plan : fenêtre couvrant tout l'écran, hors applications connues.
-    private static (int Pid, string Name) DetectGame()
-    {
-        IntPtr window = NativeMethods.GetForegroundWindow();
-        if (window == IntPtr.Zero)
-            return (0, "");
-
-        if (NativeMethods.GetWindowThreadProcessId(window, out uint pid) == 0
-            || pid == 0 || pid == (uint)Environment.ProcessId)
-            return (0, "");
-
-        if (!NativeMethods.GetWindowRect(window, out NativeMethods.WindowRect rect))
-            return (0, "");
-
-        Rectangle screen = Screen.FromHandle(window).Bounds;
-        if (rect.Left > screen.Left || rect.Top > screen.Top
-            || rect.Right < screen.Right || rect.Bottom < screen.Bottom)
-            return (0, "");
-
-        string name;
-        try
-        {
-            using Process process = Process.GetProcessById((int)pid);
-            name = process.ProcessName;
-        }
-        catch
-        {
-            return (0, "");
-        }
-
-        if (Ignored.Contains(name, StringComparer.OrdinalIgnoreCase))
-            return (0, "");
-        return ((int)pid, name);
     }
 
     // La fermeture du canal demande à l'enfant de libérer sa session ETW,
@@ -8605,17 +8527,19 @@ internal sealed class Renderer : IDisposable
     // celle envoyée à l'écran LCD.
     public Bitmap? PreviewLayout(Program.PanelLayout layout)
     {
-        Bitmap? source;
-        lock (_gate)
-        {
-            source = _source is null ? null : new Bitmap(_source);
-        }
-        if (source is null)
+        // Le thread de rendu peut être bloqué dans un pilote. Dans ce cas,
+        // l'aperçu garde sa dernière image et réessaie au prochain tick.
+        if (_exit || !Monitor.TryEnter(_frameGate))
             return null;
-
-        using (source)
+        try
         {
-            lock (_frameGate)
+            Bitmap? source;
+            lock (_gate)
+                source = _source is null ? null : new Bitmap(_source);
+            if (source is null)
+                return null;
+
+            using (source)
             {
                 lock (Program.LayoutGate)
                 {
@@ -8630,6 +8554,10 @@ internal sealed class Renderer : IDisposable
                     return new Bitmap(_previewFrame);
                 }
             }
+        }
+        finally
+        {
+            Monitor.Exit(_frameGate);
         }
     }
 
@@ -10764,6 +10692,7 @@ internal sealed class TrayContext : ApplicationContext
     private bool _monitorOff;
     private bool _caseOff;
     private readonly Renderer _renderer;
+    private string[] _ignoredGameApplications;
     private readonly Control _marshal;
     private volatile bool _exiting;
     private string _argbMode;
@@ -10833,6 +10762,7 @@ internal sealed class TrayContext : ApplicationContext
         _imagePath = imagePath;
         _portName = portName;
         _quality = quality;
+        _ignoredGameApplications = GameDetection.LoadIgnoredApplications();
         _intervalSeconds = intervalSeconds;
         _sleepMinutes = Program.LoadSleepMinutes();
         _sleepTarget = Program.LoadSleepTarget();
@@ -10997,7 +10927,8 @@ internal sealed class TrayContext : ApplicationContext
 
         // Mode performance : pendant une partie, seuls le bandeau, les FPS, le système
         // et les températures restent affichés.
-        var performanceItem = new ToolStripMenuItem("Mode performance en jeu")
+        var gameMenu = new ToolStripMenuItem("Mode performance en jeu");
+        var performanceItem = new ToolStripMenuItem("Activer")
         {
             CheckOnClick = true,
             Checked = Program.PerformanceMode,
@@ -11013,7 +10944,10 @@ internal sealed class TrayContext : ApplicationContext
                 ? "Mode performance activé pendant les parties."
                 : "Mode performance désactivé.", ToolTipIcon.Info);
         };
-        menu.Items.Add(performanceItem);
+        gameMenu.DropDownItems.Add(performanceItem);
+        gameMenu.DropDownItems.Add(new ToolStripMenuItem("Applications ignorées…",
+            null, (_, _) => EditGameExclusions()));
+        menu.Items.Add(gameMenu);
 
         AddSleepSubMenu(menu);
         AddAlarmSubMenu(menu);
@@ -12744,7 +12678,7 @@ internal sealed class TrayContext : ApplicationContext
         }
 
         // FPS du jeu au premier plan (démarre la capture au premier jeu plein écran).
-        FpsSampler.Sample();
+        FpsSampler.Sample(_ignoredGameApplications);
         bool screenChanged = UpdateScreenRotation();
         if (FpsSampler.ConsumeError() is string fpsError)
             ShowBalloon(fpsError, ToolTipIcon.Warning);
@@ -12765,6 +12699,24 @@ internal sealed class TrayContext : ApplicationContext
     {
         _cpuTray.Update(temperatures.CpuPackage);
         _gpuTray.Update(temperatures.RadeonCore);
+    }
+
+    private void EditGameExclusions()
+    {
+        if (FocusOpenDialog<GameExclusionsForm>())
+            return;
+        using var form = new GameExclusionsForm(_ignoredGameApplications);
+        if (ShowDialogOnce(form) != DialogResult.OK)
+            return;
+        try
+        {
+            _ignoredGameApplications = GameDetection.SaveIgnoredApplications(form.Applications);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Program.WriteLog("mode jeu (applications ignorées) : " + ex.Message);
+            ShowBalloon("Impossible d’enregistrer les applications ignorées.", ToolTipIcon.Warning);
+        }
     }
 
     private void ToggleTaskbarMonitor(ToolStripMenuItem item)
@@ -13416,7 +13368,7 @@ internal sealed class LayoutPane : Panel
         _previewHost = previewHost;
         _previewArea.Resize += (_, _) => PositionPreview();
         Controls.Add(_previewHost);
-        var livePreview = new LivePreview(() => preview(Draft)) { Dock = DockStyle.Fill };
+        var livePreview = new LivePreview(() => Draft, preview) { Dock = DockStyle.Fill };
         livePreview.SetUpdateInterval(gaming ? 250 : (int)Math.Round(_interval * 1000));
         _editor.Changed += (_, _) =>
         {
@@ -14313,13 +14265,17 @@ internal sealed class LayoutEditor : Control
 // Miniature en direct de l'écran LCD, rafraîchie plusieurs fois par seconde.
 internal sealed class LivePreview : Control
 {
-    private readonly Func<Bitmap?> _snapshot;
+    private readonly Func<Program.PanelLayout> _layout;
+    private readonly Func<Program.PanelLayout, Bitmap?> _snapshot;
     private readonly System.Windows.Forms.Timer _timer;
     private Bitmap? _frame;
     private Size? _fixedImageSize;
+    private bool _rendering;
+    private int _revision;
 
-    public LivePreview(Func<Bitmap?> snapshot)
+    public LivePreview(Func<Program.PanelLayout> layout, Func<Program.PanelLayout, Bitmap?> snapshot)
     {
+        _layout = layout;
         _snapshot = snapshot;
         DoubleBuffered = true;
         BackColor = Color.Black;
@@ -14333,25 +14289,45 @@ internal sealed class LivePreview : Control
         _timer.Start();
     }
 
-    private void RefreshFrame()
+    private async void RefreshFrame()
     {
+        if (_rendering || IsDisposed || Disposing)
+            return;
+
+        _rendering = true;
+        int revision = _revision;
+        Bitmap? frame = null;
         try
         {
-            Bitmap? frame = _snapshot();
-            if (frame is null)
+            // Copie la disposition sur le thread UI, puis compose hors de celui-ci.
+            Program.PanelLayout layout = _layout();
+            frame = await Task.Run(() => _snapshot(layout));
+            if (frame is null || IsDisposed || Disposing || revision != _revision)
                 return;
             _frame?.Dispose();
             _frame = frame;
+            frame = null;
             Invalidate();
         }
         catch
         {
             // un aperçu ne doit jamais faire tomber l'application
         }
+        finally
+        {
+            frame?.Dispose();
+            _rendering = false;
+            if (revision != _revision && !IsDisposed && !Disposing && Visible)
+                RefreshFrame();
+        }
     }
 
     // Rafraîchit immédiatement l'aperçu après un réglage (liste déroulante…).
-    public void RefreshNow() => RefreshFrame();
+    public void RefreshNow()
+    {
+        _revision++;
+        RefreshFrame();
+    }
 
     // Cadence de rafraîchissement de l'aperçu (suit la fréquence choisie).
     public void SetUpdateInterval(int milliseconds) => _timer.Interval = Math.Max(100, milliseconds);

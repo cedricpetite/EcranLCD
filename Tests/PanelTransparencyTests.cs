@@ -367,6 +367,48 @@ public class PanelTransparencyTests
     }
 
     [Fact]
+    public void UnApercuBloqueNeBloquePasLesModificationsSuivantes()
+    {
+        using var started = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        using var updated = new ManualResetEventSlim();
+        var layout = Program.DesktopLayout with { WidthPercent = 100 };
+        int renders = 0;
+        using var preview = new LivePreview(() => layout, draft =>
+        {
+            if (Interlocked.Increment(ref renders) == 1)
+            {
+                started.Set();
+                release.Wait(TimeSpan.FromSeconds(5));
+            }
+            if (draft.WidthPercent == 80)
+                updated.Set();
+            return null;
+        });
+        preview.SetUpdateInterval(60_000);
+
+        try
+        {
+            preview.RefreshNow();
+            Assert.True(started.Wait(TimeSpan.FromSeconds(2)));
+            layout = layout with { WidthPercent = 80 };
+            preview.RefreshNow();
+            Assert.Equal(1, Volatile.Read(ref renders));
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            Application.DoEvents();
+            return updated.IsSet;
+        }, TimeSpan.FromSeconds(5)));
+        Assert.Equal(2, Volatile.Read(ref renders));
+    }
+
+    [Fact]
     public void LesDeuxApercusOntExactementLaMemeTaille()
     {
         using var form = new LayoutForm(_ => null, 0.5);
