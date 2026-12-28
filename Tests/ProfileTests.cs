@@ -439,6 +439,49 @@ public class ProfileTests
     }
 
     [Fact]
+    public void UnNouveauProfilActiveLesReglagesParDefautSansEcraserLeProfilSortant()
+    {
+        string root = NewRoot();
+        try
+        {
+            using RegistryKey active = Registry.CurrentUser.CreateSubKey(root);
+            active.SetValue("ProfileName", "Bureau");
+            active.SetValue("ImagePath", @"C:\Images\bureau.png");
+            active.SetValue("ArgbColor", 0x00FF00);
+            active.SetValue("StartupEnabled", 1);
+            using (RegistryKey monitor = active.CreateSubKey("TaskbarMonitor"))
+                monitor.SetValue("Visible", 1);
+            using (RegistryKey stats = active.CreateSubKey("Stats"))
+                stats.SetValue("DailyTraffic", "2026-12-28 123");
+
+            Program.CreateAndActivateProfile("Jeu", root);
+
+            Assert.Equal("Jeu", Program.LoadProfileName(root));
+            Assert.Equal("On", active.GetValue("ArgbMode"));
+            Assert.Equal(0xFF0000, active.GetValue("ArgbColor"));
+            Assert.Null(active.GetValue("ImagePath"));
+            Assert.Null(active.OpenSubKey("TaskbarMonitor"));
+            Assert.Equal(1, active.GetValue("StartupEnabled"));
+            using RegistryKey statsAfter = active.OpenSubKey("Stats")!;
+            Assert.Equal("2026-12-28 123", statsAfter.GetValue("DailyTraffic"));
+
+            using RegistryKey nouveau = active.OpenSubKey(@"Profiles\Jeu")!;
+            Assert.Equal(0xFF0000, nouveau.GetValue("ArgbColor"));
+            Assert.Null(nouveau.GetValue("StartupEnabled"));
+            Assert.Null(nouveau.OpenSubKey("Stats"));
+            using RegistryKey bureau = active.OpenSubKey(@"Profiles\Bureau")!;
+            Assert.Equal(@"C:\Images\bureau.png", bureau.GetValue("ImagePath"));
+            Assert.Equal(0x00FF00, bureau.GetValue("ArgbColor"));
+            using RegistryKey monitorBureau = bureau.OpenSubKey("TaskbarMonitor")!;
+            Assert.Equal(1, monitorBureau.GetValue("Visible"));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, false);
+        }
+    }
+
+    [Fact]
     public void ChargementDeProfil_AvecActivation_EnregistreLeNomEtLesValeurs()
     {
         string root = NewRoot();

@@ -4264,7 +4264,24 @@ internal static class Program
             return;
         string path = ResolveSettingsPath(root);
         using RegistryKey active = Registry.CurrentUser.CreateSubKey(path);
-        ProfileSnapshot snapshot = ReadProfileSnapshot(active, root: true);
+        SaveProfileSnapshot(name, ReadProfileSnapshot(active, root: true), root);
+    }
+
+    internal static void CreateAndActivateProfile(string name, string? root = null)
+    {
+        if (ValidateProfileName(name) is { } error)
+            throw new ArgumentException(error, nameof(name));
+        name = name.Trim();
+
+        SnapshotActiveToProfile(LoadProfileName(root), root);
+        SaveProfileSnapshot(name, DefaultProfileSettings(), root);
+        if (!LoadProfileIntoActive(name, root, activate: true))
+            throw new IOException("Impossible de charger le nouveau profil « " + name + " ».");
+    }
+
+    private static void SaveProfileSnapshot(string name, ProfileSnapshot snapshot, string? root)
+    {
+        string path = ResolveSettingsPath(root);
         bool existed = ProfileExists(name, root);
 
         try
@@ -4525,14 +4542,20 @@ internal static class Program
     {
         string path = ResolveSettingsPath(root);
         using RegistryKey active = Registry.CurrentUser.CreateSubKey(path);
-        var defaults = new ProfileSnapshot();
-        defaults.Values["ArgbMode"] = ("On", RegistryValueKind.String);
-        defaults.Values["ArgbColor"] = (0xFF0000, RegistryValueKind.DWord);
+        ProfileSnapshot defaults = DefaultProfileSettings();
         if (activate)
             defaults.Values["ProfileName"] = (DefaultProfileName, RegistryValueKind.String);
         // Le lancement avec Windows est une option globale, hors profils.
         ReplaceProfileSnapshot(active, defaults, preserveProfileName: true,
             preserveSharedSubKeys: true, preserveStartup: true);
+    }
+
+    private static ProfileSnapshot DefaultProfileSettings()
+    {
+        var defaults = new ProfileSnapshot();
+        defaults.Values["ArgbMode"] = ("On", RegistryValueKind.String);
+        defaults.Values["ArgbColor"] = (0xFF0000, RegistryValueKind.DWord);
+        return defaults;
     }
 
     // Enregistre le profil personnalisé actif à la sortie.
@@ -12044,8 +12067,8 @@ internal sealed class TrayContext : ApplicationContext
         ShowBalloon("Thème : " + theme.Name, ToolTipIcon.Info);
     }
 
-    // Sous-menu des profils : un clic charge le profil, « Nouveau profil… » copie
-    // les réglages actuels dans un nouveau profil.
+    // Sous-menu des profils : un clic charge le profil, « Nouveau profil… »
+    // crée un profil personnalisé avec les réglages d'origine.
     private ToolStripMenuItem AddProfileSubMenu(ContextMenuStrip menu)
     {
         var parent = new ToolStripMenuItem("Profils");
@@ -12120,28 +12143,18 @@ internal sealed class TrayContext : ApplicationContext
             return;
 
         string name = form.ProfileName;
-        string current = Program.LoadProfileName();
         try
         {
-            if (string.Equals(name, current, StringComparison.OrdinalIgnoreCase))
-            {
-                Program.SnapshotActiveToProfile(current);
-                ShowBalloon("Profil « " + current + " » enregistré.", ToolTipIcon.Info);
-                return;
-            }
-
-            if (Program.ProfileExists(name)
+            bool exists = Program.ProfileExists(name)
+                || string.Equals(name, Program.LoadProfileName(), StringComparison.OrdinalIgnoreCase);
+            if (exists
                 && MessageBox.Show("Le profil « " + name + " » existe déjà.\n"
-                    + "Le remplacer par les réglages actuels ?", "EcranLCD",
+                    + "Le remplacer par les réglages par défaut ?", "EcranLCD",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
-            Program.SnapshotActiveToProfile(current);
-            Program.SnapshotActiveToProfile(name);
-            Program.SaveProfileName(name);
-            SetProfileEditing(true);
-            ShowBalloon("Profil « " + name + " » créé et activé.", ToolTipIcon.Info);
-            UpdateTrayText();
+            Program.CreateAndActivateProfile(name);
+            RestartApplication();
         }
         catch (Exception ex)
         {
