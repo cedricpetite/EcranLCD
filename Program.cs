@@ -11012,6 +11012,8 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(taskbarMonitorItem);
         AddThemeSubMenu(menu);
         ToolStripMenuItem profiles = AddProfileSubMenu(menu);
+        ToolStripMenuItem powerMode = CreatePowerModeMenu();
+        menu.Items.Add(powerMode);
 
         // Fond d'écran : image fixe ou diaporama de dossier.
         var wallpaperMenu = new ToolStripMenuItem("Fond d'écran");
@@ -11034,7 +11036,7 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(_captureItem);
 
         _profileSettingsItems = menu.Items.OfType<ToolStripMenuItem>()
-            .Where(item => item != profiles && item != _startupItem)
+            .Where(item => item != profiles && item != _startupItem && item != powerMode)
             .ToArray();
         bool defaultProfile = Program.IsDefaultProfile(Program.LoadProfileName());
         SetProfileEditing(!defaultProfile);
@@ -12190,6 +12192,59 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(parent);
         RebuildProfileMenu(parent);
         return parent;
+    }
+
+    private ToolStripMenuItem CreatePowerModeMenu()
+    {
+        var menu = new ToolStripMenuItem("Mode d’alimentation");
+        (Guid Scheme, string Label)[] modes =
+        [
+            (PowerSchemes.Balanced, "Utilisation normale"),
+            (PowerSchemes.HighPerformance, "Haute performance"),
+            (PowerSchemes.PowerSaver, "Économie d’énergie"),
+        ];
+        var items = new Dictionary<Guid, ToolStripMenuItem>();
+        foreach (var (scheme, label) in modes)
+        {
+            var item = new ToolStripMenuItem(label, null, (_, _) =>
+            {
+                try
+                {
+                    PowerSchemes.SetActive(scheme);
+                }
+                catch (System.ComponentModel.Win32Exception ex)
+                {
+                    Program.WriteLog("Mode d’alimentation (changement) : " + ex.Message);
+                    ShowBalloon("Impossible d’activer le mode « " + label + " ».", ToolTipIcon.Warning);
+                }
+            });
+            items.Add(scheme, item);
+            menu.DropDownItems.Add(item);
+        }
+
+        menu.DropDownOpening += (_, _) =>
+        {
+            try
+            {
+                HashSet<Guid> available = PowerSchemes.ReadAvailable();
+                Guid active = PowerSchemes.ReadActive();
+                foreach (var (scheme, item) in items)
+                {
+                    item.Enabled = available.Contains(scheme);
+                    item.Checked = active == scheme;
+                }
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                Program.WriteLog("Mode d’alimentation (lecture) : " + ex.Message);
+                foreach (ToolStripMenuItem item in items.Values)
+                {
+                    item.Enabled = false;
+                    item.Checked = false;
+                }
+            }
+        };
+        return menu;
     }
 
     private void SetProfileEditing(bool enabled)

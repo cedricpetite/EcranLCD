@@ -2,6 +2,13 @@
 
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
+
+## [1.16.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.16.0) - 2026-12-29
+
+### Ajouté
+
+- **Mode d’alimentation** : le menu de l’icône permet de changer le mode Windows à la volée. Il indique le mode actif et grise ceux que Windows ne propose pas.
+
 ## [1.15.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.15.0) - 2026-12-29
 ### Ajouté
 - **Fréquences CPU / GPU** : un tableau optionnel dans la disposition des écrans affiche deux cadrans à aiguille en GHz. Le CPU va de 0 à 5 GHz et le cœur du GPU de 0 à 3,5 GHz, avec les couleurs des températures dans la barre des tâches.
