@@ -8,7 +8,7 @@ public class SensorPanelsTests
     {
         Program.PanelKind.Fans, Program.PanelKind.Power, Program.PanelKind.GpuAdvanced,
         Program.PanelKind.Storage, Program.PanelKind.Memory, Program.PanelKind.NetworkAdvanced,
-        Program.PanelKind.Audio,
+        Program.PanelKind.Audio, Program.PanelKind.Frequencies,
     };
 
     [Fact]
@@ -33,7 +33,7 @@ public class SensorPanelsTests
     public void EditablePanelOrder_ContientTousLesTableauxPersonnalisables()
     {
         var editable = Program.EditablePanelOrder.ToList();
-        Assert.Equal(17, editable.Count);
+        Assert.Equal(18, editable.Count);
         foreach (Program.PanelKind kind in NewPanels)
             Assert.Contains(kind, editable);
         Assert.Contains(Program.PanelKind.DailyTraffic, editable);

@@ -67,6 +67,7 @@ Le bandeau transparent reste sur la **barre des tâches de l’écran principal 
 - **Système** : quatre courbes (CPU, RAM, disque, GPU), les valeurs courantes et le débit disque en lecture/écriture.
 - **Processus** : les trois applications les plus gourmandes en CPU, avec leur consommation CPU et leur mémoire.
 - **Températures** : CPU, GPU et SSD avec jauges colorées.
+- **Fréquences CPU / GPU** : deux cadrans à aiguille en GHz, activables dans la disposition des écrans. CPU : 0 à 5 GHz, GPU : 0 à 3,5 GHz.
 - **Ventilateurs** : régime en tr/min de la pompe, du boîtier (régime maximal des ventilateurs de châssis) et du GPU, avec jauges et couleurs. Les vitesses de la pompe et du boîtier sont corrigées (canaux 2 et 3 inversés), et la ligne CPU est retirée.
 - **Alimentation** : puissances CPU et GPU, consommation totale estimée (CPU + GPU + 60 W pour le reste), tensions CPU, GPU, +3,3 V, +5 V, +12 V et +3 V veille lorsqu'elles sont disponibles.
 - **GPU avancé** : températures cœur, hotspot, mémoire et VRM, ventilateur, charge, fréquences cœur et mémoire, et occupation de la VRAM.

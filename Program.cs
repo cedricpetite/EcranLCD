@@ -987,6 +987,8 @@ internal static partial class Program
                     DrawSystemPanel(g, system, SystemTop(g, driveCount), driveCount);
                 if (IsVisible(PanelKind.Temperature))
                     DrawTemperaturePanel(g, TemperatureTop(g, driveCount));
+                if (IsVisible(PanelKind.Frequencies))
+                    DrawFrequencyPanel(g, PanelTopOf(g, driveCount, PanelKind.Frequencies));
                 if (IsVisible(PanelKind.Sleep))
                     DrawSleepPanel(g, sleep, PanelTopOf(g, driveCount, PanelKind.Sleep));
                 if (IsVisible(PanelKind.Hardware))
@@ -1197,8 +1199,10 @@ internal static partial class Program
         NetworkAdvanced = 65536,
         Audio = 131072,
         DailyTraffic = 262144,
+        Frequencies = 524288,
         All = Clock | Disks | Network | System | Temperature | Sleep | Hardware | Fps | Processes
-            | Fans | Power | GpuAdvanced | Storage | Memory | NetworkAdvanced | Audio | DailyTraffic,
+            | Fans | Power | GpuAdvanced | Storage | Memory | NetworkAdvanced | Audio | DailyTraffic
+            | Frequencies,
     }
 
     [Flags]
@@ -1226,6 +1230,7 @@ internal static partial class Program
     {
         PanelKind.Performance, PanelKind.Clock, PanelKind.Disks, PanelKind.Network,
         PanelKind.Fps, PanelKind.System, PanelKind.Processes, PanelKind.Temperature,
+        PanelKind.Frequencies,
         PanelKind.Sleep, PanelKind.Hardware, PanelKind.Fans, PanelKind.Power,
         PanelKind.GpuAdvanced, PanelKind.Storage, PanelKind.Memory, PanelKind.NetworkAdvanced,
         PanelKind.Audio, PanelKind.DailyTraffic, PanelKind.CpuCores,
@@ -1533,6 +1538,7 @@ internal static partial class Program
         PanelKind.Fps => FpsPanelHeight,
         PanelKind.System => SystemPanelHeight(),
         PanelKind.Temperature => TemperaturePanelHeight,
+        PanelKind.Frequencies => FrequencyGauge.PanelHeight,
         PanelKind.Sleep => SleepPanelHeight,
         PanelKind.Hardware => HardwarePanelHeight,
         PanelKind.Processes => ProcessesPanelHeight,
@@ -2186,6 +2192,41 @@ internal static partial class Program
             SolidBrush fillBrush = Ui.MutableAlt;
             fillBrush.Color = color;
             g.FillRectangle(fillBrush, trackLeft, trackY, (float)(trackWidth * ratio), 4f);
+        }
+    }
+
+    private static void DrawFrequencyPanel(Graphics g, float top)
+    {
+        DrawPanelBackground(g, new RectangleF(PanelLeft, top, PanelWidthPx, FrequencyGauge.PanelHeight));
+        using var near = new StringFormat { LineAlignment = StringAlignment.Center };
+        DrawPanelText(g, "Fréquences CPU / GPU", Ui.Regular, Ui.Header,
+            new RectangleF(20, top + 7, 320, 16), near);
+
+        using var center = new StringFormat
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoWrap,
+        };
+        DrawFrequencyGauge(18, FrequencyGauge.Cpu, ThermalInfo.CpuClockMhz);
+        DrawFrequencyGauge(184, FrequencyGauge.Gpu, ThermalInfo.GpuCoreClockMhz);
+
+        void DrawFrequencyGauge(float left, FrequencyGauge.Scale scale, double mhz)
+        {
+            float y = top + 28;
+            var bounds = new RectangleF(left, y, 158, 118);
+            FrequencyGauge.DrawDial(g, bounds, scale, mhz);
+            DrawPanelText(g, scale.Label, Ui.Bold10_5, Ui.Header,
+                new RectangleF(left, y + 6, bounds.Width, 16), center);
+            DrawPanelText(g, "0", Ui.Small, Ui.Header,
+                new RectangleF(left + 8, y + 81, 35, 18), center);
+            DrawPanelText(g, scale.MaximumLabel, Ui.Small, Ui.Header,
+                new RectangleF(bounds.Right - 43, y + 81, 35, 18), center);
+            SolidBrush accent = Ui.Mutable;
+            accent.Color = scale.Color;
+            DrawPanelText(g, FrequencyGauge.FormatReading(mhz, CultureInfo.CurrentCulture),
+                Ui.Value12_5, FrequencyGauge.HasReading(mhz) ? accent : Ui.Empty,
+                new RectangleF(left, y + 95, bounds.Width, 18), center);
         }
     }
 
@@ -14134,6 +14175,7 @@ internal sealed class LayoutEditor : Control
         Program.PanelKind.Performance => "Bandeau performance",
         Program.PanelKind.System => "Système",
         Program.PanelKind.Temperature => "Températures",
+        Program.PanelKind.Frequencies => "Fréquences CPU / GPU",
         Program.PanelKind.Sleep => "Mise en veille",
         Program.PanelKind.Hardware => "Matériel",
         Program.PanelKind.Processes => "Processus",
