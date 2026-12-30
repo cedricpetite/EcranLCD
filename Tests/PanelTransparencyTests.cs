@@ -348,7 +348,7 @@ public class PanelTransparencyTests
             new(compact, false, 15),
         ];
         using var form = new LayoutForm(_ => null, 0.5, screens);
-        var validate = Assert.IsType<Button>(form.AcceptButton);
+        var validate = Assert.IsAssignableFrom<Button>(form.AcceptButton);
         var tabs = form.Controls.OfType<TabControl>().Single();
         CheckBox first = ScreenToggle(0);
         CheckBox second = ScreenToggle(1);

@@ -123,4 +123,22 @@ internal static partial class Ui
         form.ActiveControl = primary;
         return form.ShowDialog(owner);
     }
+
+    private sealed class DialogActionButton : Button
+    {
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Enabled || SystemInformation.HighContrast)
+            {
+                base.OnPaint(e);
+                return;
+            }
+
+            // Le rendu WinForms des boutons plats ignore ForeColor quand ils sont désactivés.
+            e.Graphics.Clear(SurfaceBackground);
+            ControlPaint.DrawBorder(e.Graphics, ClientRectangle, Color.FromArgb(64, 74, 91), ButtonBorderStyle.Solid);
+            TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, SecondaryText,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        }
+    }
 }

@@ -194,7 +194,7 @@ internal static partial class Ui
 
     // Bouton de dialogue lisible sur fond sombre (en mode sombre de Windows, le rendu
     // système garde sinon un texte noir sur fond sombre).
-    internal static Button DialogButton(string text, DialogResult result, Size size) => new()
+    internal static Button DialogButton(string text, DialogResult result, Size size) => new DialogActionButton
     {
         Text = text,
         DialogResult = result,
@@ -15126,16 +15126,9 @@ internal sealed class ArgbForm : Form
             _swatches.Add((button, color));
         }
 
-        _customColor = new Button
-        {
-            Text = "…",
-            Size = new Size(34, 24),
-            Margin = new Padding(2),
-            FlatStyle = FlatStyle.Flat,
-            UseVisualStyleBackColor = false,
-            BackColor = Color.FromArgb(45, 45, 54),
-            ForeColor = Color.FromArgb(220, 220, 228),
-        };
+        _customColor = Ui.DialogButton("…", DialogResult.None, new Size(34, 24));
+        _customColor.Margin = new Padding(2);
+        _customColor.AccessibleName = "Couleur personnalisée";
         _customColor.Click += (_, _) => _owner.ChooseArgbColor();
         colorRow.Controls.Add(_customColor);
         Controls.Add(colorRow);
@@ -15248,16 +15241,8 @@ internal sealed class ArgbForm : Form
             _zonePanel.Controls.Add(CreateZoneRow(zone));
         Controls.Add(_zonePanel);
 
-        _zoneReset = new Button
-        {
-            Text = "Retirer les couleurs de zones",
-            Location = new Point(16, 556),
-            Size = new Size(190, 26),
-            FlatStyle = FlatStyle.Flat,
-            UseVisualStyleBackColor = false,
-            BackColor = Color.FromArgb(45, 45, 54),
-            ForeColor = Color.FromArgb(220, 220, 228),
-        };
+        _zoneReset = Ui.DialogButton("Retirer les couleurs de zones", DialogResult.None, new Size(190, 26));
+        _zoneReset.Location = new Point(16, 556);
         _zoneReset.Click += (_, _) => _owner.ResetArgbZones();
         Controls.Add(_zoneReset);
 

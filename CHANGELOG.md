@@ -3,6 +3,12 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [1.18.1](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.18.1) - 2026-12-30
+
+### Corrigé
+
+- **Interface sombre** : les boutons de dialogue désactivés gardent un texte clair et lisible. Le bouton de couleur personnalisée a un nom accessible.
+
 ## [1.18.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.18.0) - 2026-12-30
 
 ### Modifié
