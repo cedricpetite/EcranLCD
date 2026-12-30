@@ -3,6 +3,12 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [1.18.2](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.18.2) - 2026-12-30
+
+### Corrigé
+
+- **Palette ARGB depuis une image** : les accents vifs restent présents même sur un fond sombre. Les images douces ou monochromes gardent leurs nuances dominantes.
+
 ## [1.18.1](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.18.1) - 2026-12-30
 
 ### Corrigé

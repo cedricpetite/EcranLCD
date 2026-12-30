@@ -65,9 +65,9 @@ public class ArgbZoneTests
     }
 
     [Fact]
-    public void Palette_RetientLesHuitCouleursLesPlusRepresentees()
+    public void Palette_RetientLesHuitNuancesLesPlusRepresenteesSansAccentVif()
     {
-        int[] colors = [0x00FF00, 0xFF0000, 0x0000FF, 0xFFFF00, 0x00FFFF, 0xFF00FF, 0x222222, 0xFFFFFF, 0x888888];
+        int[] colors = [0x000000, 0x202020, 0x404040, 0x606060, 0x808080, 0xA0A0A0, 0xC0C0C0, 0xE0E0E0, 0xC0A0E0];
         using var image = new Bitmap(45, 10);
         using (Graphics graphics = Graphics.FromImage(image))
         {
@@ -89,11 +89,54 @@ public class ArgbZoneTests
     {
         using var image = new Bitmap(4, 1);
         image.SetPixel(0, 0, Color.FromArgb(0, 0, 0, 255));
-        image.SetPixel(1, 0, Color.FromArgb(255, 190, 25, 30));
-        image.SetPixel(2, 0, Color.FromArgb(255, 210, 25, 30));
-        image.SetPixel(3, 0, Color.FromArgb(255, 0, 220, 30));
+        image.SetPixel(1, 0, Color.FromArgb(255, 110, 25, 30));
+        image.SetPixel(2, 0, Color.FromArgb(255, 130, 25, 30));
+        image.SetPixel(3, 0, Color.FromArgb(255, 0, 140, 30));
 
-        Assert.Equal(new[] { 0xC8191E, 0x00DC1E }, ArgbImagePalette.Extract(image));
+        Assert.Equal(new[] { 0x78191E, 0x008C1E }, ArgbImagePalette.Extract(image));
+    }
+
+    [Fact]
+    public void Palette_GardeLeRougeLeVertEtLeBleuVifsDevantLesOmbresDominantes()
+    {
+        using var image = new Bitmap(320, 60);
+        using (Graphics graphics = Graphics.FromImage(image))
+        {
+            graphics.Clear(Color.FromArgb(1, 1, 2));
+            using var shade = new SolidBrush(Color.FromArgb(5, 23, 70));
+            using var blue = new SolidBrush(Color.FromArgb(14, 58, 240));
+            using var red = new SolidBrush(Color.FromArgb(245, 42, 34));
+            using var green = new SolidBrush(Color.FromArgb(43, 230, 34));
+            graphics.FillRectangle(shade, 90, 8, 140, 44);
+            graphics.FillRectangle(blue, 145, 15, 30, 30);
+            graphics.FillRectangle(red, 35, 25, 10, 10);
+            graphics.FillRectangle(green, 275, 25, 8, 8);
+        }
+
+        Assert.Equal(new[] { 0x0E3AF0, 0xF52A22, 0x2BE622 }, ArgbImagePalette.Extract(image));
+    }
+
+    [Fact]
+    public void Palette_UnPixelVifIsoleNePrendPasLaPlaceDesCouleursVisibles()
+    {
+        using var image = new Bitmap(80, 80);
+        using (Graphics graphics = Graphics.FromImage(image))
+            graphics.Clear(Color.FromArgb(180, 160, 155));
+        image.SetPixel(0, 0, Color.Magenta);
+
+        Assert.Equal(new[] { 0xB4A09B }, ArgbImagePalette.Extract(image));
+    }
+
+    [Fact]
+    public void Palette_UnAccentPresqueTransparentNePrendPasLaPlaceDesCouleursVisibles()
+    {
+        using var image = new Bitmap(40, 40);
+        using (Graphics graphics = Graphics.FromImage(image))
+            graphics.Clear(Color.FromArgb(180, 160, 155));
+        for (int x = 0; x < 40; x++)
+            image.SetPixel(x, 0, Color.FromArgb(4, 255, 0, 255));
+
+        Assert.Equal(new[] { 0xB4A09B }, ArgbImagePalette.Extract(image));
     }
 
     [Fact]

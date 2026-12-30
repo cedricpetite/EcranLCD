@@ -7,8 +7,11 @@ namespace EcranLCD;
 internal static class ArgbImagePalette
 {
     private const int PaletteSize = 8;
-    private const int SampleSize = 160;
+    private const int SampleSize = 320;
     private const int ColorRadiusSquared = 42 * 42;
+    private const int HueBandCount = 12;
+    private const int MinimumBrightness = 160;
+    private const int MinimumCoverageDivisor = 500; // 0,2 % des pixels visibles.
 
     internal static IReadOnlyList<int> Read(string path)
     {
@@ -31,22 +34,53 @@ internal static class ArgbImagePalette
                 0, 0, image.Width, image.Height, GraphicsUnit.Pixel);
         }
 
-        // Regroupe des couleurs voisines. Un pixel transparent ne compte pas ;
-        // un pixel semi-transparent pèse moins qu'un pixel opaque.
+        // La palette ARGB privilégie les accents vifs sans laisser les ombres
+        // majoritaires étouffer les couleurs. L'opacité pondère les deux sélections.
         var bins = new ColorPopulation[512];
+        var hues = new ColorPopulation[HueBandCount];
+        long visibleOpacity = 0;
         for (int y = 0; y < height; y++)
         {
             for (int x = 0; x < width; x++)
             {
                 Color pixel = sample.GetPixel(x, y);
+                if (pixel.A == 0)
+                    continue;
+
+                visibleOpacity += pixel.A;
                 int index = (pixel.R >> 5) * 64 + (pixel.G >> 5) * 8 + (pixel.B >> 5);
                 bins[index].Add(pixel);
+
+                int brightest = Math.Max(pixel.R, Math.Max(pixel.G, pixel.B));
+                int chroma = brightest - Math.Min(pixel.R, Math.Min(pixel.G, pixel.B));
+                if (brightest >= MinimumBrightness && chroma * 2 >= brightest)
+                {
+                    // Secteurs de 30° centrés sur les teintes usuelles, rouge compris.
+                    const int hueBandWidth = 360 / HueBandCount;
+                    int hueBand = (int)((pixel.GetHue() + hueBandWidth / 2f) / hueBandWidth) % HueBandCount;
+                    hues[hueBand].Add(pixel, chroma * chroma);
+                }
             }
         }
 
-        var remaining = bins.Where(bin => bin.Weight > 0).Select(bin => (bin.Mean, Population: bin)).ToList();
-        if (remaining.Count == 0)
+        if (visibleOpacity == 0)
             throw new InvalidDataException("Cette image ne contient aucune couleur visible.");
+
+        var vividColors = new List<Color>(PaletteSize);
+        foreach (ColorPopulation hue in hues.Where(hue => hue.Opacity * MinimumCoverageDivisor >= visibleOpacity)
+                     .OrderByDescending(hue => hue.Weight))
+        {
+            Color color = hue.Mean;
+            if (!vividColors.Any(existing => AreNeighbors(existing, color)))
+                vividColors.Add(color);
+            if (vividColors.Count == PaletteSize)
+                break;
+        }
+        if (vividColors.Count > 0)
+            return vividColors.Select(color => color.ToArgb() & 0xFFFFFF).ToArray();
+
+        // Les images douces ou monochromes gardent leurs couleurs dominantes.
+        var remaining = bins.Where(bin => bin.Weight > 0).Select(bin => (bin.Mean, Population: bin)).ToList();
 
         var palette = new List<int>(PaletteSize);
         while (palette.Count < PaletteSize && remaining.Count > 0)
@@ -60,6 +94,9 @@ internal static class ArgbImagePalette
                 if (AreNeighbors(bin.Mean, center))
                     dominant.Add(bin.Population);
             }
+
+            if (palette.Count > 0 && dominant.Opacity * MinimumCoverageDivisor < visibleOpacity)
+                break;
 
             int packed = dominant.Mean.ToArgb() & 0xFFFFFF;
             if (!palette.Contains(packed))
@@ -167,24 +204,28 @@ internal static class ArgbImagePalette
 
     private struct ColorPopulation
     {
-        internal int Weight;
-        private int _red;
-        private int _green;
-        private int _blue;
+        internal long Weight;
+        internal long Opacity;
+        private long _red;
+        private long _green;
+        private long _blue;
 
-        internal readonly Color Mean => Color.FromArgb(_red / Weight, _green / Weight, _blue / Weight);
+        internal readonly Color Mean => Color.FromArgb((int)(_red / Weight), (int)(_green / Weight), (int)(_blue / Weight));
 
-        internal void Add(Color pixel)
+        internal void Add(Color pixel, int chromaWeight = 1)
         {
-            Weight += pixel.A;
-            _red += pixel.R * pixel.A;
-            _green += pixel.G * pixel.A;
-            _blue += pixel.B * pixel.A;
+            long weight = (long)pixel.A * chromaWeight;
+            Weight += weight;
+            Opacity += pixel.A;
+            _red += pixel.R * weight;
+            _green += pixel.G * weight;
+            _blue += pixel.B * weight;
         }
 
         internal void Add(ColorPopulation group)
         {
             Weight += group.Weight;
+            Opacity += group.Opacity;
             _red += group._red;
             _green += group._green;
             _blue += group._blue;

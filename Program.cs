@@ -3571,7 +3571,7 @@ internal static partial class Program
         key?.DeleteValue("ArgbPalette", false);
     }
 
-    // Palette de référence de la dernière image choisie (couleurs dominantes).
+    // Palette de référence de la dernière image choisie.
     // Sans ArgbPalette (version précédente), reprend les couleurs propres aux zones.
     internal static IReadOnlyList<int> LoadArgbPalette()
     {
@@ -11468,7 +11468,7 @@ internal sealed class TrayContext : ApplicationContext
     }
 
     internal void ApplyArgbImagePalette(string path) =>
-        ApplyArgbPalette("Recherche des couleurs dominantes…",
+        ApplyArgbPalette("Recherche des couleurs de l’image…",
             () => ArgbImagePalette.Read(path), avoidCurrentZones: false);
 
     // Réattribue les couleurs de la dernière image aux zones.
@@ -15136,7 +15136,7 @@ internal sealed class ArgbForm : Form
         _imagePalette = Ui.DialogButton("Palette depuis une image…", DialogResult.None, new Size(196, 27));
         _imagePalette.Location = new Point(16, 124);
         _imagePalette.Click += (_, _) => ChoosePaletteImage();
-        _tip.SetToolTip(_imagePalette, "Répartit jusqu’à huit couleurs dominantes au hasard entre les zones.");
+        _tip.SetToolTip(_imagePalette, "Privilégie les couleurs vives de l’image et les répartit entre les zones.");
         Controls.Add(_imagePalette);
 
         _mixPalette = Ui.DialogButton("Mélanger", DialogResult.None, new Size(184, 27));

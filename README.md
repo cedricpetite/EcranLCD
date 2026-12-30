@@ -6,7 +6,7 @@
 [![langage](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)
 [![écran](https://img.shields.io/badge/%C3%A9cran-LCD%20360%C3%97960-lightgrey)](https://img.shields.io/badge/%C3%A9cran-LCD%20360%C3%97960-lightgrey)
 [![statut](https://img.shields.io/badge/statut-stable-green)](https://img.shields.io/badge/statut-stable-green)
-[![version des sources](https://img.shields.io/badge/sources-v1.18.1-blue)](https://github.com/cedricpetite/EcranLCD/tree/v1.18.1)
+[![version des sources](https://img.shields.io/badge/sources-v1.18.2-blue)](https://github.com/cedricpetite/EcranLCD/tree/v1.18.2)
 [![tests](https://github.com/cedricpetite/EcranLCD/actions/workflows/tests.yml/badge.svg)](https://github.com/cedricpetite/EcranLCD/actions/workflows/tests.yml)
 
 ---
@@ -147,7 +147,7 @@ Tous les réglages sont réunis dans la fenêtre **Éclairage ARGB…** (clic dr
 
 - **Mode** : allumé, éteint, ou automatique (**AUTO** : extinction de 21 h à 7 h, rallumage le reste du temps).
 - **Couleur** : palette de neuf teintes pures (rouge, orange, ambre, vert, cyan, bleu, violet, rose, blanc) ou sélecteur complet, appliquée à tous les appareils.
-- **Palette depuis une image…** : choisissez un PNG, JPEG, BMP ou GIF. EcranLCD extrait jusqu’à huit couleurs dominantes et les répartit au hasard entre les zones ARGB. Les couleurs se répètent si l’image contient moins de huit teintes distinctes. **Mélanger** réattribue ces mêmes couleurs entre les zones à chaque clic, en changeant chaque zone dès que la palette le permet. La palette est mémorisée dans le profil et s’applique au rallumage si l’éclairage est éteint.
+- **Palette depuis une image…** : choisissez un PNG, JPEG, BMP ou GIF. EcranLCD privilégie les accents vifs, même sur un fond sombre. Sans accent vif, il conserve les nuances dominantes. Il répartit jusqu’à huit teintes au hasard entre les zones ARGB, avec répétition si nécessaire. **Mélanger** réattribue la même palette en changeant chaque zone dès que possible. La palette est mémorisée dans le profil et s’applique au rallumage si l’éclairage est éteint.
 - **Couleur par zone** : la fenêtre liste les zones utiles de la carte mère (Cpu, Général, PCH, PCB, Alimentation ; les en-têtes RGB 1 et 2 et le capot E/S, inutilisés sur ce boîtier, sont masqués) et les canaux du GPU (en-tête ARGB, Top Side, ventilateur). Chaque ligne a un bouton « Couleur… » qui applique une teinte à cette seule zone, et le nom de la couleur choisie s'affiche à côté. Une zone sans couleur propre affiche la couleur générale avec la mention « (générale) » ; « Retirer les couleurs de zones » revient à la couleur générale. La couleur générale remplace toutes les couleurs de zones. La dernière couleur choisie est réappliquée au démarrage et au rallumage (« Ne plus imposer de couleur au démarrage » laisse l'éclairage en l'état).
 - **Voyant d'activité disque** : une liste déroulante choisit la zone utilisée (par défaut le canal « Top Side » du GPU ; toutes les zones de la carte mère et du GPU sont proposées). Cette zone garde **la couleur choisie au repos**. Trois boutons colorés permettent de choisir les couleurs de **lecture** (jaune par défaut), d'**écriture** (rouge par défaut) et de **lecture/écriture simultanées** (violet par défaut). Une couleur générale ou une couleur propre à la zone suffit pour l'activer. Tous les disques physiques sont surveillés ; seule la zone choisie est réécrite, les autres zones conservent leur couleur. L'option est désactivée par défaut.
 
@@ -200,7 +200,7 @@ Chaque intro dure quatre secondes et affiche **« Bonjour Cédric »** avant le 
 
 ## Démarrage rapide
 
-1. Récupérez les [sources de `v1.18.1`](https://github.com/cedricpetite/EcranLCD/tree/v1.18.1) ou l’[archive Windows x64](https://github.com/cedricpetite/EcranLCD/releases/latest), puis suivez la section [Compilation](#compilation) si vous compilez vous-même.
+1. Récupérez les [sources de `v1.18.2`](https://github.com/cedricpetite/EcranLCD/tree/v1.18.2) ou l’[archive Windows x64](https://github.com/cedricpetite/EcranLCD/releases/latest), puis suivez la section [Compilation](#compilation) si vous compilez vous-même.
 2. Lancez `EcranLCD.exe` : l’icône apparaît dans la zone de notification. Windows peut la placer sous `^`.
 3. Créez un profil personnalisé via **Profils → Nouveau profil…** pour modifier le fond d’écran ou la disposition des tableaux.
 4. Réglez **TrafficMonitor** et **Animation de démarrage** depuis le menu. L’option **Lancer au démarrage de Windows** est globale et reste modifiable dans tous les profils.
@@ -234,7 +234,7 @@ Tout est mémorisé dans **`HKCU\Software\EcranLCD`** :
 | `AlarmEnabled`, `AlarmCpu`, `AlarmGpu`, `AlarmSsd` | Alarme de surchauffe |
 | `ArgbMode`, `ArgbOff`, `ArgbColor` | État de l'éclairage et dernière couleur choisie |
 | `ArgbZones` | Couleurs propres aux zones (`board:2=FF0000;gpu:6=00FF00`) |
-| `ArgbPalette` | Couleurs dominantes de la dernière image choisie (`FF0000;00FF00;…`), utilisées par **Mélanger** |
+| `ArgbPalette` | Couleurs extraites de la dernière image choisie (`FF0000;00FF00;…`), utilisées par **Mélanger** |
 | `DiskActivityLight`, `DiskLightZone` | Activation du voyant d'activité disque et zone utilisée (`gpu:6` par défaut, le « Top Side » du GPU) |
 | `DiskLightReadColor`, `DiskLightWriteColor`, `DiskLightBothColor` | Couleurs du voyant disque en lecture (`FFFF00` par défaut), écriture (`FF0000`) et lecture/écriture (`8000FF`) |
 | `Enabled` | Écran LCD allumé / éteint |
