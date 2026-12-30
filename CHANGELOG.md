@@ -3,6 +3,12 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [1.21.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.21.0) - 2026-12-30
+
+### Ajouté
+
+- **Chrome** : option pour demander à Chrome d’effacer son historique local à la fermeture. L’activation exige une confirmation et ne remplace pas une règle existante.
+
 ## [1.20.1](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.20.1) - 2026-12-30
 
 ### Supprimé

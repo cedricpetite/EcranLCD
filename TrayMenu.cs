@@ -10,6 +10,7 @@ internal sealed class TrayMenu : ContextMenuStrip
         Animation = 0xE768,
         Alarm = 0xEB50,
         Camera = 0xE722,
+        Chrome = 0xE774,
         Cooling = 0xEBE6,
         Game = 0xE7FC,
         Layout = 0xF0E2,

@@ -11013,6 +11013,8 @@ internal sealed class TrayContext : ApplicationContext
         ToolStripMenuItem profiles = AddProfileSubMenu(menu);
         ToolStripMenuItem powerMode = CreatePowerModeMenu(menu);
         menu.Items.Add(powerMode);
+        ToolStripMenuItem chrome = CreateChromeMenu(menu);
+        menu.Items.Add(chrome);
 
         // Fond d'écran : image fixe ou diaporama de dossier.
         var wallpaperMenu = menu.CreateItem("Fond d'écran", TrayMenu.Symbol.Picture);
@@ -11033,7 +11035,7 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(_captureItem);
 
         _profileSettingsItems = menu.Items.OfType<ToolStripMenuItem>()
-            .Where(item => item != profiles && item != _startupItem && item != powerMode)
+            .Where(item => item != profiles && item != _startupItem && item != powerMode && item != chrome)
             .ToArray();
         bool defaultProfile = Program.IsDefaultProfile(Program.LoadProfileName());
         SetProfileEditing(!defaultProfile);
@@ -12185,6 +12187,68 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(parent);
         RebuildProfileMenu(parent);
         return parent;
+    }
+
+    private ToolStripMenuItem CreateChromeMenu(TrayMenu root)
+    {
+        var chrome = root.CreateItem("Chrome", TrayMenu.Symbol.Chrome);
+        var clear = new ToolStripMenuItem("Effacer l’historique à la fermeture");
+        var status = new ToolStripMenuItem { Enabled = false };
+        chrome.DropDownItems.AddRange(new ToolStripItem[] { clear, status });
+        chrome.DropDownOpening += (_, _) => Refresh();
+        clear.Click += (_, _) =>
+        {
+            try
+            {
+                ChromeHistoryPolicy.State state = ChromeHistoryPolicy.Read();
+                if (state.ConfiguredByEcranLcd)
+                {
+                    ChromeHistoryPolicy.SetEnabled(false);
+                    ShowBalloon("Règle d’effacement d’EcranLCD désactivée. Recharge les règles dans chrome://policy.",
+                        ToolTipIcon.Info);
+                }
+                else if (state.CanEnable && Ui.ShowMessage(
+                    "Chrome effacera tout l’historique local des profils Chrome de ce compte Windows à la fermeture, "
+                    + "y compris les visites précédentes. L’effacement ne peut pas être annulé.\n\n"
+                    + "Les favoris, cookies, mots de passe et téléchargements ne sont pas effacés par cette règle.\n\n"
+                    + "Activer l’effacement automatique ?", "Historique Chrome",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning, defaultToCancel: true) == DialogResult.Yes)
+                {
+                    ChromeHistoryPolicy.SetEnabled(true);
+                    ShowBalloon("Règle enregistrée. Recharge les règles dans chrome://policy avant de fermer Chrome.",
+                        ToolTipIcon.Info);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException
+                or InvalidOperationException)
+            {
+                Program.WriteLog("Historique Chrome (changement) : " + ex.Message);
+                ShowBalloon("Impossible de modifier la règle d’effacement de Chrome.", ToolTipIcon.Warning);
+            }
+            Refresh();
+        };
+        return chrome;
+
+        void Refresh()
+        {
+            try
+            {
+                ChromeHistoryPolicy.State state = ChromeHistoryPolicy.Read();
+                clear.Enabled = state.ConfiguredByEcranLcd || state.CanEnable;
+                clear.Checked = state.ConfiguredByEcranLcd;
+                status.Text = state.DeletionBlocked ? "Effacement interdit par une règle Chrome."
+                    : state.ManagedElsewhere ? "Une autre règle Chrome gère déjà l’effacement."
+                    : state.ConfiguredByEcranLcd ? "Règle enregistrée · état dans chrome://policy"
+                    : "";
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                Program.WriteLog("Historique Chrome (lecture) : " + ex.Message);
+                clear.Enabled = clear.Checked = false;
+                status.Text = "Impossible de lire les règles de Chrome.";
+            }
+            status.Visible = status.Text.Length > 0;
+        }
     }
 
     private ToolStripMenuItem CreatePowerModeMenu(TrayMenu root)

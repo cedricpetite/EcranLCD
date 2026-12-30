@@ -44,15 +44,17 @@ internal static partial class Ui
         return luminance > 0.179 ? Color.Black : Color.White;
     }
 
-    internal static DialogResult ShowMessage(string text, string title, MessageBoxButtons buttons, MessageBoxIcon icon) =>
-        ShowMessage(null, text, title, buttons, icon);
+    internal static DialogResult ShowMessage(string text, string title, MessageBoxButtons buttons, MessageBoxIcon icon,
+        bool defaultToCancel = false) => ShowMessage(null, text, title, buttons, icon, defaultToCancel);
 
     // Les boîtes de message Win32 restent claires même en mode sombre WinForms.
     internal static DialogResult ShowMessage(IWin32Window? owner, string text, string title,
-        MessageBoxButtons buttons, MessageBoxIcon icon)
+        MessageBoxButtons buttons, MessageBoxIcon icon, bool defaultToCancel = false)
     {
         if (SystemInformation.HighContrast)
-            return MessageBox.Show(owner, text, title, buttons, icon);
+            return MessageBox.Show(owner, text, title, buttons, icon,
+                defaultToCancel && buttons != MessageBoxButtons.OK
+                    ? MessageBoxDefaultButton.Button2 : MessageBoxDefaultButton.Button1);
 
         using Bitmap iconImage = (icon switch
         {
@@ -120,7 +122,7 @@ internal static partial class Ui
         form.AcceptButton = primary;
         Size measured = message.PreferredSize;
         form.ClientSize = new Size(Math.Max(320, measured.Width + 98), Math.Clamp(measured.Height + 36, 64, 350) + actions.Height);
-        form.ActiveControl = primary;
+        form.ActiveControl = defaultToCancel && form.CancelButton is Control cancelControl ? cancelControl : primary;
         return form.ShowDialog(owner);
     }
 
