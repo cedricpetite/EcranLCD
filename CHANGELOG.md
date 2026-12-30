@@ -3,6 +3,13 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [1.18.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.18.0) - 2026-12-30
+
+### Modifié
+
+- **Interface sombre** : les fenêtres, champs, boutons, onglets et confirmations adoptent le thème sombre. Les textes peu lisibles sont éclaircis, et leur contraste s’adapte à la couleur des aperçus ARGB.
+- **Éclairage ARGB** : le sélecteur sombre permet de choisir une couleur sur la palette ou de saisir les valeurs RVB.
+
 ## [1.17.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.17.0) - 2026-12-30
 
 ### Modifié

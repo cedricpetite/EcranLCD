@@ -128,7 +128,7 @@ internal sealed class Theme
 
 // Ressources GDI+ partagées : polices fixes et pinceaux/stylos recréés
 // uniquement au changement de thème (évite des dizaines d'allocations par trame).
-internal static class Ui
+internal static partial class Ui
 {
     internal static readonly Font Small = new("Segoe UI", 9f, FontStyle.Regular);
     internal static readonly Font Scale = new("Segoe UI", 9.5f, FontStyle.Regular);
@@ -201,8 +201,8 @@ internal static class Ui
         Size = size,
         FlatStyle = FlatStyle.Flat,
         UseVisualStyleBackColor = false,
-        BackColor = Color.FromArgb(45, 45, 54),
-        ForeColor = Color.FromArgb(235, 235, 240),
+        BackColor = ButtonBackground,
+        ForeColor = TextColor,
     };
 
     internal static Label SectionLabel(string text, int y) => new()
@@ -321,13 +321,17 @@ internal static partial class Program
                 return RunFirewallRulesHelper();
             if (args.Contains("--fps-capture"))
                 return RunFpsCaptureHelper(args);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            Application.SetColorMode(SystemColorMode.Dark);
             if (FirewallBlock.IsElevated())
                 InstallationSecurity.EnsureTrustedForElevation();
             return Run(args);
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "EcranLCD", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            Ui.ShowMessage(ex.Message, "EcranLCD", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }
@@ -686,9 +690,6 @@ internal static partial class Program
         double interval = NormalizeRefreshInterval(
             (defaultProfile ? null : intervalSeconds) ?? LoadRefreshInterval());
 
-        Application.EnableVisualStyles();
-        Application.SetCompatibleTextRenderingDefault(false);
-        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.Run(new TrayContext(image, portArg, quality, interval, screens));
         return 0;
     }
@@ -10464,7 +10465,8 @@ internal sealed class CropForm : Form
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.None;
-        BackColor = Color.FromArgb(24, 24, 28);
+        BackColor = Ui.WindowBackground;
+        ForeColor = Ui.TextColor;
 
         Rectangle work = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
         // 31 px de barre de titre + 44 px de barre de boutons.
@@ -10479,7 +10481,7 @@ internal sealed class CropForm : Form
         {
             Dock = DockStyle.Bottom,
             Height = 44,
-            BackColor = Color.FromArgb(32, 32, 38),
+            BackColor = Ui.SurfaceBackground,
             Padding = new Padding(8, 7, 8, 7),
         };
 
@@ -10488,7 +10490,7 @@ internal sealed class CropForm : Form
             Text = "Glissez l'image, molette pour zoomer",
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft,
-            ForeColor = Color.FromArgb(170, 170, 180),
+            ForeColor = Ui.TextColor,
             Font = new Font("Segoe UI", 8f),
             AutoEllipsis = true,
         };
@@ -10852,7 +10854,7 @@ internal sealed class TrayContext : ApplicationContext
         {
             AutoSize = true,
             MaximumSize = new Size(430, 0),
-            ForeColor = Color.FromArgb(236, 236, 242),
+            ForeColor = Ui.TextColor,
             BackColor = Color.Transparent,
             Font = new Font("Consolas", 9.5f),
             Margin = Padding.Empty,
@@ -10863,7 +10865,7 @@ internal sealed class TrayContext : ApplicationContext
             ShowInTaskbar = false,
             TopMost = true,
             StartPosition = FormStartPosition.Manual,
-            BackColor = Color.FromArgb(28, 28, 34),
+            BackColor = Ui.WindowBackground,
             Padding = new Padding(14, 10, 14, 10),
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -11161,7 +11163,7 @@ internal sealed class TrayContext : ApplicationContext
         {
             _startupItem.Checked = Program.IsStartupInstalled();
             Program.WriteLog("démarrage Windows : " + ex.Message);
-            MessageBox.Show("Impossible de modifier le démarrage automatique :\n" + ex.Message, "EcranLCD",
+            Ui.ShowMessage("Impossible de modifier le démarrage automatique :\n" + ex.Message, "EcranLCD",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
@@ -11330,13 +11332,7 @@ internal sealed class TrayContext : ApplicationContext
             return;
         }
         int current = Program.LoadDiskLightColor(slot);
-        using var dialog = new ColorDialog
-        {
-            FullOpen = true,
-            AnyColor = true,
-            Color = Color.FromArgb((current >> 16) & 0xFF, (current >> 8) & 0xFF, current & 0xFF),
-        };
-        if (dialog.ShowDialog() != DialogResult.OK)
+        if (PickColor(GetArgbGeneralColor(current) ?? Color.Black) is not Color color)
             return;
         if (_argbBusy)
         {
@@ -11344,7 +11340,7 @@ internal sealed class TrayContext : ApplicationContext
             return;
         }
 
-        int packed = (dialog.Color.R << 16) | (dialog.Color.G << 8) | dialog.Color.B;
+        int packed = (color.R << 16) | (color.G << 8) | color.B;
         Program.SaveDiskLightColor(slot, packed);
         if (_diskActivityEnabled)
         {
@@ -11644,16 +11640,25 @@ internal sealed class TrayContext : ApplicationContext
 
     internal void ChooseArgbColor()
     {
-        using var dialog = new ColorDialog { FullOpen = true, AnyColor = true };
-        if (dialog.ShowDialog() == DialogResult.OK)
-            ApplyArgbColor(dialog.Color);
+        Color initial = GetArgbGeneralColor(Program.LoadArgbColor()) ?? Color.Black;
+        if (PickColor(initial) is Color color)
+            ApplyArgbColor(color);
     }
 
     internal void ChooseArgbZoneColor(string zoneId)
     {
-        using var dialog = new ColorDialog { FullOpen = true, AnyColor = true };
-        if (dialog.ShowDialog() == DialogResult.OK)
-            ApplyArgbZoneColor(zoneId, dialog.Color);
+        int? current = ArgbLighting.EffectivePacked(Program.LoadArgbColor(), Program.LoadArgbZoneColors(), zoneId);
+        if (PickColor(GetArgbGeneralColor(current) ?? Color.Black) is Color color)
+            ApplyArgbZoneColor(zoneId, color);
+    }
+
+    private Color? PickColor(Color initial)
+    {
+        if (FocusOpenDialog<ColorPickerForm>())
+            return null;
+
+        using var dialog = new ColorPickerForm(initial);
+        return ShowDialogOnce(dialog) == DialogResult.OK ? dialog.SelectedColor : null;
     }
 
     // Au démarrage : applique le choix mémorisé après le démarrage du matériel.
@@ -12333,7 +12338,7 @@ internal sealed class TrayContext : ApplicationContext
             CheckFileExists = true,
         };
         if (dialog.ShowDialog() != DialogResult.OK
-            || MessageBox.Show("Les profils portant le même nom seront remplacés. Les autres seront conservés.\n\n"
+            || Ui.ShowMessage("Les profils portant le même nom seront remplacés. Les autres seront conservés.\n\n"
                 + "EcranLCD restaurera le profil actif et l’option de démarrage avec Windows, puis redémarrera.",
                 "Importer la sauvegarde", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
             return;
@@ -12346,7 +12351,7 @@ internal sealed class TrayContext : ApplicationContext
         catch (Exception ex)
         {
             Program.WriteLog("sauvegarde (importation) : " + ex.Message);
-            MessageBox.Show("Impossible d’importer la sauvegarde :\n" + ex.Message,
+            Ui.ShowMessage("Impossible d’importer la sauvegarde :\n" + ex.Message,
                 "Importer la sauvegarde", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
@@ -12403,7 +12408,7 @@ internal sealed class TrayContext : ApplicationContext
                 || string.Equals(name, current, StringComparison.OrdinalIgnoreCase);
             string settings = duplicateCurrent ? "les réglages du profil en cours" : "les réglages par défaut";
             if (exists
-                && MessageBox.Show("Le profil « " + name + " » existe déjà.\n"
+                && Ui.ShowMessage("Le profil « " + name + " » existe déjà.\n"
                     + "Le remplacer par " + settings + " ?", "EcranLCD",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
@@ -12463,7 +12468,7 @@ internal sealed class TrayContext : ApplicationContext
             return;
         }
 
-        if (MessageBox.Show("Supprimer le profil « " + current + " » ?", "EcranLCD",
+        if (Ui.ShowMessage("Supprimer le profil « " + current + " » ?", "EcranLCD",
             MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
 
@@ -12483,7 +12488,7 @@ internal sealed class TrayContext : ApplicationContext
     // Réinitialise les réglages actifs, puis relance avec les valeurs d'origine.
     private void ResetAllSettings()
     {
-        if (MessageBox.Show(
+        if (Ui.ShowMessage(
                 "Réinitialiser tous les réglages ?\n\n"
                 + "Les profils enregistrés sont conservés. L'application redémarrera avec "
                 + "les paramètres d'origine : image defaut.png, thème Classique, éclairage ARGB rouge, "
@@ -12529,7 +12534,7 @@ internal sealed class TrayContext : ApplicationContext
         if (!await restoration)
         {
             Program.WriteLog("Refroidissement : retour en automatique non confirmé à la fermeture.");
-            MessageBox.Show("Le retour du refroidissement en automatique n’a pas pu être confirmé.\n"
+            Ui.ShowMessage("Le retour du refroidissement en automatique n’a pas pu être confirmé.\n"
                 + "Vérifiez les consignes dans le contrôleur du matériel.", "EcranLCD",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
@@ -12545,7 +12550,7 @@ internal sealed class TrayContext : ApplicationContext
             catch (Exception ex)
             {
                 Program.WriteLog("profil (redémarrage) : " + ex.Message);
-                MessageBox.Show("Le profil est enregistré, mais le redémarrage automatique a échoué :\n"
+                Ui.ShowMessage("Le profil est enregistré, mais le redémarrage automatique a échoué :\n"
                     + ex.Message + "\nRedémarrez EcranLCD pour l'appliquer.", "EcranLCD",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
@@ -13140,7 +13145,7 @@ internal sealed class TrayContext : ApplicationContext
         }
         catch (Exception ex)
         {
-            MessageBox.Show("Cette image ne peut pas être ouverte :\n" + ex.Message, "EcranLCD",
+            Ui.ShowMessage("Cette image ne peut pas être ouverte :\n" + ex.Message, "EcranLCD",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
@@ -13152,7 +13157,7 @@ internal sealed class TrayContext : ApplicationContext
         }
         catch (Exception ex)
         {
-            MessageBox.Show("Cette image ne peut pas être ouverte :\n" + ex.Message, "EcranLCD",
+            Ui.ShowMessage("Cette image ne peut pas être ouverte :\n" + ex.Message, "EcranLCD",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
@@ -13261,6 +13266,7 @@ internal sealed class LayoutForm : Form
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.FromArgb(24, 24, 28);
         ClientSize = new Size(760, 800);
+        ForeColor = Ui.TextColor;
 
         screens ??= Program.DefaultScreens(Program.DesktopLayout);
         if (screens.Length != ScreenRotation.ScreenCount)
@@ -14145,8 +14151,8 @@ internal sealed class LayoutEditor : Control
             DrawBlock(g, block, _order[index], index == _dragIndex);
 
         using var note = new SolidBrush(fits
-            ? Color.FromArgb(120, 120, 132)
-            : Color.FromArgb(239, 68, 68));
+            ? Ui.TextColor
+            : Ui.AlertText);
         g.DrawString(fits
                 ? "Cochez dans la liste · glissez dans l'aperçu pour réordonner"
                 : "Dépassement de l'écran : réduisez le nombre de tableaux",
@@ -14169,9 +14175,7 @@ internal sealed class LayoutEditor : Control
                 g.FillRectangle(check, box.X + 2.5f, box.Y + 2.5f, box.Width - 5, box.Height - 5);
             }
 
-            using var text = new SolidBrush(enabled
-                ? Color.FromArgb(236, 236, 242)
-                : Color.FromArgb(110, 110, 120));
+            using var text = new SolidBrush(enabled ? Ui.TextColor : Ui.SecondaryText);
             g.DrawString(LabelWithScreens(_order[i]), Ui.Small, text, 26, y + 1);
 
             // Case « Auto » : active ou non l'étirement du tableau pour occuper l'écran.
@@ -14189,9 +14193,7 @@ internal sealed class LayoutEditor : Control
                         autoBox.Width - 5, autoBox.Height - 5);
                 }
 
-                using var autoText = new SolidBrush(enabled
-                    ? Color.FromArgb(200, 200, 210)
-                    : Color.FromArgb(110, 110, 120));
+                using var autoText = new SolidBrush(enabled ? Ui.TextColor : Ui.SecondaryText);
                 g.DrawString("Auto", Ui.Small, autoText, autoBox.Right + 4, y + 1);
             }
         }
@@ -14208,12 +14210,12 @@ internal sealed class LayoutEditor : Control
         using (var pen = new Pen(dragging ? Theme.Current.Accent2 : accent, dragging ? 2.5f : 1f))
             g.DrawRectangle(pen, block.X, block.Y, block.Width, block.Height);
 
-        using var text = new SolidBrush(Color.FromArgb(236, 236, 242));
+        using var text = new SolidBrush(Color.White);
         g.DrawString(Label(kind), Ui.Small, text, block.X + 6, block.Y + 3);
 
         if (block.Height >= 24)
         {
-            using var dim = new SolidBrush(Color.FromArgb(150, 150, 160));
+            using var dim = new SolidBrush(Color.White);
             string size = Math.Round(block.Height / _scale) + " px";
             SizeF measure = g.MeasureString(size, Ui.Small);
             g.DrawString(size, Ui.Small, dim, block.Right - 8 - measure.Width, block.Y + 3);
@@ -14758,7 +14760,7 @@ internal sealed class CaptureFrameForm : Form
             _busy = false;
             Show();
             Activate();
-            MessageBox.Show(this, "Capture impossible :\n" + ex.Message, "EcranLCD",
+            Ui.ShowMessage(this, "Capture impossible :\n" + ex.Message, "EcranLCD",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally
@@ -14839,7 +14841,7 @@ internal sealed class ProfileNameForm : Form
         {
             Location = new Point(16, 72),
             Size = new Size(348, 20),
-            ForeColor = Color.FromArgb(248, 113, 113),
+            ForeColor = Ui.AlertText,
             Font = new Font("Segoe UI", 8.5f),
         };
         Controls.Add(_error);
@@ -14982,7 +14984,7 @@ internal sealed class SlideshowForm : Form
                 + "Chaque image garde son propre cadrage.",
             Location = new Point(16, 178),
             AutoSize = true,
-            ForeColor = Color.FromArgb(150, 150, 160),
+            ForeColor = Ui.SecondaryText,
             Font = new Font("Segoe UI", 8.5f),
         });
 
@@ -15032,7 +15034,7 @@ internal sealed class SlideshowForm : Form
         };
         _count.ForeColor = _imageCount > 0
             ? Color.FromArgb(134, 239, 172)
-            : Color.FromArgb(170, 170, 180);
+            : Ui.SecondaryText;
         UpdateValidate();
     }
 
@@ -15105,7 +15107,7 @@ internal sealed class ArgbForm : Form
             BackColor = Color.Transparent,
             WrapContents = false,
         };
-        _tip = new ToolTip();
+        _tip = Ui.CreateToolTip();
         foreach ((string name, Color value) in TrayContext.ArgbColorPresets)
         {
             Color color = value;
@@ -15202,7 +15204,7 @@ internal sealed class ArgbForm : Form
             Text = "Couleurs du voyant (cliquer pour modifier) :",
             Location = new Point(16, 244),
             AutoSize = true,
-            ForeColor = Color.FromArgb(170, 170, 180),
+            ForeColor = Ui.TextColor,
             Font = new Font("Segoe UI", 8.5f),
         });
         (DiskLightColorSlot Slot, string Label, string Tip)[] diskSlots =
@@ -15294,7 +15296,7 @@ internal sealed class ArgbForm : Form
             Text = zone.DisplayName,
             Location = new Point(4, 5),
             Size = new Size(150, 18),
-            ForeColor = Color.FromArgb(210, 210, 220),
+            ForeColor = Ui.TextColor,
             Font = new Font("Segoe UI", 8.5f),
         });
 
@@ -15425,7 +15427,7 @@ internal sealed class ArgbForm : Form
             int packed = Program.LoadDiskLightColor(slot);
             Color color = Color.FromArgb((packed >> 16) & 0xFF, (packed >> 8) & 0xFF, packed & 0xFF);
             button.BackColor = color;
-            button.ForeColor = color.GetBrightness() > 0.55f ? Color.Black : Color.White;
+            button.ForeColor = Ui.TextOnColor(color);
             button.Text = label + "\n#" + packed.ToString("X6", CultureInfo.InvariantCulture);
             button.Enabled = enabled;
         }
@@ -15439,7 +15441,7 @@ internal sealed class ArgbForm : Form
             {
                 Color color = Color.FromArgb((value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF);
                 button.BackColor = color;
-                button.ForeColor = color.GetBrightness() > 0.55f ? Color.Black : Color.White;
+                button.ForeColor = Ui.TextOnColor(color);
                 button.Text = "#" + value.ToString("X6", System.Globalization.CultureInfo.InvariantCulture);
                 state.Text = ArgbColorName(value) + (own ? "" : " (générale)");
             }

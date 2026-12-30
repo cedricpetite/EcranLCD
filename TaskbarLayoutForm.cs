@@ -33,8 +33,8 @@ internal sealed class TaskbarLayoutForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
-        BackColor = Color.FromArgb(24, 24, 28);
-        ForeColor = Color.FromArgb(220, 220, 228);
+        BackColor = Ui.WindowBackground;
+        ForeColor = Ui.TextColor;
         ClientSize = new Size(570, 512);
 
         Controls.Add(new Label
@@ -49,6 +49,8 @@ internal sealed class TaskbarLayoutForm : Form
             Location = new Point(16, 40),
             Size = new Size(352, 224),
             IntegralHeight = false,
+            BackColor = Ui.SurfaceBackground,
+            ForeColor = Ui.TextColor,
         };
         foreach (TaskbarMeasureOption option in current.Measures)
             _measures.Items.Add(option, option.Visible);
@@ -267,7 +269,7 @@ internal sealed class TaskbarLayoutForm : Form
     {
         if (_measures.CheckedItems.Count == 0)
         {
-            MessageBox.Show(this, "Coche au moins une mesure à afficher.", Text,
+            Ui.ShowMessage(this, "Coche au moins une mesure à afficher.", Text,
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }

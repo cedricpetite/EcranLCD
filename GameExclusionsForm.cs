@@ -13,8 +13,8 @@ internal sealed class GameExclusionsForm : Form
         MaximizeBox = false;
         ShowInTaskbar = false;
         ClientSize = new Size(480, 300);
-        BackColor = Color.FromArgb(24, 24, 28);
-        ForeColor = Color.FromArgb(220, 220, 228);
+        BackColor = Ui.WindowBackground;
+        ForeColor = Ui.TextColor;
 
         Controls.Add(new Label
         {
@@ -31,6 +31,8 @@ internal sealed class GameExclusionsForm : Form
             Multiline = true,
             AcceptsReturn = true,
             ScrollBars = ScrollBars.Vertical,
+            BackColor = Ui.SurfaceBackground,
+            ForeColor = Ui.TextColor,
             Text = string.Join(Environment.NewLine, names),
         };
         Controls.Add(_applications);

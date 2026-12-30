@@ -19,8 +19,8 @@ internal sealed class TaskbarFontForm : Form
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.None;
-        BackColor = Color.FromArgb(24, 24, 28);
-        ForeColor = Color.FromArgb(220, 220, 228);
+        BackColor = Ui.WindowBackground;
+        ForeColor = Ui.TextColor;
         ClientSize = new Size(380, 150);
 
         Controls.Add(new Label
@@ -35,8 +35,8 @@ internal sealed class TaskbarFontForm : Form
             Size = new Size(348, 26),
             DropDownStyle = ComboBoxStyle.DropDownList,
             FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(32, 32, 38),
-            ForeColor = Color.FromArgb(220, 220, 228),
+            BackColor = Ui.SurfaceBackground,
+            ForeColor = Ui.TextColor,
         };
         using (var installedFonts = new InstalledFontCollection())
         {
@@ -75,8 +75,8 @@ internal sealed class TaskbarFontForm : Form
             Increment = 0.5m,
             Value = (decimal)Math.Clamp(current.SizePoints,
                 TaskbarMonitorSettings.MinFontSizePoints, TaskbarMonitorSettings.MaxFontSizePoints),
-            BackColor = Color.FromArgb(32, 32, 38),
-            ForeColor = Color.FromArgb(220, 220, 228),
+            BackColor = Ui.SurfaceBackground,
+            ForeColor = Ui.TextColor,
             BorderStyle = BorderStyle.FixedSingle,
         };
         Controls.Add(_size);

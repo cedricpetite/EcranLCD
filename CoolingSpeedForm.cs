@@ -15,6 +15,8 @@ internal sealed class CoolingSpeedForm : Form
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(390, 125);
+        BackColor = Ui.WindowBackground;
+        ForeColor = Ui.TextColor;
 
         float current = status.Duty is float duty && float.IsFinite(duty) ? duty : status.Minimum;
         int initial = Math.Clamp(status.ManualSpeed ?? (int)Math.Round(Math.Clamp(current, 0, 100)),
@@ -26,6 +28,8 @@ internal sealed class CoolingSpeedForm : Form
             Minimum = status.Minimum,
             Maximum = status.Maximum,
             Value = initial,
+            BackColor = Ui.SurfaceBackground,
+            ForeColor = Ui.TextColor,
             AccessibleName = "Vitesse en pourcentage",
         };
         var slider = new TrackBar
