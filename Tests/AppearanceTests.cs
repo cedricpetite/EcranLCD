@@ -1,9 +1,70 @@
 using System.Drawing;
+using Microsoft.Win32;
 
 namespace EcranLCD.Tests;
 
 public class AppearanceTests
 {
+    [Fact]
+    public void LesFavorisSontModifiablesEtRestentDansLeurProfil()
+    {
+        string root = @"Software\EcranLCD-Tests\" + Guid.NewGuid().ToString("N");
+        try
+        {
+            Program.SaveProfileName("Bureau", root);
+            Assert.Empty(ColorFavorites.Load(root));
+            ColorFavorite blue = ColorFavorite.Create("Bleu nuit", 0x1144FF);
+            ColorFavorite lime = ColorFavorite.Create(" ", 0x8EFF19);
+            ColorFavorites.Save([blue, lime], root);
+            Assert.Equal(new[] { blue, lime }, ColorFavorites.Load(root));
+            Assert.Equal("#8EFF19", lime.Name);
+
+            Program.CreateAndActivateProfile("Jeu", root);
+            Assert.Empty(ColorFavorites.Load(root));
+            ColorFavorite red = ColorFavorite.Create("Alerte", 0xFF2030);
+            ColorFavorites.Save([red], root);
+            Program.SnapshotActiveToProfile("Jeu", root);
+
+            Assert.True(Program.LoadProfileIntoActive("Bureau", root, activate: true));
+            Assert.Equal(new[] { blue, lime }, ColorFavorites.Load(root));
+            ColorFavorite edited = ColorFavorite.Create("Bleu | électrique", 0x2288FF);
+            ColorFavorites.Save([edited, lime], root);
+            Assert.Equal(new[] { edited, lime }, ColorFavorites.Load(root));
+            ColorFavorites.Save([edited], root);
+            Assert.Equal(new[] { edited }, ColorFavorites.Load(root));
+            ColorFavorites.Save([], root);
+            Assert.Empty(ColorFavorites.Load(root));
+
+            Assert.True(Program.LoadProfileIntoActive("Jeu", root, activate: true));
+            Assert.Equal(new[] { red }, ColorFavorites.Load(root));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, false);
+        }
+    }
+
+    [Fact]
+    public void LaListeDeFavorisIgnoreLesEntreesInvalidesEtLesDoublons()
+    {
+        string root = @"Software\EcranLCD-Tests\" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using (RegistryKey key = Registry.CurrentUser.CreateSubKey(root))
+            {
+                string[] entries = ["incorrect", "FF0040|Rose", "ff0040|Doublon", "000000|"];
+                key.SetValue("ColorFavorites", entries, RegistryValueKind.MultiString);
+            }
+
+            Assert.Equal(new[] { new ColorFavorite("Rose", 0xFF0040), new ColorFavorite("#000000", 0) },
+                ColorFavorites.Load(root));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, false);
+        }
+    }
+
     [Theory]
     [InlineData(0, 1, 255, 255, 0, 0)]
     [InlineData(60, 1, 255, 255, 255, 0)]

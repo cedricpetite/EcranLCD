@@ -3,6 +3,12 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [1.20.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.20.0) - 2026-12-30
+
+### Ajouté
+
+- **Favoris de couleur** : le sélecteur commun permet d’ajouter, de nommer, de modifier et de supprimer des teintes. Les favoris suivent le profil et sont réutilisables pour l’éclairage général, les zones et le voyant disque.
+
 ## [1.19.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.19.0) - 2026-12-30
 
 ### Ajouté

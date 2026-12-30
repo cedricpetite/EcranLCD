@@ -47,6 +47,8 @@ public class ProfileBackupTests
             }
             Program.SaveImageCrop(oldImage, crop, source);
             Program.SaveImageCrop(oldSlide, crop, source);
+            ColorFavorite favorite = ColorFavorite.Create("Néon", 0x1B9BFF);
+            ColorFavorites.Save([favorite], source);
             Program.ExportProfileBackup(json, source, oldInstall);
             Assert.DoesNotContain("DailyTraffic", File.ReadAllText(json));
 
@@ -67,6 +69,7 @@ public class ProfileBackupTests
             Assert.Equal(images, restored.GetValue("SlideshowFolder"));
             Assert.Equal(crop, Program.LoadImageCrop(newImage, target));
             Assert.Equal(crop, Program.LoadImageCrop(newSlide, target));
+            Assert.Equal(new[] { favorite }, ColorFavorites.Load(target));
             using RegistryKey restoredMonitor = restored.OpenSubKey("TaskbarMonitor")!;
             Assert.Equal(1, restoredMonitor.GetValue("Visible"));
             using RegistryKey restoredStats = restored.OpenSubKey("Stats")!;

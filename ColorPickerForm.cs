@@ -8,14 +8,21 @@ internal sealed class ColorPickerForm : Form
     private readonly TrackBar _brightness;
     private readonly NumericUpDown[] _channels;
     private readonly Label _sample;
+    private readonly ListBox _favorites;
+    private readonly TextBox _favoriteName;
+    private readonly Button _editFavorite;
+    private readonly Button _deleteFavorite;
+    private readonly Label _favoriteStatus;
+    private readonly string? _settingsRoot;
     private float _hue;
     private float _saturation;
     private bool _updating;
 
     internal Color SelectedColor => Color.FromArgb((int)_channels[0].Value, (int)_channels[1].Value, (int)_channels[2].Value);
 
-    internal ColorPickerForm(Color initial)
+    internal ColorPickerForm(Color initial, string? settingsRoot = null)
     {
+        _settingsRoot = settingsRoot;
         Text = "Choisir une couleur";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterScreen;
@@ -24,7 +31,7 @@ internal sealed class ColorPickerForm : Form
         MaximizeBox = false;
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(388, 332);
+        ClientSize = new Size(388, 552);
         BackColor = Ui.WindowBackground;
         ForeColor = Ui.TextColor;
 
@@ -78,16 +85,156 @@ internal sealed class ColorPickerForm : Form
             TextAlign = ContentAlignment.MiddleCenter,
             AccessibleName = "Aperçu de la couleur",
         };
+
+        Controls.Add(new Label { Text = "Favoris", AutoSize = true, Location = new Point(16, 286) });
+        _favorites = new ListBox
+        {
+            AccessibleName = "Couleurs favorites du profil",
+            Bounds = new Rectangle(16, 307, 356, 84),
+            BackColor = Ui.SurfaceBackground,
+            ForeColor = Ui.TextColor,
+            DrawMode = DrawMode.OwnerDrawFixed,
+            ItemHeight = Font.Height + 7,
+            IntegralHeight = false,
+        };
+        _favorites.DrawItem += DrawFavorite;
+        Controls.Add(_favorites);
+
+        Controls.Add(new Label { Text = "Nom du favori :", AutoSize = true, Location = new Point(16, 406) });
+        _favoriteName = new TextBox
+        {
+            AccessibleName = "Nom du favori",
+            PlaceholderText = "Facultatif",
+            Bounds = new Rectangle(116, 402, 256, 24),
+            BackColor = Ui.SurfaceBackground,
+            ForeColor = Ui.TextColor,
+            MaxLength = 48,
+        };
+        Controls.Add(_favoriteName);
+
+        var addFavorite = Ui.DialogButton("Ajouter aux favoris", DialogResult.None, new Size(142, 30));
+        addFavorite.Location = new Point(16, 435);
+        addFavorite.Click += (_, _) => SaveFavorite(edit: false);
+        _editFavorite = Ui.DialogButton("Modifier", DialogResult.None, new Size(100, 30));
+        _editFavorite.Location = new Point(166, 435);
+        _editFavorite.Click += (_, _) => SaveFavorite(edit: true);
+        _deleteFavorite = Ui.DialogButton("Supprimer", DialogResult.None, new Size(98, 30));
+        _deleteFavorite.Location = new Point(274, 435);
+        _deleteFavorite.Click += (_, _) => DeleteFavorite();
+        _favoriteStatus = new Label
+        {
+            Bounds = new Rectangle(16, 472, 356, 34),
+            ForeColor = Ui.SecondaryText,
+        };
+        Controls.AddRange([addFavorite, _editFavorite, _deleteFavorite, _favoriteStatus]);
+
         var select = Ui.DialogButton("Valider", DialogResult.OK, new Size(90, 30));
-        select.Location = new Point(184, 288);
+        select.Location = new Point(184, 508);
         var cancel = Ui.DialogButton("Annuler", DialogResult.Cancel, new Size(90, 30));
-        cancel.Location = new Point(282, 288);
+        cancel.Location = new Point(282, 508);
         Controls.AddRange([_sample, select, cancel]);
         AcceptButton = select;
         CancelButton = cancel;
 
         WriteRgb(initial);
         UpdateFromRgb();
+        _editFavorite.Enabled = _deleteFavorite.Enabled = false;
+        _favorites.SelectedIndexChanged += (_, _) => SelectFavorite();
+        try
+        {
+            IReadOnlyList<ColorFavorite> favorites = ColorFavorites.Load(_settingsRoot);
+            _favorites.Items.AddRange(favorites.Cast<object>().ToArray());
+            _favoriteStatus.Text = _favorites.Items.Count == 0
+                ? "Aucun favori. Choisis une couleur pour en ajouter un."
+                : "Choisis un favori ou modifie sa couleur et son nom.";
+            int currentColor = initial.ToArgb() & 0xFFFFFF;
+            _favorites.SelectedItem = favorites.FirstOrDefault(favorite => favorite.Rgb == currentColor);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Program.WriteLog("Favoris de couleur (lecture) : " + ex.Message);
+            _favoriteStatus.Text = "Impossible de lire les favoris du profil.";
+            addFavorite.Enabled = false;
+        }
+    }
+
+    private void SelectFavorite()
+    {
+        bool selected = _favorites.SelectedItem is ColorFavorite;
+        _editFavorite.Enabled = _deleteFavorite.Enabled = selected;
+        if (_favorites.SelectedItem is not ColorFavorite favorite)
+            return;
+
+        _favoriteName.Text = favorite.Name;
+        WriteRgb(favorite.Color);
+        UpdateFromRgb();
+        _favoriteStatus.Text = "Ajuste la couleur ou le nom, puis clique sur Modifier.";
+    }
+
+    private void SaveFavorite(bool edit)
+    {
+        int index = edit ? _favorites.SelectedIndex : _favorites.Items.Count;
+        var favorite = ColorFavorite.Create(_favoriteName.Text, SelectedColor.ToArgb());
+        var favorites = _favorites.Items.Cast<ColorFavorite>().ToList();
+        int duplicate = favorites.FindIndex(candidate => candidate.Rgb == favorite.Rgb);
+        if (duplicate >= 0 && duplicate != index)
+        {
+            _favoriteStatus.Text = "Cette couleur figure déjà dans les favoris.";
+            return;
+        }
+
+        if (edit)
+            favorites[index] = favorite;
+        else
+            favorites.Add(favorite);
+        StoreFavorites(favorites, index, edit ? "Favori modifié." : "Couleur ajoutée aux favoris.");
+    }
+
+    private void DeleteFavorite()
+    {
+        var favorites = _favorites.Items.Cast<ColorFavorite>().ToList();
+        favorites.RemoveAt(_favorites.SelectedIndex);
+        StoreFavorites(favorites, -1, "Favori supprimé.");
+    }
+
+    private void StoreFavorites(List<ColorFavorite> favorites, int selected, string message)
+    {
+        try
+        {
+            ColorFavorites.Save(favorites, _settingsRoot);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Program.WriteLog("Favoris de couleur (enregistrement) : " + ex.Message);
+            _favoriteStatus.Text = "Impossible d’enregistrer les favoris du profil.";
+            return;
+        }
+
+        _favorites.Items.Clear();
+        _favorites.Items.AddRange(favorites.Cast<object>().ToArray());
+        _favoriteName.Clear();
+        _favorites.SelectedIndex = selected;
+        _favoriteStatus.Text = message;
+    }
+
+    private void DrawFavorite(object? sender, DrawItemEventArgs e)
+    {
+        if (e.Index < 0 || _favorites.Items[e.Index] is not ColorFavorite favorite)
+            return;
+
+        e.DrawBackground();
+        Color textColor = SystemInformation.HighContrast ? e.ForeColor : Ui.TextColor;
+        int size = e.Bounds.Height - 6;
+        var swatch = new Rectangle(e.Bounds.Left + 4, e.Bounds.Top + 3, size, size);
+        using var brush = new SolidBrush(favorite.Color);
+        using var pen = new Pen(textColor);
+        e.Graphics.FillRectangle(brush, swatch);
+        e.Graphics.DrawRectangle(pen, swatch);
+        int textLeft = swatch.Right + 8;
+        var textBounds = Rectangle.FromLTRB(textLeft, e.Bounds.Top, e.Bounds.Right - 4, e.Bounds.Bottom);
+        TextRenderer.DrawText(e.Graphics, favorite.ToString(), e.Font ?? Font, textBounds, textColor,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        e.DrawFocusRectangle();
     }
 
     private void PickFromPalette(MouseEventArgs e)
