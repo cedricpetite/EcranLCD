@@ -7,7 +7,7 @@ public class BuildInfoTests
     [Fact]
     public void VersionProjet_EstRenseigneeDansLesBinaires()
     {
-        var expected = new Version(1, 18, 2, 0);
+        var expected = new Version(1, 19, 0, 0);
         var assembly = typeof(Program).Assembly;
         Assert.Equal(expected, assembly.GetName().Version);
 

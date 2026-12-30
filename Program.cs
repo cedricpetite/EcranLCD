@@ -11471,7 +11471,7 @@ internal sealed class TrayContext : ApplicationContext
         ApplyArgbPalette("Recherche des couleurs de l’image…",
             () => ArgbImagePalette.Read(path), avoidCurrentZones: false);
 
-    // Réattribue les couleurs de la dernière image aux zones.
+    // Réattribue les couleurs de la dernière image aux zones et aux états du voyant disque.
     internal void ShuffleArgbImagePalette() =>
         ApplyArgbPalette("Mélange des couleurs ARGB…",
             Program.LoadArgbPalette, avoidCurrentZones: true);
@@ -11517,6 +11517,11 @@ internal sealed class TrayContext : ApplicationContext
                 foreach ((string zoneId, int color) in applied!)
                     colors[zoneId] = color;
                 Program.SaveArgbZoneColors(colors);
+                int? idleColor = ArgbLighting.EffectivePacked(Program.LoadArgbColor(), colors, Program.LoadDiskLightZone());
+                var (read, write, both) = ArgbImagePalette.AssignToDiskLight(palette!, idleColor);
+                Program.SaveDiskLightColor(DiskLightColorSlot.Read, read);
+                Program.SaveDiskLightColor(DiskLightColorSlot.Write, write);
+                Program.SaveDiskLightColor(DiskLightColorSlot.Both, both);
                 if (applyNow)
                     StartDiskLight();
             });
@@ -15136,13 +15141,13 @@ internal sealed class ArgbForm : Form
         _imagePalette = Ui.DialogButton("Palette depuis une image…", DialogResult.None, new Size(196, 27));
         _imagePalette.Location = new Point(16, 124);
         _imagePalette.Click += (_, _) => ChoosePaletteImage();
-        _tip.SetToolTip(_imagePalette, "Privilégie les couleurs vives de l’image et les répartit entre les zones.");
+        _tip.SetToolTip(_imagePalette, "Répartit les couleurs vives de l’image entre les zones et les états du voyant disque.");
         Controls.Add(_imagePalette);
 
         _mixPalette = Ui.DialogButton("Mélanger", DialogResult.None, new Size(184, 27));
         _mixPalette.Location = new Point(220, 124);
         _mixPalette.Click += (_, _) => _owner.ShuffleArgbImagePalette();
-        _tip.SetToolTip(_mixPalette, "Change l’attribution des couleurs de la dernière image entre les zones.");
+        _tip.SetToolTip(_mixPalette, "Réattribue les couleurs de la dernière image aux zones et au voyant disque.");
         Controls.Add(_mixPalette);
 
         _noColor = new CheckBox

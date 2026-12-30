@@ -3,6 +3,12 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [1.19.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.19.0) - 2026-12-30
+
+### Ajouté
+
+- **Voyant d’activité disque** : **Palette depuis une image…** et **Mélanger** reprennent aussi les teintes de l’image pour la lecture, l’écriture et les deux activités simultanées. Les teintes restent distinctes du repos quand la palette le permet.
+
 ## [1.18.2](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.18.2) - 2026-12-30
 
 ### Corrigé

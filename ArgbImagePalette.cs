@@ -124,6 +124,35 @@ internal static class ArgbImagePalette
         return colors;
     }
 
+    internal static (int Read, int Write, int Both) AssignToDiskLight(IReadOnlyList<int> palette, int? idleColor)
+    {
+        if (palette.Count == 0)
+            throw new ArgumentException("La palette ne contient aucune couleur.", nameof(palette));
+
+        var candidates = palette.Distinct().Where(color => color != idleColor).Select(Color.FromArgb).ToList();
+        if (candidates.Count == 0)
+            return (palette[0], palette[0], palette[0]);
+
+        // Écarte la couleur de repos dès que possible, puis maximise le contraste
+        // avec le repos et les états déjà attribués. Ne répète qu'en dernier recours.
+        Color? idle = idleColor is int packed ? Color.FromArgb(packed) : null;
+        var selected = new Color[Math.Min(3, candidates.Count)];
+        for (int i = 0; i < selected.Length; i++)
+        {
+            Color next = candidates.MaxBy(candidate =>
+            {
+                int distance = idle is Color resting ? ColorDistanceSquared(candidate, resting) : int.MaxValue;
+                for (int j = 0; j < i; j++)
+                    distance = Math.Min(distance, ColorDistanceSquared(candidate, selected[j]));
+                return distance;
+            });
+            selected[i] = next;
+            candidates.Remove(next);
+        }
+
+        return (selected[0].ToArgb(), selected[1 % selected.Length].ToArgb(), selected[2 % selected.Length].ToArgb());
+    }
+
     // Réattribue la palette en évitant de laisser une couleur sur sa zone actuelle
     // lorsque plusieurs couleurs permettent de le faire.
     internal static Dictionary<string, int> ShuffleZones(
@@ -194,12 +223,14 @@ internal static class ArgbImagePalette
         return palette;
     }
 
-    private static bool AreNeighbors(Color a, Color b)
+    private static bool AreNeighbors(Color a, Color b) => ColorDistanceSquared(a, b) <= ColorRadiusSquared;
+
+    private static int ColorDistanceSquared(Color a, Color b)
     {
         int red = a.R - b.R;
         int green = a.G - b.G;
         int blue = a.B - b.B;
-        return red * red + green * green + blue * blue <= ColorRadiusSquared;
+        return red * red + green * green + blue * blue;
     }
 
     private struct ColorPopulation
