@@ -3529,13 +3529,10 @@ internal static partial class Program
         return key?.GetValue("ArgbColor") is int value ? value : null;
     }
 
-    internal static void SaveArgbColor(int? packed)
+    internal static void SaveArgbColor(int packed)
     {
         using RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKeyPath);
-        if (packed is int value)
-            key.SetValue("ArgbColor", value, RegistryValueKind.DWord);
-        else
-            key.DeleteValue("ArgbColor", false);
+        key.SetValue("ArgbColor", packed, RegistryValueKind.DWord);
     }
 
     // Couleurs propres aux zones ARGB (format « board:2=FF0000;gpu:6=00FF00 »).
@@ -11622,18 +11619,6 @@ internal sealed class TrayContext : ApplicationContext
         ("Blanc", Color.FromArgb(255, 255, 255)),
     };
 
-    // Ne plus réappliquer de couleur au démarrage : l'éclairage reste tel quel.
-    internal void ClearArgbColor()
-    {
-        StopDiskLight(true);
-        _diskActivityEnabled = false;
-        Program.SaveDiskActivityLight(false);
-        Program.SaveArgbColor(null);
-        Program.ClearArgbZoneColors();
-        NotifyArgbState();
-        ShowBalloon("La couleur choisie ne sera plus réappliquée au démarrage ; le voyant disque est désactivé.", ToolTipIcon.Info);
-    }
-
     // Ouvre la fenêtre de réglages de l'éclairage ARGB.
     internal void OpenArgbForm()
     {
@@ -15059,7 +15044,6 @@ internal sealed class ArgbForm : Form
     private readonly RadioButton _on;
     private readonly RadioButton _off;
     private readonly RadioButton _auto;
-    private readonly CheckBox _noColor;
     private readonly CheckBox _diskLight;
     private readonly ComboBox _diskZone;
     private readonly FlowLayoutPanel _zonePanel;
@@ -15085,7 +15069,7 @@ internal sealed class ArgbForm : Form
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Color.FromArgb(24, 24, 28);
         ForeColor = Color.FromArgb(220, 220, 228);
-        ClientSize = new Size(420, 594);
+        ClientSize = new Size(420, 568);
 
         Controls.Add(Ui.SectionLabel("Mode", 12));
         var modeRow = new FlowLayoutPanel
@@ -15150,26 +15134,10 @@ internal sealed class ArgbForm : Form
         _tip.SetToolTip(_mixPalette, "Réattribue les couleurs de la dernière image aux zones et au voyant disque.");
         Controls.Add(_mixPalette);
 
-        _noColor = new CheckBox
-        {
-            Text = "Ne plus imposer de couleur au démarrage",
-            Location = new Point(16, 164),
-            AutoSize = true,
-            ForeColor = Color.FromArgb(220, 220, 228),
-        };
-        _noColor.Click += (_, _) =>
-        {
-            if (_noColor.Checked)
-                _owner.ClearArgbColor();
-            else
-                RefreshState();
-        };
-        Controls.Add(_noColor);
-
         _diskLight = new CheckBox
         {
             Text = "Voyant d'activité disque",
-            Location = new Point(16, 190),
+            Location = new Point(16, 164),
             AutoSize = true,
             ForeColor = Color.FromArgb(220, 220, 228),
             Font = new Font("Segoe UI", 8.5f),
@@ -15180,7 +15148,7 @@ internal sealed class ArgbForm : Form
 
         _diskZone = new ComboBox
         {
-            Location = new Point(16, 214),
+            Location = new Point(16, 188),
             Size = new Size(388, 24),
             DropDownStyle = ComboBoxStyle.DropDownList,
             BackColor = Color.FromArgb(45, 45, 54),
@@ -15200,7 +15168,7 @@ internal sealed class ArgbForm : Form
         Controls.Add(new Label
         {
             Text = "Couleurs du voyant (cliquer pour modifier) :",
-            Location = new Point(16, 244),
+            Location = new Point(16, 218),
             AutoSize = true,
             ForeColor = Ui.TextColor,
             Font = new Font("Segoe UI", 8.5f),
@@ -15216,7 +15184,7 @@ internal sealed class ArgbForm : Form
         {
             var button = new Button
             {
-                Location = new Point(diskColorX, 264),
+                Location = new Point(diskColorX, 238),
                 Size = new Size(124, 34),
                 FlatStyle = FlatStyle.Flat,
                 UseVisualStyleBackColor = false,
@@ -15232,10 +15200,10 @@ internal sealed class ArgbForm : Form
             diskColorX += 132;
         }
 
-        Controls.Add(Ui.SectionLabel("Zones", 302));
+        Controls.Add(Ui.SectionLabel("Zones", 276));
         _zonePanel = new FlowLayoutPanel
         {
-            Location = new Point(16, 322),
+            Location = new Point(16, 296),
             Size = new Size(388, 228),
             AutoScroll = true,
             FlowDirection = FlowDirection.TopDown,
@@ -15247,12 +15215,12 @@ internal sealed class ArgbForm : Form
         Controls.Add(_zonePanel);
 
         _zoneReset = Ui.DialogButton("Retirer les couleurs de zones", DialogResult.None, new Size(190, 26));
-        _zoneReset.Location = new Point(16, 556);
+        _zoneReset.Location = new Point(16, 530);
         _zoneReset.Click += (_, _) => _owner.ResetArgbZones();
         Controls.Add(_zoneReset);
 
         var close = Ui.DialogButton("Fermer", DialogResult.OK, new Size(90, 30));
-        close.Location = new Point(314, 556);
+        close.Location = new Point(314, 530);
         Controls.Add(close);
         AcceptButton = close;
         CancelButton = close;
@@ -15380,7 +15348,6 @@ internal sealed class ArgbForm : Form
         _diskLight.Checked = _owner.DiskActivityEnabled;
 
         var zones = Program.LoadArgbZoneColors();
-        _noColor.Checked = current is null && zones.Count == 0;
         string diskZoneId = Program.LoadDiskLightZone();
         _updating = true;
         for (int i = 0; i < _diskZone.Items.Count; i++)
@@ -15401,7 +15368,6 @@ internal sealed class ArgbForm : Form
 
         bool enabled = !_owner.ArgbBusy;
         _on.Enabled = _off.Enabled = _auto.Enabled = enabled;
-        _noColor.Enabled = enabled;
         _diskLight.Enabled = enabled && diskZoneReady;
         _diskZone.Enabled = enabled && _owner.DiskActivityEnabled;
         _zonePanel.Enabled = enabled;
