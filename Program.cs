@@ -10900,22 +10900,22 @@ internal sealed class TrayContext : ApplicationContext
         };
         _lcd.SetImage(_renderer.RenderFirst());
 
-        var menu = new ContextMenuStrip();
+        var menu = new TrayMenu();
         _sync = SynchronizationContext.Current;
 
-        _toggle = new ToolStripMenuItem("Écran LCD activé") { CheckOnClick = true, Checked = enabled };
+        _toggle = menu.CreateItem("Écran LCD activé", TrayMenu.Symbol.Monitor);
+        _toggle.CheckOnClick = true;
+        _toggle.Checked = enabled;
         _toggle.Click += (_, _) => Toggle();
 
         menu.Items.Add(_toggle);
-        _startupItem = new ToolStripMenuItem("Lancer au démarrage de Windows")
-        {
-            CheckOnClick = true,
-            Checked = startupEnabled,
-        };
+        _startupItem = menu.CreateItem("Lancer au démarrage de Windows", TrayMenu.Symbol.Startup);
+        _startupItem.CheckOnClick = true;
+        _startupItem.Checked = startupEnabled;
         _startupItem.Click += (_, _) => ToggleStartup(_startupItem.Checked);
         menu.Items.Add(_startupItem);
 
-        var animation = new ToolStripMenuItem("Animation de démarrage");
+        var animation = menu.CreateItem("Animation de démarrage", TrayMenu.Symbol.Animation);
         var animationEnabled = new ToolStripMenuItem("Jouer au démarrage")
         {
             CheckOnClick = true,
@@ -10971,7 +10971,7 @@ internal sealed class TrayContext : ApplicationContext
 
         // Mode performance : pendant une partie, seuls le bandeau, les FPS, le système
         // et les températures restent affichés.
-        var gameMenu = new ToolStripMenuItem("Mode performance en jeu");
+        var gameMenu = menu.CreateItem("Mode performance en jeu", TrayMenu.Symbol.Game);
         var performanceItem = new ToolStripMenuItem("Activer")
         {
             CheckOnClick = true,
@@ -10996,7 +10996,7 @@ internal sealed class TrayContext : ApplicationContext
         AddSleepSubMenu(menu);
         AddAlarmSubMenu(menu);
         AddCoolingSubMenu(menu);
-        var taskbarMonitorItem = new ToolStripMenuItem("TrafficMonitor");
+        var taskbarMonitorItem = menu.CreateItem("TrafficMonitor", TrayMenu.Symbol.Traffic);
         var taskbarMonitorEnabledItem = new ToolStripMenuItem("Activer")
         {
             CheckOnClick = true,
@@ -11012,11 +11012,11 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(taskbarMonitorItem);
         AddThemeSubMenu(menu);
         ToolStripMenuItem profiles = AddProfileSubMenu(menu);
-        ToolStripMenuItem powerMode = CreatePowerModeMenu();
+        ToolStripMenuItem powerMode = CreatePowerModeMenu(menu);
         menu.Items.Add(powerMode);
 
         // Fond d'écran : image fixe ou diaporama de dossier.
-        var wallpaperMenu = new ToolStripMenuItem("Fond d'écran");
+        var wallpaperMenu = menu.CreateItem("Fond d'écran", TrayMenu.Symbol.Picture);
         wallpaperMenu.DropDownItems.Add(new ToolStripMenuItem("Choisir une image…",
             null, (_, _) => ChooseImage()));
         _slideshowItem = new ToolStripMenuItem("Diaporama d'images…") { Checked = _slideshowEnabled };
@@ -11024,14 +11024,12 @@ internal sealed class TrayContext : ApplicationContext
         wallpaperMenu.DropDownItems.Add(_slideshowItem);
         menu.Items.Add(wallpaperMenu);
 
-        menu.Items.Add(new ToolStripMenuItem("Éclairage ARGB…", null, (_, _) => OpenArgbForm()));
-        menu.Items.Add(new ToolStripMenuItem("Disposition des écrans…", null, (_, _) => EditLayout()));
+        menu.Items.Add(menu.CreateItem("Éclairage ARGB…", TrayMenu.Symbol.Lighting, (_, _) => OpenArgbForm()));
+        menu.Items.Add(menu.CreateItem("Disposition des écrans…", TrayMenu.Symbol.Layout, (_, _) => EditLayout()));
 
-        _captureItem = new ToolStripMenuItem("Capture F7 (cadre 360 × 960)")
-        {
-            CheckOnClick = true,
-            Checked = _captureHotkeyEnabled,
-        };
+        _captureItem = menu.CreateItem("Capture F7 (cadre 360 × 960)", TrayMenu.Symbol.Camera);
+        _captureItem.CheckOnClick = true;
+        _captureItem.Checked = _captureHotkeyEnabled;
         _captureItem.Click += (_, _) => ToggleCaptureHotkey(_captureItem.Checked);
         menu.Items.Add(_captureItem);
 
@@ -11049,7 +11047,7 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.AddRange(groups[false].ToArray());
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(new ToolStripMenuItem("Quitter", null, (_, _) => Shutdown()));
+        menu.Items.Add(menu.CreateItem("Quitter", TrayMenu.Symbol.Quit, (_, _) => Shutdown()));
 
         _tray = new NotifyIcon
         {
@@ -11979,9 +11977,9 @@ internal sealed class TrayContext : ApplicationContext
         Program.SleepWindow.Always, Program.SleepWindow.Night,
     };
 
-    private void AddSleepSubMenu(ContextMenuStrip menu)
+    private void AddSleepSubMenu(TrayMenu menu)
     {
-        var parent = new ToolStripMenuItem("Mise en veille");
+        var parent = menu.CreateItem("Mise en veille", TrayMenu.Symbol.Sleep);
 
         var delayParent = new ToolStripMenuItem("Délai");
         var delayItems = new ToolStripMenuItem[SleepLabels.Length];
@@ -12028,9 +12026,9 @@ internal sealed class TrayContext : ApplicationContext
 
     private static readonly int[] AlarmThresholdOptions = { 60, 65, 70, 75, 80, 85, 90, 95, 100 };
 
-    private void AddAlarmSubMenu(ContextMenuStrip menu)
+    private void AddAlarmSubMenu(TrayMenu menu)
     {
-        var parent = new ToolStripMenuItem("Alarme de surchauffe");
+        var parent = menu.CreateItem("Alarme de surchauffe", TrayMenu.Symbol.Alarm);
 
         var alarmItem = new ToolStripMenuItem("Alarme activée")
         {
@@ -12145,9 +12143,9 @@ internal sealed class TrayContext : ApplicationContext
         ShowBalloon("Veille : " + SleepWindowLabels[index], ToolTipIcon.Info);
     }
 
-    private void AddThemeSubMenu(ContextMenuStrip menu)
+    private void AddThemeSubMenu(TrayMenu menu)
     {
-        var parent = new ToolStripMenuItem("Thème");
+        var parent = menu.CreateItem("Thème", TrayMenu.Symbol.Theme);
         var subs = new ToolStripMenuItem[Theme.All.Length];
 
         for (int i = 0; i < Theme.All.Length; i++)
@@ -12185,18 +12183,18 @@ internal sealed class TrayContext : ApplicationContext
 
     // Sous-menu des profils : un clic charge le profil, « Nouveau profil… »
     // crée un profil personnalisé avec les réglages d'origine.
-    private ToolStripMenuItem AddProfileSubMenu(ContextMenuStrip menu)
+    private ToolStripMenuItem AddProfileSubMenu(TrayMenu menu)
     {
-        var parent = new ToolStripMenuItem("Profils");
+        var parent = menu.CreateItem("Profils", TrayMenu.Symbol.Profile);
         parent.DropDownOpening += (_, _) => RebuildProfileMenu(parent);
         menu.Items.Add(parent);
         RebuildProfileMenu(parent);
         return parent;
     }
 
-    private ToolStripMenuItem CreatePowerModeMenu()
+    private ToolStripMenuItem CreatePowerModeMenu(TrayMenu root)
     {
-        var menu = new ToolStripMenuItem("Mode d’alimentation");
+        var menu = root.CreateItem("Mode d’alimentation", TrayMenu.Symbol.Power);
         (Guid Scheme, string Label)[] modes =
         [
             (PowerSchemes.Balanced, "Utilisation normale"),
@@ -12912,9 +12910,9 @@ internal sealed class TrayContext : ApplicationContext
         }
     }
 
-    private ToolStripMenuItem AddCoolingSubMenu(ContextMenuStrip menu)
+    private ToolStripMenuItem AddCoolingSubMenu(TrayMenu menu)
     {
-        var cooling = new ToolStripMenuItem("Refroidissement");
+        var cooling = menu.CreateItem("Refroidissement", TrayMenu.Symbol.Cooling);
         foreach (CoolingControl channel in CoolingHardware.Channels)
         {
             var item = new ToolStripMenuItem(channel.Label);
@@ -13230,6 +13228,7 @@ internal sealed class TrayContext : ApplicationContext
         _taskbarMonitor?.Dispose();
         _cpuTray.Dispose();
         _gpuTray.Dispose();
+        _tray.ContextMenuStrip?.Dispose();
         _renderer.Dispose();
         _lcd.Dispose();
         _tray.Dispose();

@@ -3,6 +3,12 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [1.17.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.17.0) - 2026-12-30
+
+### Modifié
+
+- **Menu de la zone de notification** : affichage sombre du menu et des sous-menus, avec une icône pour chaque entrée principale.
+
 ## [1.16.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.16.0) - 2026-12-29
 
 ### Ajouté
