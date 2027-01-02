@@ -3,6 +3,12 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
+## [1.22.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.22.0) - 2027-01-02
+
+### Ajouté
+
+- **Glide** : le menu permet de démarrer Glide, de suspendre ou réactiver le curseur animé, de régler sa taille, de piloter le minuteur et d’ouvrir le panneau Glide. Compatible avec les versions installées 1.3.0 à 1.3.5.
+
 ## [1.21.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.21.0) - 2026-12-30
 
 ### Ajouté

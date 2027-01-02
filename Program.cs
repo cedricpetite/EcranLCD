@@ -11015,6 +11015,8 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(powerMode);
         ToolStripMenuItem chrome = CreateChromeMenu(menu);
         menu.Items.Add(chrome);
+        ToolStripMenuItem glide = CreateGlideMenu(menu);
+        menu.Items.Add(glide);
 
         // Fond d'écran : image fixe ou diaporama de dossier.
         var wallpaperMenu = menu.CreateItem("Fond d'écran", TrayMenu.Symbol.Picture);
@@ -11035,7 +11037,7 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(_captureItem);
 
         _profileSettingsItems = menu.Items.OfType<ToolStripMenuItem>()
-            .Where(item => item != profiles && item != _startupItem && item != powerMode && item != chrome)
+            .Where(item => item != profiles && item != _startupItem && item != powerMode && item != chrome && item != glide)
             .ToArray();
         bool defaultProfile = Program.IsDefaultProfile(Program.LoadProfileName());
         SetProfileEditing(!defaultProfile);
@@ -12248,6 +12250,81 @@ internal sealed class TrayContext : ApplicationContext
                 status.Text = "Impossible de lire les règles de Chrome.";
             }
             status.Visible = status.Text.Length > 0;
+        }
+    }
+
+    private ToolStripMenuItem CreateGlideMenu(TrayMenu root)
+    {
+        var glide = root.CreateItem("Glide", TrayMenu.Symbol.Cursor);
+        var status = new ToolStripMenuItem { Enabled = false };
+        var start = new ToolStripMenuItem("Démarrer Glide", null, (_, _) =>
+        {
+            try
+            {
+                if (!GlideIntegration.Start())
+                    ShowBalloon("Glide n’a pas démarré. Lance-le depuis le menu Démarrer.", ToolTipIcon.Warning);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException
+                or COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+            {
+                Program.WriteLog("Glide (démarrage) : " + ex.Message);
+                ShowBalloon("Impossible de démarrer Glide.", ToolTipIcon.Warning);
+            }
+        });
+        ToolStripMenuItem cursor = Item("Curseur animé", GlideIntegration.Command.ToggleCursor);
+        ToolStripMenuItem increase = Item("Agrandir (+25 %)", GlideIntegration.Command.IncreaseSize);
+        ToolStripMenuItem decrease = Item("Réduire (−25 %)", GlideIntegration.Command.DecreaseSize);
+        ToolStripMenuItem focus = Item("Minuteur de concentration", GlideIntegration.Command.ToggleFocus);
+        ToolStripMenuItem panel = Item("Ouvrir le panneau Glide…", GlideIntegration.Command.OpenPanel);
+        glide.DropDownItems.AddRange([status, start, cursor, increase, decrease, focus, panel]);
+        glide.DropDownOpening += (_, _) => Refresh();
+        return glide;
+
+        ToolStripMenuItem Item(string title, GlideIntegration.Command command) => new(title, null, (_, _) =>
+        {
+            try
+            {
+                if (!GlideIntegration.Send(command))
+                    ShowBalloon("Commande non transmise. Vérifie que Glide est en cours d’exécution.", ToolTipIcon.Warning);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                Program.WriteLog("Glide : " + ex.Message);
+                ShowBalloon("Impossible de communiquer avec Glide.", ToolTipIcon.Warning);
+            }
+        });
+
+        void Refresh()
+        {
+            GlideIntegration.Status current;
+            try
+            {
+                current = GlideIntegration.Read();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                Program.WriteLog("Glide (état) : " + ex.Message);
+                current = default;
+            }
+            bool running = current.Availability == GlideIntegration.Availability.Running;
+            status.Text = current.Availability switch
+            {
+                GlideIntegration.Availability.Running => current.Settings.Size is int size
+                    ? $"Taille actuelle : {size} %" : "Glide actif",
+                GlideIntegration.Availability.Unsupported => "Version non prise en charge (Glide 1.3.0 à 1.3.5).",
+                GlideIntegration.Availability.Stopped => "Glide est arrêté.",
+                _ => "Glide est introuvable.",
+            };
+            start.Visible = current.Availability == GlideIntegration.Availability.Stopped;
+            cursor.Enabled = focus.Enabled = panel.Enabled = running;
+            increase.Enabled = running && current.Settings.Size is not 300;
+            decrease.Enabled = running && current.Settings.Size is not 50;
+            cursor.Checked = current.Settings.CursorEnabled == true;
+            focus.Checked = current.FocusRemaining > TimeSpan.Zero;
+            focus.Text = focus.Checked
+                ? $"Arrêter le minuteur ({current.FocusRemaining:h\\:mm\\:ss})"
+                : current.Settings.FocusMinutes is int minutes
+                    ? $"Lancer le minuteur ({minutes} min)" : "Lancer le minuteur";
         }
     }
 
