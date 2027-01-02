@@ -3,12 +3,15 @@
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
 Le format suit Keep a Changelog.
 
-## À venir
+## 1.23.0 - 2027-01-02
+
+### Supprimé
+
+- **Glide** : retrait complet du menu, de l’intégration et des sources. EcranLCD ne dépend plus de Glide.
 
 ### Documentation
 
 - Suppression des liens Internet dans le README et le journal.
-- **Glide hors ligne** : suppression de l’affichage de la version et des mises à jour, et blocage du réseau du panneau. Sources et instructions dans `vendor/glide/OFFLINE.md`.
 
 ## 1.22.0 - 2027-01-02
 
