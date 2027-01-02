@@ -1,0 +1,136 @@
+# Glide in Korean. A text that is missing here is shown in English.
+# What stands in {braces} is filled in by Glide and has to stay.
+# The badge_ texts are left out on purpose: the font of the badges does not have these letters.
+
+# the materials, feels and other choices
+glass 유리
+metal 금속
+ink 잉크
+clay 점토
+custom 내 색상
+crisp 또렷하게
+smooth 부드럽게
+liquid 흐르듯이
+mic_off 끔
+mic_muted 음소거 때
+mic_always 항상
+look_windows Windows
+look_light 밝게
+look_dark 어둡게
+share_screen 화면
+share_window 창 하나
+
+# the app window
+page_cursor 커서
+page_motion 움직임
+page_badges 배지
+page_app 앱
+pages 페이지
+glide_cursor Glide 커서
+light_or_dark 밝은 모드와 어두운 모드 전환
+minimise 최소화
+maximise 최대화
+close 닫기
+try_it 써 보기
+try_hint 여기로 들어와 커서를 써 보세요
+
+# Cursor
+material 재질
+size 크기
+contrast 고대비
+contrast_more 흑백이라 어디서나 잘 보입니다
+colour 색상
+colour_more #C1DCC1 같은 코드를 입력하거나 고르세요
+colour_code 색상 코드
+pick_colour 색상 고르기
+pick_shade 화살표 키로 진하기와 밝기 조절
+pick_shade_now 진하기 {strong}%, 밝기 {light}%
+pick_screen 화면에서 고르기
+sage 세이지
+sky 하늘색
+violet 보라
+pink 분홍
+red 빨강
+amber 호박색
+graphite 흑연색
+bend 뒤쪽 화면 굴절
+bend_more 진짜 유리처럼 보이며 전력을 조금 더 씁니다
+breathe 멈추면 숨쉬기
+breathe_more 마우스가 쉬면 천천히 아주 조금 커집니다
+video 동영상 재생 중 숨기기
+video_more 움직이면 바로 돌아옵니다
+
+# Motion
+feel 느낌
+strength 세기
+instant 지연 없음
+instant_more 뒤따라 미끄러지지 않고 마우스와 똑같이 움직입니다
+dot 실제 마우스 위치
+dot_more 점이 앞서가고 커서가 따라잡습니다
+stretch 늘어남과 기울기
+clicks 클릭 효과
+sound 클릭 소리
+scroll 스크롤 구슬
+tail 끌 때 꼬리
+drops 물방울
+drops_more 움직일 때 커서에서 떨어집니다
+shake 흔들어서 찾기
+
+# Badges
+mic 마이크
+mic_more Windows나 통화에서 음소거일 때
+mic_more_always 음소거이거나 내 소리가 들릴 때
+typing 입력 중
+typing_more 어떤 키를 누르는지 절대 알지 못합니다
+caps Caps Lock
+copied 복사됨
+copied_more 복사한 내용을 절대 읽지 않습니다
+lang 키보드 언어
+focus_time 집중 시간
+focus_more 커서 옆 물방울이 천천히 비워집니다
+focus_left {time} 남음
+focus_start 시작
+focus_stop 중지
+focus_length 집중 길이
+focus_shorter 짧게
+focus_longer 길게
+focus_min {n}분
+
+# App
+language 언어
+look 모양
+share 공유하거나 녹화할 때
+share_more 다른 사람도 똑같이 미끄러지는 모습을 봅니다
+share_more_window 모든 앱에서 되지만 미끄러지지 않습니다
+keys 키보드 단축키
+keys_more 다른 앱에서 이 키가 필요하면 끄세요
+key_glide Glide 켜기 또는 끄기
+key_size 크게 또는 작게
+key_size_more Ctrl + Alt + 더하기 또는 빼기
+key_mic 마이크 음소거
+startup Windows와 함께 시작
+quit_glide Glide 종료
+quit_more 원래 커서로 돌아갑니다
+quit 종료
+
+# updates
+
+# the small panel
+open_window 앱 창 열기
+focus 집중
+focus_minutes {n}분
+badges 배지
+badges_on 켜짐
+badges_some {all}개 중 {n}개 켜짐
+badges_off 꺼짐
+
+# the icon near the clock and its menu
+tip Glide(클릭하면 설정)
+settings 설정
+menu_focus_start 집중 시간 시작
+menu_focus_stop 집중 시간 중지
+menu_size_keys Ctrl+Alt+더하기 / 빼기
+
+# when something is wrong
+sorry_start Glide를 안전하게 시작할 수 없어 원래 커서를 그대로 두었습니다.
+sorry_webview Glide 창에는 Microsoft Edge WebView2가 필요하지만 이 PC에는 없습니다. Glide는 계속 작동합니다. 시계 옆 아이콘을 마우스 오른쪽 버튼으로 클릭하세요.

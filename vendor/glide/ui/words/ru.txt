@@ -1,0 +1,143 @@
+# Glide in Russian. A text that is missing here is shown in English.
+# What stands in {braces} is filled in by Glide and has to stay.
+
+# the materials, feels and other choices
+glass Стекло
+metal Металл
+ink Чернила
+clay Глина
+custom Свой
+crisp Чётко
+smooth Плавно
+liquid Жидко
+mic_off Нет
+mic_muted Без звука
+mic_always Всегда
+look_windows Windows
+look_light Светлый
+look_dark Тёмный
+share_screen Экран
+share_window Одно окно
+
+# the app window
+page_cursor Курсор
+page_motion Движение
+page_badges Значки
+page_app Glide
+pages Страницы
+glide_cursor Курсор Glide
+light_or_dark Переключить светлый и тёмный вид
+minimise Свернуть
+maximise Развернуть
+close Закрыть
+try_it Попробуйте
+try_hint Наведите сюда, чтобы попробовать курсор
+
+# Cursor
+material Материал
+size Размер
+contrast Высокий контраст
+contrast_more Чёрно-белый, хорошо виден на любом фоне
+colour Цвет
+colour_more Введите код вроде #C1DCC1 или выберите
+colour_code Код цвета
+pick_colour Выбрать цвет
+pick_shade Насыщенность и яркость, стрелками
+pick_shade_now Насыщенность {strong}%, яркость {light}%
+pick_screen Взять с экрана
+sage Шалфей
+sky Небо
+violet Фиолетовый
+pink Розовый
+red Красный
+amber Янтарь
+graphite Графит
+bend Преломлять фон
+bend_more Настоящее стекло, чуть больше нагрузки
+breathe Дышать в покое
+breathe_more Едва заметно растёт, пока мышь неподвижна
+video Исчезать во время видео
+video_more Вернётся, как только вы двинете мышь
+
+# Motion
+feel Ощущение
+strength Сила
+instant Без задержки
+instant_more Движется точно с мышью, а не скользит за ней
+dot Настоящее место мыши
+dot_more Точка идёт впереди, курсор её догоняет
+stretch Растяжение и наклон
+clicks Эффект щелчка
+sound Звук щелчка
+scroll Бусина прокрутки
+tail След при перетаскивании
+drops Капли
+drops_more Падают с курсора, пока он движется
+shake Встряхните, чтобы найти
+
+# Badges
+mic Микрофон
+mic_more Выключен в Windows или в звонке
+mic_more_always Выключен или когда вас слышно
+typing Набор текста
+typing_more Никогда не знает, какие клавиши вы нажимаете
+caps Caps Lock
+copied Скопировано
+copied_more Никогда не читает, что вы скопировали
+lang Язык клавиатуры
+focus_time Время фокуса
+focus_more Капля рядом с курсором медленно пустеет
+focus_left Осталось {time}
+focus_start Начать
+focus_stop Стоп
+focus_length Длительность
+focus_shorter Короче
+focus_longer Дольше
+focus_min {n} мин
+
+# App
+language Язык
+look Вид
+share При показе или записи экрана
+share_more Все видят, как он скользит, как и вы
+share_more_window Работает в любом приложении, но без скольжения
+keys Сочетания клавиш
+keys_more Выключите, если клавиши нужны другой программе
+key_glide Включить или выключить Glide
+key_size Больше или меньше
+key_size_more Ctrl + Alt + Плюс или Минус
+key_mic Выключить микрофон
+startup Запускать с Windows
+quit_glide Закрыть Glide
+quit_more Вернётся обычный курсор
+quit Закрыть
+
+# updates
+
+# the small panel
+open_window Открыть окно приложения
+focus Фокус
+focus_minutes {n} мин
+badges Значки
+badges_on Включены
+badges_some Включено {n} из {all}
+badges_off Выключены
+
+# the icon near the clock and its menu
+tip Glide (щёлкните для настроек)
+settings Настройки
+menu_focus_start Начать время фокуса
+menu_focus_stop Остановить время фокуса
+menu_size_keys Ctrl+Alt+Плюс / Минус
+
+# the badges beside the cursor
+badge_done Готово
+badge_copied Скопировано
+badge_muted Без звука
+badge_live В эфире
+badge_typing Печатает
+badge_caps Caps
+
+# when something is wrong
+sorry_start Glide не смог безопасно запуститься, поэтому ваш обычный курсор остался без изменений.
+sorry_webview Окну Glide нужен Microsoft Edge WebView2, а на этом ПК его нет. Сам Glide работает: щёлкните правой кнопкой по его значку возле часов.

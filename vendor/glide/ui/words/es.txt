@@ -1,0 +1,143 @@
+# Glide in Spanish. A text that is missing here is shown in English.
+# What stands in {braces} is filled in by Glide and has to stay.
+
+# the materials, feels and other choices
+glass Cristal
+metal Metal
+ink Tinta
+clay Arcilla
+custom Propio
+crisp Nítido
+smooth Suave
+liquid Líquido
+mic_off No
+mic_muted Silenciado
+mic_always Siempre
+look_windows Windows
+look_light Claro
+look_dark Oscuro
+share_screen Pantalla
+share_window Una ventana
+
+# the app window
+page_cursor Cursor
+page_motion Movimiento
+page_badges Avisos
+page_app App
+pages Páginas
+glide_cursor Cursor de Glide
+light_or_dark Cambiar entre claro y oscuro
+minimise Minimizar
+maximise Maximizar
+close Cerrar
+try_it Pruébalo
+try_hint Entra aquí para probar tu cursor
+
+# Cursor
+material Material
+size Tamaño
+contrast Alto contraste
+contrast_more Blanco y negro, se ve bien sobre todo
+colour Color
+colour_more Escribe un código como #C1DCC1 o elige uno
+colour_code Código de color
+pick_colour Elegir un color
+pick_shade Intensidad y luz, con las flechas
+pick_shade_now Intensidad {strong}%, luz {light}%
+pick_screen Elegir de la pantalla
+sage Salvia
+sky Cielo
+violet Violeta
+pink Rosa
+red Rojo
+amber Ámbar
+graphite Grafito
+bend Curvar lo que hay detrás
+bend_more Cristal de verdad, gasta un poco más
+breathe Respirar en reposo
+breathe_more Crece muy poco y despacio con el ratón quieto
+video Ocultar durante los vídeos
+video_more Vuelve en cuanto te mueves
+
+# Motion
+feel Sensación
+strength Intensidad
+instant Sin retraso
+instant_more Va exactamente con el ratón, sin deslizarse detrás
+dot Posición real del ratón
+dot_more Un punto va delante mientras el cursor lo alcanza
+stretch Estirar e inclinar
+clicks Efecto al hacer clic
+sound Sonido al hacer clic
+scroll Bolita al desplazar
+tail Estela al arrastrar
+drops Gotas
+drops_more Caen del cursor mientras se mueve
+shake Agitar para encontrarlo
+
+# Badges
+mic Micrófono
+mic_more Silenciado en Windows o en una llamada
+mic_more_always Silenciado, o cuando se te puede oír
+typing Escritura
+typing_more Nunca sabe qué teclas pulsas
+caps Bloq Mayús
+copied Copiado
+copied_more Nunca lee lo que copias
+lang Idioma del teclado
+focus_time Tiempo de concentración
+focus_more Una gota junto al cursor se vacía poco a poco
+focus_left Quedan {time}
+focus_start Empezar
+focus_stop Parar
+focus_length Duración
+focus_shorter Más corto
+focus_longer Más largo
+focus_min {n} min
+
+# App
+language Idioma
+look Aspecto
+share Al compartir o grabar
+share_more Los demás lo ven deslizarse, igual que tú
+share_more_window Funciona en todas las apps, pero sin deslizarse
+keys Atajos de teclado
+keys_more Desactívalos si otra app necesita las teclas
+key_glide Activar o desactivar Glide
+key_size Más grande o más pequeño
+key_size_more Ctrl + Alt + Más o Menos
+key_mic Silenciar el micrófono
+startup Iniciar con Windows
+quit_glide Salir de Glide
+quit_more Vuelve tu cursor normal
+quit Salir
+
+# updates
+
+# the small panel
+open_window Abrir la ventana de la app
+focus Concentración
+focus_minutes {n} minutos
+badges Avisos
+badges_on Activados
+badges_some {n} de {all} activados
+badges_off Desactivados
+
+# the icon near the clock and its menu
+tip Glide (clic para los ajustes)
+settings Ajustes
+menu_focus_start Empezar tiempo de concentración
+menu_focus_stop Parar tiempo de concentración
+menu_size_keys Ctrl+Alt+Más / Menos
+
+# the badges beside the cursor
+badge_done Listo
+badge_copied Copiado
+badge_muted Silenciado
+badge_live En vivo
+badge_typing Escribiendo
+badge_caps Mayús
+
+# when something is wrong
+sorry_start Glide no pudo iniciarse de forma segura, así que tu cursor normal sigue como estaba.
+sorry_webview La ventana de Glide necesita Microsoft Edge WebView2, que falta en este PC. Glide funciona igualmente: haz clic derecho en su icono junto al reloj.

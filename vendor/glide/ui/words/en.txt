@@ -1,0 +1,143 @@
+# Everything Glide says, one text to a line: its name, a space, and the text.
+# What stands in {braces} is filled in by Glide and has to stay.
+
+# the materials, feels and other choices
+glass Glass
+metal Metal
+ink Ink
+clay Clay
+custom Custom
+crisp Crisp
+smooth Smooth
+liquid Liquid
+mic_off Off
+mic_muted Muted
+mic_always Always
+look_windows Windows
+look_light Light
+look_dark Dark
+share_screen Screen
+share_window One window
+
+# the app window
+page_cursor Cursor
+page_motion Motion
+page_badges Badges
+page_app App
+pages Pages
+glide_cursor Glide cursor
+light_or_dark Switch between light and dark
+minimise Minimise
+maximise Maximise
+close Close
+try_it Try it
+try_hint Move in here to try your cursor
+
+# Cursor
+material Material
+size Size
+contrast High contrast
+contrast_more Black and white, easy to see on anything
+colour Colour
+colour_more Type a code like #C1DCC1, or pick one
+colour_code Colour code
+pick_colour Pick a colour
+pick_shade Strength and light, with the arrow keys
+pick_shade_now {strong}% strong, {light}% light
+pick_screen Pick from the screen
+sage Sage
+sky Sky
+violet Violet
+pink Pink
+red Red
+amber Amber
+graphite Graphite
+bend Bend what is behind
+bend_more Real glass, uses a little more power
+breathe Breathe when still
+breathe_more A slow, tiny swell while the mouse rests
+video Fade during videos
+video_more Comes back as soon as you move
+
+# Motion
+feel Feel
+strength Strength
+instant No delay
+instant_more Moves exactly with your mouse instead of gliding behind it
+dot Real mouse position
+dot_more A dot leads while the cursor catches up
+stretch Stretch and lean
+clicks Click effect
+sound Click sound
+scroll Scroll bead
+tail Tail while dragging
+drops Drops
+drops_more Fall off the cursor while it moves
+shake Shake to find it
+
+# Badges
+mic Mic
+mic_more Muted in Windows or in a call
+mic_more_always Muted, or when you can be heard
+typing Typing
+typing_more Never knows which keys you press
+caps Caps Lock
+copied Copied
+copied_more Never reads what you copied
+lang Keyboard language
+focus_time Focus time
+focus_more A drop beside the cursor slowly empties
+focus_left {time} left
+focus_start Start
+focus_stop Stop
+focus_length Focus length
+focus_shorter Shorter
+focus_longer Longer
+focus_min {n} min
+
+# App
+language Language
+look Look
+share When I share or record
+share_more People see it glide, just like you do
+share_more_window Works in every app, but without the glide
+keys Keyboard shortcuts
+keys_more Turn them off if another app needs the keys
+key_glide Glide on or off
+key_size Bigger or smaller
+key_size_more Ctrl + Alt + Plus or Minus
+key_mic Mute the microphone
+startup Start with Windows
+quit_glide Quit Glide
+quit_more Your normal cursor comes back
+quit Quit
+
+# updates
+
+# the small panel
+open_window Open the app window
+focus Focus
+focus_minutes {n} minutes
+badges Badges
+badges_on On
+badges_some {n} of {all} on
+badges_off Off
+
+# the icon near the clock and its menu
+tip Glide (click for settings)
+settings Settings
+menu_focus_start Start focus time
+menu_focus_stop Stop focus time
+menu_size_keys Ctrl+Alt+Plus / Minus
+
+# the badges beside the cursor
+badge_done Focus done
+badge_copied Copied
+badge_muted Muted
+badge_live Live
+badge_typing Typing
+badge_caps Caps
+
+# when something is wrong
+sorry_start Glide could not start safely, so your normal cursor was left alone.
+sorry_webview The Glide window needs Microsoft Edge WebView2, which is missing on this PC. Glide itself still works: right-click its icon near the clock.

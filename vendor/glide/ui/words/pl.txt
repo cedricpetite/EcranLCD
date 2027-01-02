@@ -1,0 +1,143 @@
+# Glide in Polish. A text that is missing here is shown in English.
+# What stands in {braces} is filled in by Glide and has to stay.
+
+# the materials, feels and other choices
+glass Szkło
+metal Metal
+ink Atrament
+clay Glina
+custom Własny
+crisp Ostry
+smooth Gładki
+liquid Płynny
+mic_off Nie
+mic_muted Wyciszony
+mic_always Zawsze
+look_windows Windows
+look_light Jasny
+look_dark Ciemny
+share_screen Ekran
+share_window Jedno okno
+
+# the app window
+page_cursor Kursor
+page_motion Ruch
+page_badges Plakietki
+page_app Aplikacja
+pages Strony
+glide_cursor Kursor Glide
+light_or_dark Przełącz jasny i ciemny wygląd
+minimise Minimalizuj
+maximise Maksymalizuj
+close Zamknij
+try_it Wypróbuj
+try_hint Najedź tutaj, aby wypróbować kursor
+
+# Cursor
+material Materiał
+size Rozmiar
+contrast Wysoki kontrast
+contrast_more Czarno-biały, dobrze widoczny na wszystkim
+colour Kolor
+colour_more Wpisz kod, np. #C1DCC1, albo wybierz
+colour_code Kod koloru
+pick_colour Wybierz kolor
+pick_shade Nasycenie i jasność, strzałkami
+pick_shade_now Nasycenie {strong}%, jasność {light}%
+pick_screen Pobierz z ekranu
+sage Szałwia
+sky Niebo
+violet Fiolet
+pink Róż
+red Czerwień
+amber Bursztyn
+graphite Grafit
+bend Zaginaj tło
+bend_more Prawdziwe szkło, zużywa trochę więcej energii
+breathe Oddychaj w spoczynku
+breathe_more Powoli, ledwo rośnie, gdy mysz stoi
+video Znikaj podczas filmów
+video_more Wraca, gdy tylko ruszysz myszą
+
+# Motion
+feel Odczucie
+strength Siła
+instant Bez opóźnienia
+instant_more Porusza się dokładnie z myszą, nie sunie za nią
+dot Prawdziwe miejsce myszy
+dot_more Kropka idzie przodem, a kursor ją dogania
+stretch Rozciąganie i pochylanie
+clicks Efekt kliknięcia
+sound Dźwięk kliknięcia
+scroll Koralik przewijania
+tail Ślad przy przeciąganiu
+drops Krople
+drops_more Spadają z kursora, gdy się porusza
+shake Potrząśnij, aby znaleźć
+
+# Badges
+mic Mikrofon
+mic_more Wyciszony w Windows lub w rozmowie
+mic_more_always Wyciszony albo gdy Cię słychać
+typing Pisanie
+typing_more Nigdy nie wie, jakie klawisze naciskasz
+caps Caps Lock
+copied Skopiowano
+copied_more Nigdy nie czyta, co kopiujesz
+lang Język klawiatury
+focus_time Czas skupienia
+focus_more Kropla obok kursora powoli się opróżnia
+focus_left Zostało {time}
+focus_start Start
+focus_stop Stop
+focus_length Długość
+focus_shorter Krócej
+focus_longer Dłużej
+focus_min {n} min
+
+# App
+language Język
+look Wygląd
+share Przy udostępnianiu lub nagrywaniu
+share_more Inni widzą, jak sunie, tak samo jak Ty
+share_more_window Działa w każdej aplikacji, ale wtedy nie sunie
+keys Skróty klawiszowe
+keys_more Wyłącz, jeśli inna aplikacja potrzebuje klawiszy
+key_glide Włącz lub wyłącz Glide
+key_size Większy lub mniejszy
+key_size_more Ctrl + Alt + Plus lub Minus
+key_mic Wycisz mikrofon
+startup Uruchamiaj z Windows
+quit_glide Zamknij Glide
+quit_more Wróci zwykły kursor
+quit Zamknij
+
+# updates
+
+# the small panel
+open_window Otwórz okno aplikacji
+focus Skupienie
+focus_minutes {n} min
+badges Plakietki
+badges_on Włączone
+badges_some {n} z {all} włączone
+badges_off Wyłączone
+
+# the icon near the clock and its menu
+tip Glide (kliknij, aby otworzyć ustawienia)
+settings Ustawienia
+menu_focus_start Zacznij czas skupienia
+menu_focus_stop Zakończ czas skupienia
+menu_size_keys Ctrl+Alt+Plus / Minus
+
+# the badges beside the cursor
+badge_done Gotowe
+badge_copied Skopiowano
+badge_muted Wyciszony
+badge_live Na żywo
+badge_typing Pisze
+badge_caps Caps
+
+# when something is wrong
+sorry_start Glide nie mógł się bezpiecznie uruchomić, więc Twój zwykły kursor został bez zmian.
+sorry_webview Okno Glide potrzebuje Microsoft Edge WebView2, którego brakuje na tym komputerze. Sam Glide działa: kliknij prawym przyciskiem jego ikonę obok zegara.

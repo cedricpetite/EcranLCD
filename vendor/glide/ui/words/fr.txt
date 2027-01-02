@@ -1,0 +1,143 @@
+# Glide in French. A text that is missing here is shown in English.
+# What stands in {braces} is filled in by Glide and has to stay.
+
+# the materials, feels and other choices
+glass Verre
+metal Métal
+ink Encre
+clay Argile
+custom Perso
+crisp Net
+smooth Doux
+liquid Liquide
+mic_off Non
+mic_muted Muet
+mic_always Toujours
+look_windows Windows
+look_light Clair
+look_dark Sombre
+share_screen Écran
+share_window Une fenêtre
+
+# the app window
+page_cursor Curseur
+page_motion Mouvement
+page_badges Badges
+page_app App
+pages Pages
+glide_cursor Curseur Glide
+light_or_dark Passer du clair au sombre
+minimise Réduire
+maximise Agrandir
+close Fermer
+try_it Essayer
+try_hint Entrez ici pour essayer votre curseur
+
+# Cursor
+material Matière
+size Taille
+contrast Contraste élevé
+contrast_more Noir et blanc, bien visible partout
+colour Couleur
+colour_more Tapez un code comme #C1DCC1 ou choisissez
+colour_code Code couleur
+pick_colour Choisir une couleur
+pick_shade Intensité et lumière, avec les flèches
+pick_shade_now Intensité {strong} %, lumière {light} %
+pick_screen Prendre à l’écran
+sage Sauge
+sky Ciel
+violet Violet
+pink Rose
+red Rouge
+amber Ambre
+graphite Graphite
+bend Déformer l’arrière-plan
+bend_more Du vrai verre, consomme un peu plus
+breathe Respirer au repos
+breathe_more Gonfle à peine, lentement, souris immobile
+video S’effacer pendant les vidéos
+video_more Revient dès que vous bougez
+
+# Motion
+feel Sensation
+strength Intensité
+instant Sans délai
+instant_more Suit exactement la souris, sans glisser derrière
+dot Position réelle de la souris
+dot_more Un point devance le curseur qui le rattrape
+stretch Étirer et pencher
+clicks Effet de clic
+sound Son de clic
+scroll Bille de défilement
+tail Traînée en glissant
+drops Gouttes
+drops_more Tombent du curseur quand il bouge
+shake Secouer pour le retrouver
+
+# Badges
+mic Micro
+mic_more Coupé dans Windows ou pendant un appel
+mic_more_always Coupé, ou quand on peut vous entendre
+typing Saisie
+typing_more Ne sait jamais quelles touches vous pressez
+caps Verr. Maj
+copied Copié
+copied_more Ne lit jamais ce que vous copiez
+lang Langue du clavier
+focus_time Temps de concentration
+focus_more Une goutte près du curseur se vide lentement
+focus_left Reste {time}
+focus_start Démarrer
+focus_stop Arrêter
+focus_length Durée
+focus_shorter Plus court
+focus_longer Plus long
+focus_min {n} min
+
+# App
+language Langue
+look Apparence
+share Partage ou enregistrement
+share_more Les autres le voient glisser, comme vous
+share_more_window Marche dans toutes les apps, mais sans glisser
+keys Raccourcis clavier
+keys_more À couper si une autre app a besoin des touches
+key_glide Activer ou couper Glide
+key_size Plus grand ou plus petit
+key_size_more Ctrl + Alt + Plus ou Moins
+key_mic Couper le micro
+startup Démarrer avec Windows
+quit_glide Quitter Glide
+quit_more Votre curseur habituel revient
+quit Quitter
+
+# updates
+
+# the small panel
+open_window Ouvrir la fenêtre de l’app
+focus Concentration
+focus_minutes {n} minutes
+badges Badges
+badges_on Activés
+badges_some {n} sur {all} activés
+badges_off Désactivés
+
+# the icon near the clock and its menu
+tip Glide (cliquez pour les réglages)
+settings Réglages
+menu_focus_start Démarrer la concentration
+menu_focus_stop Arrêter la concentration
+menu_size_keys Ctrl+Alt+Plus / Moins
+
+# the badges beside the cursor
+badge_done Terminé
+badge_copied Copié
+badge_muted Muet
+badge_live En direct
+badge_typing Saisie
+badge_caps Maj
+
+# when something is wrong
+sorry_start Glide n’a pas pu démarrer en toute sécurité, votre curseur habituel n’a donc pas changé.
+sorry_webview La fenêtre de Glide a besoin de Microsoft Edge WebView2, absent de ce PC. Glide fonctionne quand même : clic droit sur son icône près de l’horloge.

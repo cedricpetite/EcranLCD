@@ -1,0 +1,143 @@
+# Glide in Indonesian. A text that is missing here is shown in English.
+# What stands in {braces} is filled in by Glide and has to stay.
+
+# the materials, feels and other choices
+glass Kaca
+metal Logam
+ink Tinta
+clay Lempung
+custom Sendiri
+crisp Tegas
+smooth Halus
+liquid Cair
+mic_off Mati
+mic_muted Senyap
+mic_always Selalu
+look_windows Windows
+look_light Terang
+look_dark Gelap
+share_screen Layar
+share_window Satu jendela
+
+# the app window
+page_cursor Kursor
+page_motion Gerakan
+page_badges Lencana
+page_app Aplikasi
+pages Halaman
+glide_cursor Kursor Glide
+light_or_dark Ganti antara terang dan gelap
+minimise Kecilkan
+maximise Besarkan
+close Tutup
+try_it Coba
+try_hint Masuk ke sini untuk mencoba kursormu
+
+# Cursor
+material Bahan
+size Ukuran
+contrast Kontras tinggi
+contrast_more Hitam putih, mudah dilihat di mana saja
+colour Warna
+colour_more Ketik kode seperti #C1DCC1, atau pilih
+colour_code Kode warna
+pick_colour Pilih warna
+pick_shade Kepekatan dan terang, dengan tombol panah
+pick_shade_now Kepekatan {strong}%, terang {light}%
+pick_screen Ambil dari layar
+sage Hijau sage
+sky Langit
+violet Ungu
+pink Merah muda
+red Merah
+amber Kuning ambar
+graphite Grafit
+bend Lengkungkan yang di belakang
+bend_more Kaca sungguhan, sedikit lebih boros daya
+breathe Bernapas saat diam
+breathe_more Membesar sedikit dan pelan saat mouse diam
+video Menghilang saat video
+video_more Kembali begitu kamu bergerak
+
+# Motion
+feel Rasa
+strength Kekuatan
+instant Tanpa jeda
+instant_more Bergerak tepat bersama mouse, tidak meluncur di belakangnya
+dot Posisi mouse sebenarnya
+dot_more Satu titik memimpin selagi kursor mengejar
+stretch Meregang dan miring
+clicks Efek klik
+sound Suara klik
+scroll Manik gulir
+tail Ekor saat menyeret
+drops Tetesan
+drops_more Jatuh dari kursor saat bergerak
+shake Goyangkan untuk menemukan
+
+# Badges
+mic Mikrofon
+mic_more Senyap di Windows atau saat panggilan
+mic_more_always Senyap, atau saat kamu bisa didengar
+typing Mengetik
+typing_more Tidak pernah tahu tombol yang kamu tekan
+caps Caps Lock
+copied Disalin
+copied_more Tidak pernah membaca yang kamu salin
+lang Bahasa papan ketik
+focus_time Waktu fokus
+focus_more Tetesan di samping kursor perlahan kosong
+focus_left Sisa {time}
+focus_start Mulai
+focus_stop Berhenti
+focus_length Lama fokus
+focus_shorter Lebih pendek
+focus_longer Lebih lama
+focus_min {n} mnt
+
+# App
+language Bahasa
+look Tampilan
+share Saat berbagi atau merekam
+share_more Orang lain melihatnya meluncur, sama sepertimu
+share_more_window Bisa di semua aplikasi, tetapi tanpa meluncur
+keys Pintasan papan ketik
+keys_more Matikan jika aplikasi lain perlu tombolnya
+key_glide Nyalakan atau matikan Glide
+key_size Lebih besar atau kecil
+key_size_more Ctrl + Alt + Plus atau Minus
+key_mic Senyapkan mikrofon
+startup Mulai bersama Windows
+quit_glide Keluar dari Glide
+quit_more Kursor biasamu kembali
+quit Keluar
+
+# updates
+
+# the small panel
+open_window Buka jendela aplikasi
+focus Fokus
+focus_minutes {n} menit
+badges Lencana
+badges_on Nyala
+badges_some {n} dari {all} nyala
+badges_off Mati
+
+# the icon near the clock and its menu
+tip Glide (klik untuk pengaturan)
+settings Pengaturan
+menu_focus_start Mulai waktu fokus
+menu_focus_stop Hentikan waktu fokus
+menu_size_keys Ctrl+Alt+Plus / Minus
+
+# the badges beside the cursor
+badge_done Selesai
+badge_copied Disalin
+badge_muted Senyap
+badge_live Siaran
+badge_typing Mengetik
+badge_caps Caps
+
+# when something is wrong
+sorry_start Glide tidak bisa mulai dengan aman, jadi kursor biasamu dibiarkan seperti semula.
+sorry_webview Jendela Glide memerlukan Microsoft Edge WebView2, yang tidak ada di PC ini. Glide tetap berfungsi: klik kanan ikonnya di dekat jam.

@@ -2,12 +2,7 @@
 
 > **Un tableau de bord pour l’écran LCD 360 × 960 de votre boîtier.** Personnalisez les tableaux, affichez les FPS en jeu et suivez votre PC depuis la barre des tâches avec TrafficMonitor. EcranLCD propose aussi quatre animations de démarrage, une alarme de surchauffe et des réglages de refroidissement et d’éclairage ARGB.
 
-[![plateforme](https://img.shields.io/badge/plateforme-Windows%2010%2F11-blue)](https://img.shields.io/badge/plateforme-Windows%2010%2F11-blue)
-[![langage](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)](https://img.shields.io/badge/langage-C%23%20%2F%20.NET%2010-512BD4)
-[![écran](https://img.shields.io/badge/%C3%A9cran-LCD%20360%C3%97960-lightgrey)](https://img.shields.io/badge/%C3%A9cran-LCD%20360%C3%97960-lightgrey)
-[![statut](https://img.shields.io/badge/statut-stable-green)](https://img.shields.io/badge/statut-stable-green)
-[![version des sources](https://img.shields.io/badge/sources-v1.22.0-blue)](https://github.com/cedricpetite/EcranLCD/tree/v1.22.0)
-[![tests](https://github.com/cedricpetite/EcranLCD/actions/workflows/tests.yml/badge.svg)](https://github.com/cedricpetite/EcranLCD/actions/workflows/tests.yml)
+**Plateforme :** Windows 10/11 · **Langage :** C# / .NET 10 · **Écran :** LCD 360 × 960 · **Statut :** stable · **Sources :** v1.22.0
 
 ---
 
@@ -189,7 +184,7 @@ L'éclairage est piloté directement par l'application, sans logiciel tiers : **
 - **Démarrage automatique avec Windows** en un clic.
 - **Clic droit → Mode d’alimentation** : choisissez **Utilisation normale**, **Haute performance** ou **Économie d’énergie**. La coche indique le mode Windows actif. Le changement s’applique immédiatement à Windows, quel que soit le profil EcranLCD.
 - **Clic droit → Chrome → Effacer l’historique à la fermeture** : règle facultative, commune aux profils Chrome du compte Windows, désactivée par défaut. Après activation ou désactivation, utilisez **Recharger les règles** dans `chrome://policy`. La règle `ClearBrowsingDataOnExitList` ne demande que l’effacement de l’historique de navigation. Chrome applique ses propres règles de priorité et d’autorisation, même si EcranLCD est fermé.
-- **Clic droit → Glide** : démarrez [Glide](https://github.com/fr4gout/glide), activez ou suspendez le curseur animé, changez sa taille et lancez ou arrêtez le minuteur de concentration. **Ouvrir le panneau Glide…** donne accès aux matériaux, effets et autres réglages. Le menu utilise Glide installé séparément (1.3.0 à 1.3.5), qui conserve ses propres réglages.
+- **Clic droit → Glide** : démarrez Glide, activez ou suspendez le curseur animé, changez sa taille et lancez ou arrêtez le minuteur de concentration. **Ouvrir le panneau Glide…** donne accès aux matériaux, effets et autres réglages. Le menu utilise Glide installé séparément (1.3.0 à 1.3.5), qui conserve ses propres réglages. La copie dans `vendor/glide` est compilée sans mise à jour ni accès réseau ; voir `vendor/glide/OFFLINE.md`.
 
 ### Animations de démarrage
 
@@ -203,7 +198,7 @@ Chaque intro dure quatre secondes et affiche **« Bonjour Cédric »** avant le 
 
 ## Démarrage rapide
 
-1. Récupérez les [sources de `v1.22.0`](https://github.com/cedricpetite/EcranLCD/tree/v1.22.0) ou l’[archive Windows x64](https://github.com/cedricpetite/EcranLCD/releases/latest), puis suivez la section [Compilation](#compilation) si vous compilez vous-même.
+1. Récupérez les sources de `v1.22.0` ou l’archive Windows x64, puis suivez la section [Compilation](#compilation) si vous compilez vous-même.
 2. Lancez `EcranLCD.exe` : l’icône apparaît dans la zone de notification. Windows peut la placer sous `^`.
 3. Créez un profil personnalisé via **Profils → Nouveau profil…** pour modifier le fond d’écran ou la disposition des tableaux.
 4. Réglez **TrafficMonitor** et **Animation de démarrage** depuis le menu. L’option **Lancer au démarrage de Windows** est globale et reste modifiable dans tous les profils.
@@ -255,7 +250,7 @@ Le fichier `%LOCALAPPDATA%\EcranLCD\ecranlcd.log` contient les diagnostics et le
 
 ## Compilation
 
-Prérequis : Windows 10/11, [.NET 10 SDK](https://dotnet.microsoft.com/download).
+Prérequis : Windows 10/11, .NET 10 SDK.
 
 ```
 dotnet build -c Release
@@ -341,4 +336,4 @@ Au démarrage, elle vérifie que deux règles de pare-feu bloquent effectivement
 
 ---
 
-Projet personnel de [cedricpetite](https://github.com/cedricpetite).
+Projet personnel de cedricpetite.

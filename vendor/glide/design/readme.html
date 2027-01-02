@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- The README pictures. Open with #hero, #materials or #download and take a see-through screenshot at 2x. -->
+<meta charset="utf-8">
+<style>
+@font-face{font-family:Onest;src:url(../assets/Onest.ttf);font-weight:100 900}
+*{box-sizing:border-box;margin:0}
+body{font-family:Onest;color:#f4f6fa;background:transparent;-webkit-font-smoothing:antialiased}
+section{display:none;position:relative}
+section:target{display:block}
+
+#hero{width:960px;height:400px;border-radius:24px;overflow:hidden;background:radial-gradient(90% 120% at 76% 0,#58647b 0,#333b4a 38%,#171a21 74%,#0d0f13 100%)}
+#hero:after{content:"";position:absolute;inset:0;border-radius:24px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),inset 0 1px 0 rgba(255,255,255,.22)}
+#hero svg{position:absolute;inset:0;width:960px;height:400px}
+#hero img{position:absolute;left:530px;top:-6px;width:430px}
+#hero h1{position:absolute;left:64px;top:104px;font-size:112px;line-height:1;font-weight:700;letter-spacing:-.045em;padding:0 12px 18px 0;background:linear-gradient(180deg,#fff 20%,#aeb8c6 88%);-webkit-background-clip:text;color:transparent}
+#hero p{position:absolute;left:70px;top:240px;width:430px;font-size:25px;line-height:1.36;font-weight:450;color:#cdd4de}
+
+#materials{width:960px;height:206px}
+#materials div{position:absolute;top:0;width:180px;height:206px;border-radius:20px;background:linear-gradient(165deg,#535e73,#2b313d 48%,#171a20);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14);text-align:center;overflow:hidden}
+#materials img,#materials svg{position:absolute;left:22px;top:4px;width:168px;height:168px}
+#materials b{position:absolute;left:0;right:0;bottom:16px;font-size:20px;font-weight:600}
+
+#download{width:300px;height:64px;border-radius:32px;background:linear-gradient(180deg,#fff,#cdd5df);box-shadow:inset 0 0 0 1px #aab4c1,inset 0 2px 0 #fff;color:#14171d;font-size:20px;font-weight:650;line-height:64px;padding-left:93px}
+#download svg{position:absolute;left:55px;top:20px;width:24px;height:24px;fill:none;stroke:#14171d;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<section id="hero">
+  <svg viewBox="0 0 960 400"><defs><linearGradient id="r" x1="0" y1="0" x2=".5" y2="1"><stop stop-color="#e9eef4" stop-opacity="0"/><stop offset=".16" stop-color="#e9eef4" stop-opacity=".7"/><stop offset="1" stop-color="#9aa7b8" stop-opacity=".05"/></linearGradient></defs><path fill="url(#r)" d="M730 186C850 200 950 270 940 420L880 420C880 330 810 262 690 252Z"/></svg>
+  <img src="../ui/big-glass.png">
+  <h1>Glide</h1>
+  <p>A liquid glass mouse cursor for Windows that glides.</p>
+</section>
+<section id="materials">
+  <div style="left:0"><img src="../ui/big-glass.png"><b>Glass</b></div>
+  <div style="left:195px"><img src="../ui/big-metal.png"><b>Metal</b></div>
+  <div style="left:390px"><img src="../ui/big-ink.png"><b>Ink</b></div>
+  <div style="left:585px"><img src="../ui/big-clay.png"><b>Clay</b></div>
+  <!-- clay(0xC1DCC1) from ui/panel.html -->
+  <div style="left:780px"><svg viewBox="-8.56 -6.38 46.65 46.65"><defs><linearGradient id="b" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="23.2" y2="28.8"><stop stop-color="rgb(233,243,233)"/><stop offset=".5" stop-color="rgb(193,220,193)"/><stop offset="1" stop-color="rgb(154,176,154)"/></linearGradient><radialGradient id="g" gradientUnits="userSpaceOnUse" cx="5.4" cy="6.2" r="8.9"><stop stop-color="#fff" stop-opacity=".4"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient><clipPath id="c"><path d="M3 0Q4.6 0 6 1.3L22 16.2Q25.6 20.2 20.6 20.7L14.2 21.2Q11.8 21.4 10.2 23.2L6 27.8Q2.2 31 1.6 26L0 3.4Q-.2 0 3 0Z"/></clipPath></defs><path transform="translate(0.675 1.35)" opacity="0.12" d="M3 0Q4.6 0 6 1.3L22 16.2Q25.6 20.2 20.6 20.7L14.2 21.2Q11.8 21.4 10.2 23.2L6 27.8Q2.2 31 1.6 26L0 3.4Q-.2 0 3 0Z"/><path transform="translate(1.35 2.7)" opacity="0.09" d="M3 0Q4.6 0 6 1.3L22 16.2Q25.6 20.2 20.6 20.7L14.2 21.2Q11.8 21.4 10.2 23.2L6 27.8Q2.2 31 1.6 26L0 3.4Q-.2 0 3 0Z"/><path transform="translate(2.025 4.05)" opacity="0.05" d="M3 0Q4.6 0 6 1.3L22 16.2Q25.6 20.2 20.6 20.7L14.2 21.2Q11.8 21.4 10.2 23.2L6 27.8Q2.2 31 1.6 26L0 3.4Q-.2 0 3 0Z"/><path fill="url(#b)" d="M3 0Q4.6 0 6 1.3L22 16.2Q25.6 20.2 20.6 20.7L14.2 21.2Q11.8 21.4 10.2 23.2L6 27.8Q2.2 31 1.6 26L0 3.4Q-.2 0 3 0Z"/><path clip-path="url(#c)" fill="none" stroke="rgb(97,110,97)" stroke-opacity=".12" stroke-width="5.4" d="M3 0Q4.6 0 6 1.3L22 16.2Q25.6 20.2 20.6 20.7L14.2 21.2Q11.8 21.4 10.2 23.2L6 27.8Q2.2 31 1.6 26L0 3.4Q-.2 0 3 0Z"/><path fill="url(#g)" stroke="rgb(87,99,87)" stroke-width=".9" stroke-linejoin="round" d="M3 0Q4.6 0 6 1.3L22 16.2Q25.6 20.2 20.6 20.7L14.2 21.2Q11.8 21.4 10.2 23.2L6 27.8Q2.2 31 1.6 26L0 3.4Q-.2 0 3 0Z"/></svg><b>Custom</b></div>
+</section>
+<section id="download"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10.500l5 5 5-5M4 20.500h16"/></svg>Download Glide</section>

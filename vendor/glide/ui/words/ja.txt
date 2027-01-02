@@ -1,0 +1,136 @@
+# Glide in Japanese. A text that is missing here is shown in English.
+# What stands in {braces} is filled in by Glide and has to stay.
+# The badge_ texts are left out on purpose: the font of the badges does not have these letters.
+
+# the materials, feels and other choices
+glass ガラス
+metal メタル
+ink インク
+clay 粘土
+custom 自分の色
+crisp キビキビ
+smooth なめらか
+liquid 液体
+mic_off オフ
+mic_muted ミュート時
+mic_always 常に
+look_windows Windows
+look_light ライト
+look_dark ダーク
+share_screen 画面
+share_window 1つの窓
+
+# the app window
+page_cursor カーソル
+page_motion 動き
+page_badges バッジ
+page_app アプリ
+pages ページ
+glide_cursor Glide カーソル
+light_or_dark ライトとダークを切り替え
+minimise 最小化
+maximise 最大化
+close 閉じる
+try_it 試す
+try_hint ここに入れてカーソルを試せます
+
+# Cursor
+material 素材
+size 大きさ
+contrast ハイコントラスト
+contrast_more 白黒で、どこでも見やすい
+colour 色
+colour_more #C1DCC1 のようなコードを入力、または選択
+colour_code カラーコード
+pick_colour 色を選ぶ
+pick_shade 矢印キーで濃さと明るさを調整
+pick_shade_now 濃さ {strong}%、明るさ {light}%
+pick_screen 画面から選ぶ
+sage セージ
+sky スカイ
+violet バイオレット
+pink ピンク
+red レッド
+amber アンバー
+graphite グラファイト
+bend 背景を曲げる
+bend_more 本物のガラスのよう。電力を少し多く使います
+breathe 静止中に呼吸
+breathe_more マウスを止めると、ゆっくり少しふくらみます
+video 動画の再生中は消える
+video_more 動かすとすぐに戻ります
+
+# Motion
+feel 感触
+strength 強さ
+instant 遅れなし
+instant_more 後を追わず、マウスとぴったり一緒に動きます
+dot 実際のマウスの位置
+dot_more 点が先に進み、カーソルが追いつきます
+stretch 伸びと傾き
+clicks クリック効果
+sound クリック音
+scroll スクロールの玉
+tail ドラッグ中の尾
+drops しずく
+drops_more 動くとカーソルから落ちます
+shake 振って見つける
+
+# Badges
+mic マイク
+mic_more Windows や通話でミュートのとき
+mic_more_always ミュートのとき、または声が届くとき
+typing 入力中
+typing_more どのキーを押したかは決してわかりません
+caps Caps Lock
+copied コピー
+copied_more コピーした内容は決して読みません
+lang キーボードの言語
+focus_time 集中タイム
+focus_more カーソルの横のしずくがゆっくり減ります
+focus_left 残り {time}
+focus_start 開始
+focus_stop 停止
+focus_length 集中する長さ
+focus_shorter 短く
+focus_longer 長く
+focus_min {n} 分
+
+# App
+language 言語
+look 外観
+share 共有や録画のとき
+share_more 相手にも同じように滑って見えます
+share_more_window どのアプリでも使えますが、滑りません
+keys キーボードショートカット
+keys_more 他のアプリがキーを使う場合はオフに
+key_glide Glide のオンとオフ
+key_size 大きく、小さく
+key_size_more Ctrl + Alt + プラスまたはマイナス
+key_mic マイクをミュート
+startup Windows と一緒に起動
+quit_glide Glide を終了
+quit_more いつものカーソルに戻ります
+quit 終了
+
+# updates
+
+# the small panel
+open_window アプリの窓を開く
+focus 集中
+focus_minutes {n} 分
+badges バッジ
+badges_on オン
+badges_some {all} 個中 {n} 個オン
+badges_off オフ
+
+# the icon near the clock and its menu
+tip Glide（クリックで設定）
+settings 設定
+menu_focus_start 集中タイムを開始
+menu_focus_stop 集中タイムを停止
+menu_size_keys Ctrl+Alt+プラス / マイナス
+
+# when something is wrong
+sorry_start Glide を安全に起動できなかったため、いつものカーソルをそのままにしました。
+sorry_webview Glide の窓には Microsoft Edge WebView2 が必要ですが、この PC にはありません。Glide は動作します。時計の近くのアイコンを右クリックしてください。

@@ -2,6 +2,8 @@
 bin/
 obj/
 App/
+vendor/glide/target/
+vendor/glide/release/
 
 # Fichiers locaux
 *.user

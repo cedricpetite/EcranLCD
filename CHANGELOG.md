@@ -1,94 +1,101 @@
 # Journal des modifications
 
 Toutes les évolutions notables d'EcranLCD, de la plus récente à la plus ancienne.
-Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
+Le format suit Keep a Changelog.
 
-## [1.22.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.22.0) - 2027-01-02
+## À venir
+
+### Documentation
+
+- Suppression des liens Internet dans le README et le journal.
+- **Glide hors ligne** : suppression de l’affichage de la version et des mises à jour, et blocage du réseau du panneau. Sources et instructions dans `vendor/glide/OFFLINE.md`.
+
+## 1.22.0 - 2027-01-02
 
 ### Ajouté
 
 - **Glide** : le menu permet de démarrer Glide, de suspendre ou réactiver le curseur animé, de régler sa taille, de piloter le minuteur et d’ouvrir le panneau Glide. Compatible avec les versions installées 1.3.0 à 1.3.5.
 
-## [1.21.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.21.0) - 2026-12-30
+## 1.21.0 - 2026-12-30
 
 ### Ajouté
 
 - **Chrome** : option pour demander à Chrome d’effacer son historique local à la fermeture. L’activation exige une confirmation et ne remplace pas une règle existante.
 
-## [1.20.1](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.20.1) - 2026-12-30
+## 1.20.1 - 2026-12-30
 
 ### Supprimé
 
 - **Éclairage ARGB** : retrait de la case « Ne plus imposer de couleur au démarrage », utilisée avec OpenRGB.
 
-## [1.20.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.20.0) - 2026-12-30
+## 1.20.0 - 2026-12-30
 
 ### Ajouté
 
 - **Favoris de couleur** : le sélecteur commun permet d’ajouter, de nommer, de modifier et de supprimer des teintes. Les favoris suivent le profil et sont réutilisables pour l’éclairage général, les zones et le voyant disque.
 
-## [1.19.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.19.0) - 2026-12-30
+## 1.19.0 - 2026-12-30
 
 ### Ajouté
 
 - **Voyant d’activité disque** : **Palette depuis une image…** et **Mélanger** reprennent aussi les teintes de l’image pour la lecture, l’écriture et les deux activités simultanées. Les teintes restent distinctes du repos quand la palette le permet.
 
-## [1.18.2](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.18.2) - 2026-12-30
+## 1.18.2 - 2026-12-30
 
 ### Corrigé
 
 - **Palette ARGB depuis une image** : les accents vifs restent présents même sur un fond sombre. Les images douces ou monochromes gardent leurs nuances dominantes.
 
-## [1.18.1](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.18.1) - 2026-12-30
+## 1.18.1 - 2026-12-30
 
 ### Corrigé
 
 - **Interface sombre** : les boutons de dialogue désactivés gardent un texte clair et lisible. Le bouton de couleur personnalisée a un nom accessible.
 
-## [1.18.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.18.0) - 2026-12-30
+## 1.18.0 - 2026-12-30
 
 ### Modifié
 
 - **Interface sombre** : les fenêtres, champs, boutons, onglets et confirmations adoptent le thème sombre. Les textes peu lisibles sont éclaircis, et leur contraste s’adapte à la couleur des aperçus ARGB.
 - **Éclairage ARGB** : le sélecteur sombre permet de choisir une couleur sur la palette ou de saisir les valeurs RVB.
 
-## [1.17.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.17.0) - 2026-12-30
+## 1.17.0 - 2026-12-30
 
 ### Modifié
 
 - **Menu de la zone de notification** : affichage sombre du menu et des sous-menus, avec une icône pour chaque entrée principale.
 
-## [1.16.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.16.0) - 2026-12-29
+## 1.16.0 - 2026-12-29
 
 ### Ajouté
 
 - **Mode d’alimentation** : le menu de l’icône permet de changer le mode Windows à la volée. Il indique le mode actif et grise ceux que Windows ne propose pas.
 
-## [1.15.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.15.0) - 2026-12-29
+## 1.15.0 - 2026-12-29
 ### Ajouté
 - **Fréquences CPU / GPU** : un tableau optionnel dans la disposition des écrans affiche deux cadrans à aiguille en GHz. Le CPU va de 0 à 5 GHz et le cœur du GPU de 0 à 3,5 GHz, avec les couleurs des températures dans la barre des tâches.
 
 
-## [1.14.6](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.14.6) - 2026-12-28
+## 1.14.6 - 2026-12-28
 
 ### Corrigé
 
 - **Refroidissement** : à la déconnexion, à l’arrêt ou au redémarrage de Windows, EcranLCD rend la main au contrôle automatique avant de se fermer. Le trafic du jour est aussi enregistré.
 - **Journal** : les tests automatisés n’écrivent plus dans le journal de l’utilisateur.
 
-## [1.14.5](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.14.5) - 2026-12-28
+## 1.14.5 - 2026-12-28
 
 ### Corrigé
 
 - **TrafficMonitor** : le bandeau repasse au premier plan si la barre des tâches le recouvre. Depuis la `v1.14.4`, il pouvait rester caché derrière elle.
 
-## [1.14.4](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.14.4) - 2026-12-28
+## 1.14.4 - 2026-12-28
 
 ### Corrigé
 
 - **TrafficMonitor** : le bandeau n’est plus repositionné à chaque tick quand sa position est stable. Il se recale au réaffichage ou si la géométrie, le DPI ou la fenêtre de la barre des tâches changent.
 
-## [1.14.3](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.14.3) - 2026-12-28
+## 1.14.3 - 2026-12-28
 
 ### Corrigé
 
@@ -96,7 +103,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 - **Graphique FPS** : la courbe, le nom du jeu et les statistiques sont lus ensemble. Le passage à un autre jeu efface aussi le dernier compteur.
 - **Mode jeu** : seule la zone cliente compte pour la détection du plein écran. Les applications courantes hors jeu sont ignorées et chaque profil peut ajouter ses propres exclusions.
 
-## [1.14.2](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.14.2) - 2026-12-28
+## 1.14.2 - 2026-12-28
 
 ### Corrigé
 
@@ -104,32 +111,32 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 - **Sauvegarde JSON** : l’import reloge les cadrages de `defaut.png` et `image.jpg` si le dossier d’installation change.
 - **Disposition LCD** : un écran désactivé qui déborde ne bloque plus la validation, sauf l’écran 1 lorsqu’il sert de repli.
 
-## [1.14.1](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.14.1) - 2026-12-28
+## 1.14.1 - 2026-12-28
 
 ### Corrigé
 
 - **Reconnexion USB** : la détection du LCD ne retient que les périphériques présents et démarrés, même si d’anciens ports COM restent dans le registre.
 - **Refroidissement** : à la fermeture ou au changement de profil, EcranLCD attend la réponse des contrôleurs au retour en automatique. Une restauration non confirmée déclenche un avertissement.
 
-## [1.14.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.14.0) - 2026-12-28
+## 1.14.0 - 2026-12-28
 
 ### Ajouté
 
 - **Renommer le profil en cours…** : le profil reste actif et conserve ses réglages, sans redémarrage. La commande se trouve entre **Enregistrer** et **Dupliquer**.
 
-## [1.13.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.13.0) - 2026-12-28
+## 1.13.0 - 2026-12-28
 
 ### Ajouté
 
 - **Sauvegarde JSON** : export et import des profils personnalisés, du profil actif et de l’option de démarrage avec Windows. Le trafic du jour est exclu. À l’import, seuls les profils de même nom sont remplacés.
 
-## [1.12.1](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.12.1) - 2026-12-28
+## 1.12.1 - 2026-12-28
 
 ### Corrigé
 
 - **Captures F7 et diaporama** : le dossier `Diaporama` à côté d’`EcranLCD.exe` reçoit les captures et devient le dossier par défaut du diaporama. Les dossiers personnalisés restent valides.
 
-## [1.12.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.12.0) - 2026-12-28
+## 1.12.0 - 2026-12-28
 
 ### Ajouté
 
@@ -139,7 +146,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 
 - **Menu Profils** : les commandes sont ordonnées ainsi : Nouveau, Enregistrer, Dupliquer, Supprimer.
 
-## [1.11.1](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.11.1) - 2026-12-28
+## 1.11.1 - 2026-12-28
 
 ### Corrigé
 
@@ -147,7 +154,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 - **Écrans LCD** : la fréquence est partagée entre les trois onglets. Valider conserve l’écran courant et sa durée restante s’il reste actif.
 - **Récapitulatif et éditeur** : le survol suit la disposition affichée et inclut « Trafic du jour ». Un clic dans la marge ne bascule plus le premier tableau.
 
-## [1.11.0](https://github.com/cedricpetite/EcranLCD/releases/tag/v1.11.0) - 2026-12-28
+## 1.11.0 - 2026-12-28
 
 ### Ajouté
 

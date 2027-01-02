@@ -1,0 +1,136 @@
+# Glide in Bangla. A text that is missing here is shown in English.
+# What stands in {braces} is filled in by Glide and has to stay.
+# The badge_ texts are left out on purpose: the font of the badges does not have these letters.
+
+# the materials, feels and other choices
+glass কাচ
+metal ধাতু
+ink কালি
+clay মাটি
+custom নিজের
+crisp চটপটে
+smooth মসৃণ
+liquid তরল
+mic_off বন্ধ
+mic_muted মিউট
+mic_always সবসময়
+look_windows Windows
+look_light হালকা
+look_dark গাঢ়
+share_screen স্ক্রিন
+share_window একটি উইন্ডো
+
+# the app window
+page_cursor কার্সর
+page_motion গতি
+page_badges ব্যাজ
+page_app অ্যাপ
+pages পৃষ্ঠা
+glide_cursor Glide কার্সর
+light_or_dark হালকা ও গাঢ় রূপ বদলান
+minimise ছোট করুন
+maximise বড় করুন
+close বন্ধ করুন
+try_it চেষ্টা করুন
+try_hint কার্সর পরখ করতে এখানে আসুন
+
+# Cursor
+material উপাদান
+size আকার
+contrast বেশি কনট্রাস্ট
+contrast_more সাদা-কালো, সব কিছুর উপর সহজে দেখা যায়
+colour রং
+colour_more #C1DCC1-এর মতো কোড লিখুন বা রং বেছে নিন
+colour_code রঙের কোড
+pick_colour রং বেছে নিন
+pick_shade রঙের গাঢ়ত্ব ও আলো, তীর কী দিয়ে
+pick_shade_now গাঢ়ত্ব {strong}%, আলো {light}%
+pick_screen স্ক্রিন থেকে নিন
+sage হালকা সবুজ
+sky আকাশি
+violet বেগুনি
+pink গোলাপি
+red লাল
+amber অ্যাম্বার
+graphite গ্রাফাইট
+bend পেছনের দৃশ্য বাঁকান
+bend_more আসল কাচের মতো, একটু বেশি শক্তি লাগে
+breathe স্থির থাকলে শ্বাস নেয়
+breathe_more মাউস থামলে ধীরে ধীরে একটু ফুলে ওঠে
+video ভিডিওর সময় মিলিয়ে যায়
+video_more মাউস নাড়ালেই ফিরে আসে
+
+# Motion
+feel অনুভূতি
+strength জোর
+instant কোনো দেরি নেই
+instant_more পেছনে না ভেসে ঠিক মাউসের সাথেই চলে
+dot মাউসের আসল জায়গা
+dot_more একটি বিন্দু আগে চলে, কার্সর তাকে ধরে ফেলে
+stretch টান ও হেলে পড়া
+clicks ক্লিকের ইফেক্ট
+sound ক্লিকের শব্দ
+scroll স্ক্রলের পুঁতি
+tail টেনে নেওয়ার সময় লেজ
+drops ফোঁটা
+drops_more চলার সময় কার্সর থেকে ঝরে পড়ে
+shake খুঁজে পেতে ঝাঁকান
+
+# Badges
+mic মাইক
+mic_more Windows বা কলে মিউট থাকলে
+mic_more_always মিউট থাকলে, বা আপনার কথা শোনা গেলে
+typing টাইপিং
+typing_more আপনি কোন কী চাপছেন তা কখনো জানে না
+caps Caps Lock
+copied কপি হয়েছে
+copied_more আপনি কী কপি করেছেন তা কখনো পড়ে না
+lang কিবোর্ডের ভাষা
+focus_time ফোকাসের সময়
+focus_more কার্সরের পাশে একটি ফোঁটা ধীরে ধীরে খালি হয়
+focus_left {time} বাকি
+focus_start শুরু
+focus_stop থামান
+focus_length ফোকাসের দৈর্ঘ্য
+focus_shorter কমান
+focus_longer বাড়ান
+focus_min {n} মিনিট
+
+# App
+language ভাষা
+look চেহারা
+share শেয়ার বা রেকর্ড করার সময়
+share_more আপনার মতোই সবাই একে ভেসে চলতে দেখে
+share_more_window সব অ্যাপে কাজ করে, তবে ভেসে চলে না
+keys কিবোর্ড শর্টকাট
+keys_more অন্য অ্যাপের এই কী লাগলে বন্ধ রাখুন
+key_glide Glide চালু বা বন্ধ
+key_size বড় বা ছোট
+key_size_more Ctrl + Alt + প্লাস বা মাইনাস
+key_mic মাইক মিউট করুন
+startup Windows-এর সাথে চালু হোক
+quit_glide Glide বন্ধ করুন
+quit_more আপনার সাধারণ কার্সর ফিরে আসবে
+quit বন্ধ করুন
+
+# updates
+
+# the small panel
+open_window অ্যাপের উইন্ডো খুলুন
+focus ফোকাস
+focus_minutes {n} মিনিট
+badges ব্যাজ
+badges_on চালু
+badges_some {all}টির মধ্যে {n}টি চালু
+badges_off বন্ধ
+
+# the icon near the clock and its menu
+tip Glide (সেটিংসের জন্য ক্লিক করুন)
+settings সেটিংস
+menu_focus_start ফোকাসের সময় শুরু করুন
+menu_focus_stop ফোকাসের সময় থামান
+menu_size_keys Ctrl+Alt+প্লাস / মাইনাস
+
+# when something is wrong
+sorry_start Glide নিরাপদে চালু হতে পারেনি, তাই আপনার সাধারণ কার্সর যেমন ছিল তেমনই আছে।
+sorry_webview Glide-এর উইন্ডোর জন্য Microsoft Edge WebView2 দরকার, যা এই পিসিতে নেই। Glide তবুও কাজ করে: ঘড়ির পাশে এর আইকনে রাইট-ক্লিক করুন।

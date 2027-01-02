@@ -1,0 +1,143 @@
+# Glide in Ukrainian. A text that is missing here is shown in English.
+# What stands in {braces} is filled in by Glide and has to stay.
+
+# the materials, feels and other choices
+glass Скло
+metal Метал
+ink Чорнило
+clay Глина
+custom Свій
+crisp Чітко
+smooth Плавно
+liquid Рідко
+mic_off Ні
+mic_muted Без звуку
+mic_always Завжди
+look_windows Windows
+look_light Світлий
+look_dark Темний
+share_screen Екран
+share_window Одне вікно
+
+# the app window
+page_cursor Курсор
+page_motion Рух
+page_badges Значки
+page_app Glide
+pages Сторінки
+glide_cursor Курсор Glide
+light_or_dark Перемкнути світлий і темний вигляд
+minimise Згорнути
+maximise Розгорнути
+close Закрити
+try_it Спробуйте
+try_hint Наведіть сюди, щоб спробувати курсор
+
+# Cursor
+material Матеріал
+size Розмір
+contrast Високий контраст
+contrast_more Чорно-білий, добре видно на будь-якому тлі
+colour Колір
+colour_more Введіть код, як-от #C1DCC1, або виберіть
+colour_code Код кольору
+pick_colour Вибрати колір
+pick_shade Насиченість і яскравість, стрілками
+pick_shade_now Насиченість {strong}%, яскравість {light}%
+pick_screen Узяти з екрана
+sage Шавлія
+sky Небо
+violet Фіолетовий
+pink Рожевий
+red Червоний
+amber Бурштин
+graphite Графіт
+bend Заломлювати тло
+bend_more Справжнє скло, трохи більше навантаження
+breathe Дихати у спокої
+breathe_more Ледь помітно росте, поки миша нерухома
+video Зникати під час відео
+video_more Повернеться, щойно ви поворухнете мишею
+
+# Motion
+feel Відчуття
+strength Сила
+instant Без затримки
+instant_more Рухається точно з мишею, а не ковзає за нею
+dot Справжнє місце миші
+dot_more Крапка йде попереду, курсор її наздоганяє
+stretch Розтяг і нахил
+clicks Ефект клацання
+sound Звук клацання
+scroll Намистина прокручування
+tail Слід під час перетягування
+drops Краплі
+drops_more Падають із курсора, поки він рухається
+shake Струсніть, щоб знайти
+
+# Badges
+mic Мікрофон
+mic_more Вимкнений у Windows або під час дзвінка
+mic_more_always Вимкнений або коли вас чути
+typing Набір тексту
+typing_more Ніколи не знає, які клавіші ви натискаєте
+caps Caps Lock
+copied Скопійовано
+copied_more Ніколи не читає, що ви скопіювали
+lang Мова клавіатури
+focus_time Час фокусу
+focus_more Крапля біля курсора повільно порожніє
+focus_left Залишилося {time}
+focus_start Почати
+focus_stop Стоп
+focus_length Тривалість
+focus_shorter Коротше
+focus_longer Довше
+focus_min {n} хв
+
+# App
+language Мова
+look Вигляд
+share Під час показу або запису екрана
+share_more Усі бачать, як він ковзає, так само як ви
+share_more_window Працює в кожній програмі, але без ковзання
+keys Сполучення клавіш
+keys_more Вимкніть, якщо клавіші потрібні іншій програмі
+key_glide Увімкнути або вимкнути Glide
+key_size Більше або менше
+key_size_more Ctrl + Alt + Плюс або Мінус
+key_mic Вимкнути мікрофон
+startup Запускати з Windows
+quit_glide Закрити Glide
+quit_more Повернеться звичайний курсор
+quit Закрити
+
+# updates
+
+# the small panel
+open_window Відкрити вікно програми
+focus Фокус
+focus_minutes {n} хв
+badges Значки
+badges_on Увімкнені
+badges_some Увімкнено {n} з {all}
+badges_off Вимкнені
+
+# the icon near the clock and its menu
+tip Glide (клацніть для налаштувань)
+settings Налаштування
+menu_focus_start Почати час фокусу
+menu_focus_stop Зупинити час фокусу
+menu_size_keys Ctrl+Alt+Плюс / Мінус
+
+# the badges beside the cursor
+badge_done Готово
+badge_copied Скопійовано
+badge_muted Без звуку
+badge_live В ефірі
+badge_typing Друкує
+badge_caps Caps
+
+# when something is wrong
+sorry_start Glide не зміг безпечно запуститися, тому ваш звичайний курсор залишився без змін.
+sorry_webview Вікну Glide потрібен Microsoft Edge WebView2, а на цьому ПК його немає. Сам Glide працює: клацніть правою кнопкою його значок біля годинника.
